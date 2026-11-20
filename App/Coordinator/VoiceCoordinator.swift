@@ -564,7 +564,10 @@ final class VoiceCoordinator {
                 case .unsupported(_, let closest, let message):
                     self.panel.model.state = .unsupported(message: message, alternative: closest)
                 case .error(_, let message):
-                    self.panel.model.state = .problem(title: message, detail: "", options: [])
+                    let msg = Self.noDash(message)
+                    self.panel.model.state = .problem(title: msg, detail: "", options: ["Try again"])
+                    self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
+                    if spoken.isEmpty { voiceOut?.yield(msg) }
                 case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
                 case .done(let outcome):
                     let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
