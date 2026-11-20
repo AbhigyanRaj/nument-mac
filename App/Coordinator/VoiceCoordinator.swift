@@ -283,7 +283,9 @@ final class VoiceCoordinator {
     private func qwenTranscript(deadline: Duration) async -> Transcript? {
         guard let qwen else { return nil }
         let ring = engine.ring
-        let samples = ring.copy(from: max(captureStart, ring.startIndex), to: ring.endIndex).samples
+        // Longer than the ring holds (very long dictation): Apple's live text is complete, Qwen's would be cut.
+        guard captureStart >= ring.startIndex else { return nil }
+        let samples = ring.copy(from: captureStart, to: ring.endIndex).samples
         guard samples.count > 8_000 else { return nil }   // < 0.5 s: keep Apple's text
         let hints = VocabularyHints(terms: hints)
         let t = await withDeadline(deadline) { try? await qwen.transcribe(samples, hints: hints) }
