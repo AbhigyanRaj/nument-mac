@@ -14,6 +14,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/Omi" "$APP/Contents/MacOS/Omi"
 cp "$BIN/omi-native-host" "$APP/Contents/Helpers/omi-native-host"
 cp App/Info.plist "$APP/Contents/Info.plist"
+# Login item + crash restart (SMAppService.agent).
+mkdir -p "$APP/Contents/Library/LaunchAgents"
+cp App/LaunchAgents/*.plist "$APP/Contents/Library/LaunchAgents/"
 # App resources (fonts, earcons, lexicons, prompts…) and SwiftPM resource bundles.
 [ -d App/Resources ] && rsync -a --exclude '.keep' App/Resources/ "$APP/Contents/Resources/"
 for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done

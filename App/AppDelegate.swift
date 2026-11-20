@@ -1,5 +1,6 @@
 import AppKit
 import OmiASR
+import OmiAudio
 import OmiAX
 import OmiBridge
 import OmiFoundation
@@ -75,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 voice.settingsSnapshot = { prefsStore.snapshot }
+                voice.onReport = { [weak self] said in self?.reportProblem(note: said) }
                 settingsWindow.onSettingsChanged = { [weak voice] snap in
                     voice?.applySettings(snap)
                     AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
@@ -149,9 +151,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            for line in statusLines() {
+                let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
             menu.addItem(withTitle: "Talk to Omi  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-            menu.addItem(withTitle: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "").target = self
+            let debug = NSMenuItem(title: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "")
+            debug.target = self
+            debug.isAlternate = true
+            debug.keyEquivalentModifierMask = [.option]
+            menu.addItem(debug)
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem?.menu = menu
@@ -163,6 +176,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func talk() { voice?.toggleOmi() }
+
+    /// At-a-glance health for the menu.
+    func statusLines() -> [String] {
+        let s = settingsStore.snapshot
+        var lines: [String] = []
+        let wake = s.wakeHeyEnabled || s.wakePlainEnabled
+        lines.append(wake ? "● Listening for “Hey Omi”" : "○ Wake word off (tap ⌥ to talk)")
+        lines.append(Brain.isConfigured ? "● AI ready" : "○ AI not set up (Settings → Providers)")
+        let profiles = bridge?.sessions.count ?? 0
+        lines.append(profiles > 0 ? "● Chrome connected (\(profiles) profile\(profiles == 1 ? "" : "s"))" : "○ Chrome not connected")
+        if let mic = AudioDevices.defaultInputDevice()?.name { lines.append("Mic: \(mic)") }
+        return lines
+    }
+
+    @objc private func reportProblemFromMenu() { reportProblem(note: nil) }
+
+    func reportProblem(note: String?) {
+        let db = env?.database, snap = settingsStore.snapshot, status = statusLines()
+        Task { @MainActor in
+            _ = await ProblemReporter.save(note: note, database: db, settings: snap, status: status)
+            voice?.showNotice("Saved a report in “Omi reports” on your Desktop.")
+        }
+    }
     @objc private func openSettings() { settingsWindow.show() }
 
     /// Writes accessibility maps of the owner's main apps (values truncated to 20 chars) for building tools (Step 2.9).
@@ -270,8 +306,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Start at login (Settings → General). Only the installed copy registers, never dev builds.
     static func applyLaunchAtLogin(_ enabled: Bool) {
         guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
-        let service = SMAppService.mainApp
+        // A launch agent (not a plain login item) so launchd also restarts Omi if it ever crashes.
+        let service = SMAppService.agent(plistName: "com.voicely.omi.agent.plist")
         do {
+            if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() }
             if enabled, service.status != .enabled { try service.register() }
             if !enabled, service.status == .enabled { try service.unregister() }
         } catch {

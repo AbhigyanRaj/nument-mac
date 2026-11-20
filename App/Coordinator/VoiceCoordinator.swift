@@ -59,6 +59,8 @@ final class VoiceCoordinator {
     private let ducker = SpotifyDucker()
     /// True during a call (Meet / Zoom): the wake word is ignored so Omi never butts into meetings.
     var inCall: () -> Bool = { false }
+    /// "That was wrong" / "report a problem": save a report for the tester.
+    var onReport: ((String) -> Void)?
     private var speakTask: Task<Void, Never>?
     private(set) var isSpeaking = false
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
@@ -350,6 +352,12 @@ final class VoiceCoordinator {
             guard let self else { return }
             let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
             self.stopFeeding()
+            if ProblemReporter.isReportPhrase(said) {
+                self.mode = .idle
+                self.onReport?(said)
+                self.endConversation(say: "Got it, I saved a report so this gets fixed.")
+                return
+            }
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
             self.panel.model.state = .thinking(said: said)
