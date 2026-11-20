@@ -11,6 +11,7 @@ final class SettingsWindowController {
     private let store: SettingsStore
     private var window: NSWindow?
     var onSettingsChanged: (SettingsSnapshot) -> Void = { _ in }
+    var onShow: (SettingsModel) -> Void = { _ in }
 
     private static let keyNames: [(GestureKey, String)] = [(.control, "Control"), (.rightOption, "Right Option"), (.rightCommand, "Right Command"), (.fn, "fn")]
 
@@ -34,6 +35,7 @@ final class SettingsWindowController {
             window = w
         }
         refreshStatus()
+        onShow(model)
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }

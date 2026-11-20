@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController(store: settingsStore)
     private lazy var onboarding = OnboardingWindowController()
     private var gesturesRunning = false
+    private var env: AppEnvironment?
     private lazy var capsule = CapsuleController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,6 +37,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
         self.panel = panel
 
+        do {
+            let env = try AppEnvironment()
+            env.start(settings: settingsStore.snapshot)
+            settingsWindow.onShow = { [weak env] model in Task { await env?.refreshSettingsExtras(model.extras) } }
+            self.env = env
+        } catch {
+            Log.app.error("environment failed to start")
+        }
         startBridge()
         if OnboardingWindowController.isComplete {
             startGestures()

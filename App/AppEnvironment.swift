@@ -1,0 +1,121 @@
+import AppKit
+import CryptoKit
+import Foundation
+import OmiFoundation
+import OmiMemory
+import OmiSecrets
+import OmiStore
+import OmiTools
+import OmiUI
+
+/// Long-lived services created at launch (implementation.md Step 3.6). The agent runtime plugs in here (Step 13).
+@MainActor
+final class AppEnvironment {
+    let paths = AppPaths.standard
+    let secrets: any SecretStore = KeychainStore()
+    let database: OmiDatabase
+    let memory: MemoryStore
+    let timeline: TimelineStore
+    let recorder: ActivityRecorder
+    private(set) var startupNotice: String?
+    private var timers: [Timer] = []
+
+    init() throws {
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        let key = Self.backupKey(secrets)
+        let backupFolder = BackupManager.defaultFolder()
+        let opened = try OmiDatabase.openRecovering(at: paths.database, restoreBackup: { dest in
+            let manager = (try? FileManager.default.contentsOfDirectory(at: backupFolder, includingPropertiesForKeys: nil)) ?? []
+            guard let newest = manager.filter({ $0.pathExtension == "omibak" }).sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).first,
+                  let key else { return false }
+            try BackupManager.restore(newest, key: key, to: dest)
+            return true
+        })
+        database = opened.database
+        startupNotice = opened.outcome.notice?.userMessage
+        memory = MemoryStore(database)
+        timeline = TimelineStore(database)
+        recorder = ActivityRecorder(store: timeline)
+    }
+
+    func start(settings: SettingsSnapshot) {
+        recorder.timelineEnabled = settings.timelineEnabled
+        recorder.clipboardEnabled = settings.clipboardEnabled
+        recorder.start()
+        // Crash recovery: running tasks from a previous launch become "interrupted" (Step 3.11).
+        Task { [database] in _ = try? await TaskRepository(database).markRunningAsInterrupted() }
+        // Daily maintenance: retention + encrypted backup (first run 2 min after launch, then every 6 h; backup once a day).
+        let tick = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.maintenance() } }
+        timers.append(tick)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.maintenance() }
+    }
+
+    func stop() {
+        timers.forEach { $0.invalidate() }
+        recorder.stop()
+    }
+
+    func maintenance() {
+        let db = database, mem = memory
+        let key = Self.backupKey(secrets)
+        Task.detached(priority: .utility) {
+            _ = try? await RetentionJob(db).run()
+            _ = try? await mem.expireLoops()
+            guard let key else { return }
+            let manager = BackupManager(database: db, folder: BackupManager.defaultFolder())
+            let today = "omi-\(DayKey.string(for: Date())).omibak"
+            if !manager.backups().contains(where: { $0.lastPathComponent == today }) {
+                do { _ = try manager.backup(key: key) } catch { Log.store.error("backup failed") }
+            }
+        }
+    }
+
+    /// Backup key lives in the Keychain; created on first use. The 24-word phrase lets a new Mac restore.
+    static func backupKey(_ secrets: any SecretStore) -> SymmetricKey? {
+        if let b64 = try? secrets.get("backup.key"), let data = Data(base64Encoded: b64) { return SymmetricKey(data: data) }
+        let key = SymmetricKey(size: .bits256)
+        let b64 = key.withUnsafeBytes { Data($0).base64EncodedString() }
+        return (try? secrets.set("backup.key", b64)) != nil ? key : nil
+    }
+
+    func recoveryPhrase() -> [String] { Self.backupKey(secrets).map(RecoveryPhrase.encode) ?? [] }
+
+    // MARK: Settings data
+
+    func refreshSettingsExtras(_ x: SettingsExtras) async {
+        let facts = (try? await memory.allActiveFacts(limit: 500)) ?? []
+        let df = DateFormatter(); df.dateFormat = "d MMM"
+        x.facts = facts.map { f in
+            MemoryFactRow(id: f.id, category: Self.category(f.type), text: f.text,
+                          source: "Learned \(df.string(from: f.createdAt))", pinned: f.pinned, tentative: f.tentative)
+        }
+        x.openLoops = ((try? await memory.openLoops()) ?? []).map { l in
+            l.dueAt.map { "\(l.text) — due \(df.string(from: $0))" } ?? l.text
+        }
+        let tasks = (try? await TaskRepository(database).recent(limit: 50)) ?? []
+        let tf = DateFormatter(); tf.dateFormat = "d MMM, h:mm a"
+        x.history = tasks.map { t in
+            HistoryRow(id: t.id, title: t.title, when: tf.string(from: t.startedAt),
+                       duration: t.totalMs.map { $0 >= 1000 ? String(format: "%.1f s", Double($0) / 1000) : "\($0) ms" } ?? "—",
+                       status: t.status.rawValue.capitalized, ok: t.status == .done, cost: t.costINR > 0 ? String(format: "₹%.2f", t.costINR) : nil)
+        }
+        x.onForget = { [weak self, weak x] id in
+            Task { try? await self?.memory.forget(id); if let x { await self?.refreshSettingsExtras(x) } }
+        }
+        x.onPin = { [weak self, weak x] id, pin in
+            Task { try? await self?.memory.setPinned(id, pin); if let x { await self?.refreshSettingsExtras(x) } }
+        }
+    }
+
+    static func category(_ t: FactType) -> String {
+        switch t {
+        case .profile: "About you"
+        case .relationship, .personInfo: "People"
+        case .project: "Projects"
+        case .preference: "Preferences"
+        case .routine: "Routines"
+        case .plan: "Plans"
+        default: "Other"
+        }
+    }
+}
