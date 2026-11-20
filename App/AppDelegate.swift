@@ -5,6 +5,8 @@ import OmiAX
 import OmiBridge
 import OmiFoundation
 import OmiInput
+import OmiMemory
+import OmiStore
 import OmiUI
 import ServiceManagement
 
@@ -45,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let panel = PanelController(statusButton: item.button)
         panel.model.state = .idle(greeting: greeting(), recent: [],
-                                  suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"],
+                                  suggestions: Self.suggestions(),
                                   openLoops: [])
         panel.model.onCancel = { [weak panel] in panel?.hide() }
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
@@ -173,8 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.menu = menu
             sender.performClick(nil)
             statusItem?.menu = nil
-        } else {
-            panel?.toggle()
+        } else if let panel {
+            if panel.isVisible { panel.hide() } else { showHome() }
         }
     }
 
@@ -291,6 +293,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { panel.reposition() }
     }
 
+    /// Things that work out of the box (no extra setup), rotated by time of day.
+    static func suggestions() -> [String] {
+        let h = Calendar.current.component(.hour, from: Date())
+        let base = ["Play lo-fi on Spotify", "Any unread on WhatsApp?", "Summarize this page", "What did I copy earlier?",
+                    "Clean up my Downloads", "Open nument in Terminal", "What's my battery at?", "Make a note: call the bank"]
+        let start = (h * 3) % base.count
+        return (0..<4).map { base[(start + $0) % base.count] }
+    }
+
+    /// The panel's home: greeting, recent requests, open loops, suggestions (fresh every time it opens idle).
+    func showHome() {
+        guard let panel else { return }
+        if voice?.mode == .idle {
+            panel.model.state = .idle(greeting: greeting(), recent: [], suggestions: Self.suggestions(), openLoops: [])
+        }
+        panel.show()
+        panel.reposition()
+        guard let env else { return }
+        let db = env.database, memory = env.memory
+        Task { @MainActor [weak self] in
+            let tasks = ((try? await TaskRepository(db).recent(limit: 6)) ?? []).filter { $0.status == .done }.prefix(3)
+            let loops = ((try? await memory.openLoops()) ?? []).prefix(2).map(\.text)
+            let tf = DateFormatter(); tf.dateFormat = "HH:mm"
+            let recent = tasks.map { RecentItem(glyph: "✓", text: String($0.title.prefix(60)), time: tf.string(from: $0.startedAt)) }
+            guard let self, let panel = self.panel, case .idle = panel.model.state else { return }
+            panel.model.state = .idle(greeting: self.greeting(), recent: Array(recent), suggestions: Self.suggestions(), openLoops: Array(loops))
+            panel.reposition()
+        }
+    }
+
     private func greeting() -> String {
         let h = Calendar.current.component(.hour, from: Date())
         let part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
@@ -328,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opening Omi again (Spotlight, Launchpad, Finder) while it runs shows the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if OnboardingWindowController.isComplete { panel?.show(); panel?.reposition() } else { onboarding.show() }
+        if OnboardingWindowController.isComplete { showHome() } else { onboarding.show() }
         return false
     }
 

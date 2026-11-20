@@ -78,6 +78,7 @@ final class VoiceCoordinator {
         confirmations.onShow = { [weak self] question in self?.confirmByVoice(question) }
         confirmations.onResolved = { [weak self] in self?.stopConfirmListening() }
         panel.model.onSubmitText = { [weak self] text in self?.submitTyped(text) }
+        panel.model.onSuggestion = { [weak self] text in self?.submitTyped(text) }
     }
 
     func attach(runtime: AgentRuntime) { self.runtime = runtime }
