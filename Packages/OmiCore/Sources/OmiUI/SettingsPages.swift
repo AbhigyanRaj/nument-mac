@@ -81,6 +81,17 @@ public final class SettingsExtras {
     public var googleStatus = ""
     public var onSaveGoogleClient: (String, String) -> Void = { _, _ in }
     public var onDisconnectGoogle: (String) -> Void = { _ in }
+    // Connectors (MCP)
+    public var connectorPresets: [ConnectorPresetRow] = []
+    public var connectorServers: [ConnectorServerRow] = []
+    public var connectorMessage = ""
+    public var addingConnector = false
+    public var connectorDraft = CustomConnectorDraft()
+    /// Preset id + typed fields ("token", "clientID", "clientSecret").
+    public var onConnectPreset: (String, [String: String]) -> Void = { _, _ in }
+    public var onAddConnector: (CustomConnectorDraft) -> Void = { _ in }
+    public var onRemoveConnector: (String) -> Void = { _ in }
+    public var onReconnectConnector: (String) -> Void = { _ in }
     public init() {}
 }
 

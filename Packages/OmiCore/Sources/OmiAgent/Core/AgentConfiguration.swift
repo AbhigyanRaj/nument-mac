@@ -78,14 +78,17 @@ public struct AgentDependencies: Sendable {
     /// Session-end extraction; nil → built from `llm` + `services.memory` when memory is available.
     public var extractor: MemoryExtractor?
     public var clock: any OmiClock
+    /// Packs that appear at runtime (MCP connectors). Loaded lazily per turn.
+    public var connectors: (any DynamicToolProvider)?
 
     public init(
         llm: LLMClient, prompts: PromptLibrary, confirmations: any ConfirmationHandler,
         tools: ToolRegistry = .standard(), services: ToolServices = ToolServices(), rules: RulesEngine? = nil,
         stores: AgentStores? = nil, knownEntities: @escaping @Sendable () async -> [KnownEntity] = { [] },
         coreNotebook: (@Sendable () async -> String)? = nil, extractor: MemoryExtractor? = nil,
-        clock: any OmiClock = SystemClock()
+        clock: any OmiClock = SystemClock(), connectors: (any DynamicToolProvider)? = nil
     ) {
+        self.connectors = connectors
         self.llm = llm
         self.prompts = prompts
         self.confirmations = confirmations

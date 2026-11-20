@@ -13,7 +13,8 @@ public struct ToolRegistry: Sendable {
     public static func standard() -> ToolRegistry {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
-                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all)
+                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
+                + ShortcutsPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -40,18 +41,31 @@ public struct ToolRegistry: Sendable {
             .map(\.spec)
     }
 
+    static func words(_ lower: String) -> Set<String> {
+        Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+    }
+
+    /// Keyword match: "a b" = phrase, "bhej*" = word prefix (bheja, bhejo, bhejna), else a whole word.
+    static func matches(lower: String, words: Set<String>, _ list: [String]) -> Bool {
+        list.contains { k in
+            let k = k.lowercased()
+            if k.contains(" ") { return lower.contains(k) }
+            if k.hasSuffix("*") { let p = String(k.dropLast()); return words.contains { $0.hasPrefix(p) } }
+            return words.contains(k)
+        }
+    }
+
+    /// True when `text` mentions any keyword (connector packs use this for pre-selection).
+    public static func mentions(_ text: String, any keywords: [String]) -> Bool {
+        let lower = text.lowercased()
+        return matches(lower: lower, words: words(lower), keywords)
+    }
+
     /// Local, instant pack pre-selection from the request and the frontmost app (Step 13.4).
     public static func preselect(text: String, frontmostApp: String? = nil) -> Set<ToolPack> {
         let lower = text.lowercased()
-        let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
-        /// "a b" = phrase, "bhej*" = word prefix (bheja, bhejo, bhejna), else a whole word.
-        func any(_ list: [String]) -> Bool {
-            list.contains { k in
-                if k.contains(" ") { return lower.contains(k) }
-                if k.hasSuffix("*") { let p = String(k.dropLast()); return words.contains { $0.hasPrefix(p) } }
-                return words.contains(k)
-            }
-        }
+        let words = Self.words(lower)
+        func any(_ list: [String]) -> Bool { Self.matches(lower: lower, words: words, list) }
         var packs: Set<ToolPack> = [.core]
         if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread"]) { packs.insert(.gmail) }
         if any(["meeting", "meetings", "calendar", "event", "schedule", "free", "agenda", "kal", "tomorrow", "today",
@@ -87,6 +101,7 @@ public struct ToolRegistry: Sendable {
         }
         if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
+        if any(["shortcut", "shortcuts"]) { packs.insert(.shortcuts) }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):

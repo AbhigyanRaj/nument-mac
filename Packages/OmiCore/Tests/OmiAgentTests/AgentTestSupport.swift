@@ -237,7 +237,8 @@ struct Harness {
         _ steps: [ScriptedProvider.Step], confirmations: ScriptedConfirmations = ScriptedConfirmations([]),
         tools extra: [ToolDefinition] = [], configure: (inout AgentConfiguration) -> Void = { _ in },
         services: ToolServices = ToolServices(claudeCode: nil), stores: AgentStores? = nil, ledger: CostLedger? = nil,
-        rules: RulesEngine? = nil, entities: [KnownEntity] = [AgentFixtures.rahul], log: ToolLog = ToolLog()
+        rules: RulesEngine? = nil, entities: [KnownEntity] = [AgentFixtures.rahul], log: ToolLog = ToolLog(),
+        connectors: (any DynamicToolProvider)? = nil
     ) throws -> Harness {
         let provider = ScriptedProvider(steps)
         var registry = ToolRegistry.standard()
@@ -252,7 +253,8 @@ struct Harness {
         configure(&config)
         let deps = AgentDependencies(
             llm: makeClient(provider, ledger: ledger), prompts: try AgentFixtures.prompts(), confirmations: confirmations,
-            tools: registry, services: services, rules: rules, stores: stores, knownEntities: { entities })
+            tools: registry, services: services, rules: rules, stores: stores, knownEntities: { entities },
+            connectors: connectors)
         return Harness(
             runtime: AgentRuntime(configuration: config, dependencies: deps), provider: provider, log: log,
             confirmations: confirmations)
