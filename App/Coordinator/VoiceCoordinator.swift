@@ -420,7 +420,24 @@ final class VoiceCoordinator {
         let processor = self.processor, wl = self.wakeListener, spotter = self.spotter
         wakeTask = Task { [weak self] in
             guard let partials = try? await wl.start(hints: ["Omi", "Hey Omi"]) else { return }
-            let feeder = Task { for await f in await processor.frames(size: 1_600) { await wl.feed(f.samples) } }
+            // Energy gate: silence never reaches the recognizer (keeps idle CPU low); 300 ms pre-roll + 1 s hangover.
+            let feeder = Task {
+                var model = EnergySpeechModel(frameSize: 1_600)
+                var preroll: [[Float]] = [], hangover = 0
+                for await f in await processor.frames(size: 1_600) {
+                    let p = f.samples.withUnsafeBufferPointer { model.probability($0) }
+                    if p > 0.3 { hangover = 10 }
+                    if hangover > 0 {
+                        for chunk in preroll { await wl.feed(chunk) }
+                        preroll.removeAll()
+                        await wl.feed(f.samples)
+                        hangover -= 1
+                    } else {
+                        preroll.append(f.samples)
+                        if preroll.count > 3 { preroll.removeFirst() }
+                    }
+                }
+            }
             for await p in partials {
                 if let hit = spotter.spot(p.text) {
                     if await MainActor.run(body: { self?.isSpeaking == true }) { continue }   // Omi's own voice
