@@ -1,0 +1,315 @@
+# Tier-0 rules (implementation.md Step 13.2). Matched locally in order; the first rule whose pattern consumes
+# the whole utterance wins (fillers like "um", "please", "zara", "hey Omi" are ignored). Anything else goes to the LLM.
+#
+# Pattern syntax:  word   {name:type}   (a|b c) = one of   [a|b] = optional
+# Slot types:      percent (0–100: "30", "thirty", "tees", "pachaas", "half"), duration ("5 min", "paanch minute",
+#                  "dedh ghanta"), onoff (on/off/band/chalu/enable/disable), app (resolved by the app resolver)
+# Words are compared spelling-tolerantly (awaaz = aawaz = avaaz). Replies: en and hi (Hinglish, Latin script);
+# an empty reply means silent (the visible change is the feedback). Copy follows Appendix K.
+
+# ── Stop / undo / quiet ──────────────────────────────────────────────────────────────────────────────────────
+- id: agent.cancel
+  patterns:
+    - "(stop|cancel) [it|that|this|everything]"
+    - "never mind"
+    - "nevermind"
+    - "forget it"
+    - "(ruko|ruk jao|rehne do|chhodo|chodo|bas|bas karo|chup|chup raho|cancel karo|cancel kar do)"
+  tool: agent.cancel
+  reply: { en: "", hi: "" }
+
+- id: agent.undo
+  patterns:
+    - "undo [that|it|this|the last one|the last thing]"
+    - "(undo|wapas|vapas) (karo|kar do)"
+    - "revert (that|it)"
+  tool: agent.undo
+  reply: { en: "Undone.", hi: "Wapas kar diya." }
+
+- id: agent.quiet_mode
+  patterns:
+    - "[turn] quiet mode {s:onoff} [karo|kar do]"
+    - "[turn] {s:onoff} quiet mode"
+  tool: agent.quiet_mode
+  args: { on: "{s}" }
+  reply: { en: "Quiet mode {s}.", hi: "Quiet mode {s} kar diya." }
+
+# ── Volume ───────────────────────────────────────────────────────────────────────────────────────────────────
+- id: volume.mute
+  patterns:
+    - "mute [the] [volume|sound|audio|mac]"
+    - "mute (karo|kar do)"
+    - "(volume|sound|awaaz) mute (karo|kar do)"
+    - "(awaaz|sound) band (karo|kar do)"
+    - "silence"
+  tool: system.set_volume
+  args: { mute: "true" }
+  reply: { en: "Muted.", hi: "Mute kar diya." }
+
+- id: volume.unmute
+  patterns:
+    - "unmute [the] [volume|sound|audio|mac]"
+    - "unmute (karo|kar do)"
+    - "(awaaz|sound) wapas (lao|chalu karo)"
+  tool: system.set_volume
+  args: { mute: "false" }
+  reply: { en: "Unmuted.", hi: "Unmute kar diya." }
+
+- id: volume.set
+  patterns:
+    - "[set|turn|make|change] [the] (volume|sound) [to|at] {n:percent}"
+    - "(volume|awaaz|sound) {n:percent} [pe|par] (karo|kar do|rakho|kar)"
+    - "(volume|awaaz|sound) {n:percent} pe"
+  tool: system.set_volume
+  args: { level: "{n}" }
+  reply: { en: "Volume {n}.", hi: "Volume {n} kar diya." }
+
+- id: volume.up
+  patterns:
+    - "[turn] [the] (volume|sound) up"
+    - "(turn up|increase|raise) [the] (volume|sound)"
+    - "louder"
+    - "[thoda] (volume|awaaz|sound) (badhao|badha do|tez karo|tez kar do|zyada karo|upar karo|badhaao)"
+  tool: system.set_volume
+  args: { delta: "10" }
+  reply: { en: "Volume up.", hi: "Awaaz badha di." }
+
+- id: volume.down
+  patterns:
+    - "[turn] [the] (volume|sound) down"
+    - "(turn down|decrease|lower|reduce) [the] (volume|sound)"
+    - "(quieter|softer)"
+    - "[thoda] (volume|awaaz|sound) (kam karo|kam kar do|dheere karo|dheemi karo|ghatao|neeche karo|kam)"
+  tool: system.set_volume
+  args: { delta: "-10" }
+  reply: { en: "Volume down.", hi: "Awaaz kam kar di." }
+
+# ── Brightness ───────────────────────────────────────────────────────────────────────────────────────────────
+- id: brightness.set
+  patterns:
+    - "[set|turn|make|change] [the] [screen] brightness [to|at] {n:percent}"
+    - "[screen] (brightness|roshni) {n:percent} [pe|par] (karo|kar do|rakho)"
+  tool: system.set_brightness
+  args: { level: "{n}" }
+  reply: { en: "Brightness {n}.", hi: "Brightness {n} kar di." }
+
+- id: brightness.up
+  patterns:
+    - "[turn] [the] [screen] brightness up"
+    - "(turn up|increase|raise) [the] [screen] brightness"
+    - "[make it|make the screen] brighter"
+    - "[thoda] [screen] (brightness|roshni) (badhao|badha do|zyada karo|tez karo)"
+  tool: system.set_brightness
+  args: { delta: "10" }
+  reply: { en: "Brightness up.", hi: "Brightness badha di." }
+
+- id: brightness.down
+  patterns:
+    - "[turn] [the] [screen] brightness down"
+    - "(turn down|decrease|lower|reduce) [the] [screen] brightness"
+    - "dim [the] screen"
+    - "[make it|make the screen] dimmer"
+    - "[thoda] [screen] (brightness|roshni) (kam karo|kam kar do|ghatao|kam)"
+  tool: system.set_brightness
+  args: { delta: "-10" }
+  reply: { en: "Brightness down.", hi: "Brightness kam kar di." }
+
+# ── Media ────────────────────────────────────────────────────────────────────────────────────────────────────
+- id: media.pause
+  patterns:
+    - "pause [the] [music|song|video|gaana|playback]"
+    - "stop [the] (music|song|video|gaana|playback)"
+    - "(music|gaana|song|video) (band karo|band kar do|rok do|roko|pause karo|pause kar do|stop karo|band)"
+    - "pause (karo|kar do)"
+  tool: system.media
+  args: { action: "pause" }
+  reply: { en: "", hi: "" }
+
+- id: media.play
+  patterns:
+    - "(play|resume|unpause)"
+    - "(play|resume|continue) [the] (music|song|video|gaana|playback)"
+    - "(music|gaana|song) (chalao|chala do|play karo|play kar do|bajao|shuru karo|chalu karo|resume karo)"
+    - "(play|resume) (karo|kar do)"
+  tool: system.media
+  args: { action: "play" }
+  reply: { en: "", hi: "" }
+
+- id: media.next
+  patterns:
+    - "next [song|track|one|video]"
+    - "skip [this] [song|track|one]"
+    - "(agla|next) (gaana|song) [chalao|lagao|bajao|play karo]"
+    - "(gaana|song) (badlo|change karo|skip karo)"
+    - "next (karo|kar do)"
+  tool: system.media
+  args: { action: "next" }
+  reply: { en: "", hi: "" }
+
+- id: media.previous
+  patterns:
+    - "previous [song|track|one|video]"
+    - "(go back|back) [a|one] (song|track)"
+    - "last song [again]"
+    - "(pichla|pichhla|previous) (gaana|song) [chalao|lagao|bajao|play karo]"
+    - "previous (karo|kar do)"
+  tool: system.media
+  args: { action: "previous" }
+  reply: { en: "", hi: "" }
+
+# ── Connectivity ─────────────────────────────────────────────────────────────────────────────────────────────
+- id: wifi.set
+  patterns:
+    - "[turn|switch] (wifi|wi fi) {s:onoff} [karo|kar do]"
+    - "(turn|switch) {s:onoff} [the] (wifi|wi fi)"
+    - "{s:onoff} [the] (wifi|wi fi)"
+  tool: system.wifi
+  args: { on: "{s}" }
+  reply: { en: "Wi-Fi {s}.", hi: "Wi-Fi {s} kar diya." }
+
+- id: bluetooth.set
+  patterns:
+    - "[turn|switch] (bluetooth|blue tooth) {s:onoff} [karo|kar do]"
+    - "(turn|switch) {s:onoff} [the] (bluetooth|blue tooth)"
+    - "{s:onoff} [the] (bluetooth|blue tooth)"
+  tool: system.bluetooth
+  args: { on: "{s}" }
+  reply: { en: "Bluetooth {s}.", hi: "Bluetooth {s} kar diya." }
+
+# ── Focus / appearance ───────────────────────────────────────────────────────────────────────────────────────
+- id: focus.dnd
+  patterns:
+    - "[turn|switch] (dnd|do not disturb|focus [mode]) {s:onoff} [karo|kar do]"
+    - "(turn|switch) {s:onoff} (dnd|do not disturb|focus [mode])"
+    - "{s:onoff} (dnd|do not disturb|focus [mode])"
+  tool: system.focus
+  args: { mode: "do_not_disturb", on: "{s}" }
+  reply: { en: "Do Not Disturb {s}.", hi: "Do Not Disturb {s} kar diya." }
+
+- id: appearance.dark_toggle
+  patterns:
+    - "[turn|switch] dark mode {s:onoff} [karo|kar do]"
+    - "(turn|switch) {s:onoff} dark mode"
+    - "{s:onoff} dark mode"
+  tool: system.appearance
+  args: { dark: "{s}" }
+  reply: { en: "Dark mode {s}.", hi: "Dark mode {s} kar diya." }
+
+- id: appearance.dark
+  patterns:
+    - "(switch|change|go) to dark mode"
+    - "dark mode [karo|kar do|lagao|laga do]"
+    - "go dark"
+  tool: system.appearance
+  args: { dark: "on" }
+  reply: { en: "Dark mode on.", hi: "Dark mode on kar diya." }
+
+- id: appearance.light
+  patterns:
+    - "(switch|change|go) to light mode"
+    - "light mode [karo|kar do|lagao|laga do]"
+  tool: system.appearance
+  args: { dark: "off" }
+  reply: { en: "Light mode on.", hi: "Light mode on kar diya." }
+
+# ── Screen ───────────────────────────────────────────────────────────────────────────────────────────────────
+- id: screen.lock
+  patterns:
+    - "lock [the|my] [screen|mac|computer|laptop]"
+    - "lock it"
+    - "[screen|mac|laptop] lock (karo|kar do)"
+  tool: system.lock_screen
+  reply: { en: "", hi: "" }
+
+- id: screen.sleep_display
+  patterns:
+    - "sleep [the] (display|screen)"
+    - "put [the] (display|screen) to sleep"
+    - "turn off [the] (display|screen|monitor)"
+    - "turn [the] (display|screen|monitor) off"
+    - "(display|screen) (off|band) [karo|kar do]"
+  tool: system.sleep_display
+  reply: { en: "", hi: "" }
+
+- id: screen.screenshot
+  patterns:
+    - "(take|grab) [a] (screenshot|screen shot)"
+    - "(screenshot|screen shot) [lo|le lo|lelo|le|karo|kar do|lena|le do]"
+    - "capture [the] screen"
+  tool: system.screenshot
+  args: { area: "full" }
+  reply: { en: "Screenshot saved.", hi: "Screenshot le liya." }
+
+# ── Timer / time ─────────────────────────────────────────────────────────────────────────────────────────────
+- id: timer.set
+  patterns:
+    - "(set|start) [a] timer for {d:duration}"
+    - "(set|start) [a] {d:duration} timer"
+    - "timer [for] {d:duration}"
+    - "{d:duration} [ka] timer [lagao|laga do|set karo|set kar do|chalu karo|start karo|lagana]"
+    - "timer {d:duration} [ka] (lagao|laga do|set karo|set kar do)"
+  tool: system.timer
+  args: { seconds: "{d}" }
+  reply: { en: "Timer set for {d}.", hi: "{d} ka timer laga diya." }
+
+- id: time.now
+  patterns:
+    - "what time is it [now]"
+    - "(whats|what is) the time [now|right now]"
+    - "(tell me|what is|whats) [the] current time"
+    - "tell me the time"
+    - "time (kya|kitna) (hai|hua|ho gaya)"
+    - "kya time (hai|hua|ho gaya)"
+    - "kitne baje (hain|hai|hue)"
+    - "time batao"
+  tool: system.now
+  args: { what: "time" }
+  reply: { en: "", hi: "" }
+
+- id: time.date
+  patterns:
+    - "(whats|what is) [the] date [today]"
+    - "(whats|what is) (todays|today) date"
+    - "what day is (it|today) [today]"
+    - "which day is (it|today)"
+    - "aaj (kya|kaunsi|konsi) date hai"
+    - "aaj (kya|kaun sa|kaunsa|konsa) din hai"
+    - "aaj ki date [kya hai|batao]"
+    - "date (kya hai|batao)"
+  tool: system.now
+  args: { what: "date" }
+  reply: { en: "", hi: "" }
+
+# ── Apps (last: the app slot is the most permissive) ─────────────────────────────────────────────────────────
+- id: app.switch
+  patterns:
+    - "(switch|go) to {app:app}"
+    - "(bring up|show me) {app:app}"
+    - "{app:app} (pe|par) (jao|chalo|switch karo)"
+  tool: apps.switch
+  args: { app: "{app}" }
+  reply: { en: "", hi: "" }
+
+- id: app.hide
+  patterns:
+    - "hide {app:app}"
+    - "{app:app} (hide karo|hide kar do|chhupao|chupao|chhupa do)"
+  tool: apps.hide
+  args: { app: "{app}" }
+  reply: { en: "", hi: "" }
+
+- id: app.quit
+  patterns:
+    - "(quit|close|exit) {app:app}"
+    - "{app:app} (band karo|band kar do|quit karo|quit kar do|close karo|close kar do|band)"
+  tool: apps.quit
+  args: { app: "{app}" }
+  reply: { en: "Closed {app}.", hi: "{app} band kar diya." }
+
+- id: app.open
+  patterns:
+    - "(open|launch|start) [up] {app:app}"
+    - "{app:app} (kholo|khol do|open karo|open kar do|chalu karo|start karo|launch karo|chalao)"
+  tool: apps.open
+  args: { app: "{app}" }
+  reply: { en: "", hi: "" }
