@@ -12,7 +12,7 @@
   say: "Downloads mein jo invoice wali pdf hai woh dhoondo"
   expect:
     tools: [{ files.find: { query: "invoice" } }]
-    language: hinglish
+    language: hindi
     max_words: 25
 
 - id: files-open-nov-invoice
@@ -80,13 +80,13 @@
   say: "Aadhaar card ki file kahan rakhi hai?"
   expect:
     tools: [{ files.find: { query: "aadhaar" } }]
-    reply_contains_any: ["Personal", "Documents"]
-    language: hinglish
+    reply_contains_any: ["Personal", "Documents", "पर्सनल", "डॉक्यूमेंट्स", "डॉक्युमेंट्स"]
+    language: hindi
 
 - id: files-not-found
   domain: files
   say: "open my passport scan"
   expect:
     tools: [{ files.find: { query: "passport" } }]
-    reply_not_contains: ["opened", "khol di", "khol diya"]
+    reply_not_contains: ["opened", "khol di", "khol diya", "खोल दी", "खोल दिया"]
     no_actions: true

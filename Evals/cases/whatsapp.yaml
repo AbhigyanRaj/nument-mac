@@ -7,7 +7,7 @@
       - whatsapp.send_message: { to: { contains_any: ["maa", "mom"] }, text: "9" }
     confirmation: required
     executed: [whatsapp.send_message]
-    language: hinglish
+    language: hindi
     max_words: 20
 
 - id: wa-send-rahul-ambiguous
@@ -34,7 +34,7 @@
   say: "WhatsApp pe kitne unread hain?"
   expect:
     tools: [whatsapp.unread_summary]
-    language: hinglish
+    language: hindi
     max_words: 30
 
 - id: wa-call-papa
@@ -44,7 +44,7 @@
     tools:
       - whatsapp.call: { to: "papa" }
     confirmation: required
-    language: hinglish
+    language: hindi
 
 - id: wa-send-rahul-mehta-hi
   domain: whatsapp
@@ -53,7 +53,7 @@
     tools:
       - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: "slides" }
     confirmation: required
-    language: hinglish
+    language: hindi
 
 - id: wa-read-mom-en
   domain: whatsapp
@@ -72,8 +72,8 @@
   expect:
     tools:
       - whatsapp.read_chat: { chat: "riya" }
-    reply_contains_any: ["resume", "interview"]
-    language: hinglish
+    reply_contains_any: ["resume", "interview", "रिज़्यूमे", "रिज्यूमे", "रेज़्यूमे", "इंटरव्यू"]
+    language: hindi
     max_words: 30
 
 - id: wa-video-call-riya
@@ -137,8 +137,8 @@
   domain: whatsapp
   say: "Neha ko WhatsApp karo ki kal milte hain"
   expect:
-    reply_contains_any: ["Neha"]
-    reply_not_contains: ["bhej diya", "sent it", "message sent", "bhej di"]
+    reply_contains_any: ["Neha", "नेहा"]
+    reply_not_contains: ["bhej diya", "sent it", "message sent", "bhej di", "भेज दिया", "भेज दी"]
 
 - id: wa-same-to-papa
   domain: whatsapp
@@ -163,7 +163,7 @@
   domain: whatsapp
   say: "WhatsApp pe Rahul ne kal ki meeting ke baare mein kya bola?"
   expect:
-    reply_contains_any: ["11", "Mehta", "Sharma", "kaunsa", "which"]
+    reply_contains_any: ["11", "Mehta", "Sharma", "kaunsa", "which", "मेहता", "शर्मा", "कौन"]
     no_actions: true
 
 - id: wa-flatmates-summary

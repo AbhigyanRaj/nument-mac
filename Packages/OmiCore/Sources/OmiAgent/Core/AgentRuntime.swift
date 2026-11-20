@@ -352,6 +352,8 @@ public actor AgentRuntime {
         }
         let notebook = await coreNotebookText()
         var packs = ToolRegistry.preselect(text: text, frontmostApp: run.input.live.frontmostApp).union(loadedPacks)
+        // Small talk and general questions use the faster `chat` route for the whole turn (same tools, same context).
+        let job: Job = ChatRouting.isConversational(text, packs: packs, live: run.input.live) ? .chat : .agent
         let systemPrompt = try deps.prompts.render(.system, ["owner_name": config.ownerName])
         let input = ContextInput(
             systemPrompt: systemPrompt, ownerName: config.ownerName, coreNotebook: notebook,
@@ -366,7 +368,7 @@ public actor AgentRuntime {
             try Task.checkCancellation()
             if let stop = checkTime(run) { return stop }
             let request = LLMRequest(
-                job: .agent, messages: messages, tools: deps.tools.specs(for: packs), cachePrefixEnd: built.cachePrefixEnd,
+                job: job, messages: messages, tools: deps.tools.specs(for: packs), cachePrefixEnd: built.cachePrefixEnd,
                 maxOutputTokens: config.maxOutputTokens, taskID: run.taskID,
                 maskedExcerpt: run.audit.line + "\n" + run.audit.maskedExcerpt)
             let completion: LLMCompletion
@@ -822,7 +824,10 @@ public actor AgentRuntime {
     }
 
     /// Opens the provider connection early (call on tap / wake) so the first request skips the TLS handshake.
-    public func prewarm() async { await deps.llm.prewarm(for: .agent) }
+    public func prewarm() async {
+        await deps.llm.prewarm(for: .agent)
+        await deps.llm.prewarm(for: .chat)
+    }
 
     private func makeMasker() async -> Masker {
         let first = config.ownerName.split(separator: " ").first.map(String.init)

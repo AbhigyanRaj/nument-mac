@@ -79,6 +79,7 @@ func testRoutingTable() -> RoutingTable {
         models: ["gpt-6-luna": .init(provider: .openAI, efforts: [.none, .low], firstTokenTimeoutMs: 8_000)],
         jobs: [
             "agent": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
+            "chat": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
             "extractMemory": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
         ])
 }
@@ -153,7 +154,7 @@ enum FakeTools {
             sendsContent: true, outputClass: .c2,
             preview: { args in
                 PreviewText(title: "Send message", spoken: "Send this to \(args.string("to") ?? "them")?",
-                            spokenHinglish: "Bhej doon?", editableField: "text")
+                            spokenHinglish: "भेज दूँ?", editableField: "text")
             }
         ) { args, _ in
             log.record("test.send", args)

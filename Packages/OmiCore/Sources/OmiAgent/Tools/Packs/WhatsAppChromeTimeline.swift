@@ -80,13 +80,16 @@ enum WhatsAppPack {
     static let send = ToolDefinition(
         name: "whatsapp.send_message",
         description: "Send a WhatsApp message to a person or group (the owner confirms first). Default for 'tell / message / bol do' "
-            + "to a person unless the owner says email. Unknown or ambiguous names come back as an error: then ask.",
+            + "to a person unless the owner says email. Pass the name as said: nicknames resolve, and unknown or ambiguous names "
+            + "come back as an error: only then ask. 'Same message to X too' = the same text. A message asking someone to pay "
+            + "is just a message.",
         schema: .object([.init("to", .string(description: "Name as the owner said it ('maa', 'Priya', 'Flatmates')")),
-                         .init("text", .string(description: "The message, in the owner's voice and language"))]),
+                         .init("text", .string(description: "The message in the owner's voice: their words, meaning, language and "
+                            + "script (Roman Hinglish stays Roman); fix only obvious typos"))]),
         risk: .risky, timeout: .seconds(30), pack: .whatsapp, sendsContent: true, outputClass: .c2,
         preview: { args in
             let to = args.string("to") ?? "them"
-            return PreviewText(title: "WhatsApp \(to)", spoken: "Send this to \(to)?", spokenHinglish: "\(to) ko bhej doon?", editableField: "text")
+            return PreviewText(title: "WhatsApp \(to)", spoken: "Send this to \(to)?", spokenHinglish: "\(to) को भेज दूँ?", editableField: "text")
         },
         precheck: resolveRecipient
     ) { args, ctx in
@@ -104,7 +107,7 @@ enum WhatsAppPack {
             let to = args.string("to") ?? "them"
             let video = args.bool("video") == true
             return PreviewText(title: video ? "Video call" : "Voice call", spoken: "\(video ? "Video call" : "Call") \(to)?",
-                               spokenHinglish: "\(to) ko \(video ? "video call" : "call") karoon?")
+                               spokenHinglish: "\(to) को \(video ? "वीडियो कॉल" : "कॉल") करूँ?")
         },
         precheck: resolveRecipient
     ) { args, ctx in
@@ -166,7 +169,9 @@ enum ChromePack {
     }
 
     static let media = ToolDefinition(
-        name: "chrome.media", description: "Pause, play or change volume of the video in the current Chrome tab (YouTube etc.).",
+        name: "chrome.media",
+        description: "Pause, play or change volume of the video in the current Chrome tab (YouTube etc.). With Chrome in front, "
+            + "'pause / play the video' means this, not Spotify.",
         schema: .object([.init("op", .string(enumValues: ["play", "pause", "toggle", "volume", "seek"])), .init("value", .number(), required: false)]),
         risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
     ) { args, ctx in

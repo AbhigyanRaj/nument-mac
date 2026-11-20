@@ -109,7 +109,7 @@ enum AppsPack {
         preview: { args in
             PreviewText(
                 title: "Force quit \(args.string("app") ?? "app")", spoken: "Force quit \(args.string("app") ?? "it")?",
-                spokenHinglish: "\(args.string("app") ?? "Isko") force quit kar doon?")
+                spokenHinglish: "\(args.string("app") ?? "इसे") फ़ोर्स क्विट कर दूँ?")
         }
     ) { args, ctx in
         let query = try ToolKit.required(args, "app")

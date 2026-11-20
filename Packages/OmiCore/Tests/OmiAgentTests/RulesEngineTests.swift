@@ -59,11 +59,11 @@ let ruleCases: [RuleCase] = [
     .init("volume twenty five percent", "volume.set", ["level": "25"]),
     .init("volume 100", "volume.set", ["level": "100"]),
     .init("volume 0", "volume.set", ["level": "0"]),
-    .init("volume 30 kar do", "volume.set", ["level": "30"], reply: "Volume 30 kar diya."),
-    .init("awaaz tees karo", "volume.set", ["level": "30"], reply: "Volume 30 kar diya."),
+    .init("volume 30 kar do", "volume.set", ["level": "30"], reply: "वॉल्यूम 30 कर दिया।"),
+    .init("awaaz tees karo", "volume.set", ["level": "30"], reply: "वॉल्यूम 30 कर दिया।"),
     .init("aawaz pachaas kar do", "volume.set", ["level": "50"]),
     .init("volume pachas pe karo", "volume.set", ["level": "50"]),
-    .init("volume bees", "volume.set", ["level": "20"], reply: "Volume 20 kar diya."),
+    .init("volume bees", "volume.set", ["level": "20"], reply: "वॉल्यूम 20 कर दिया।"),
     .init("आवाज़ तीस करो", "volume.set", ["level": "30"]),
     .init("um, volume 40 please", "volume.set", ["level": "40"]),
     .init("hey Omi set volume to 60", "volume.set", ["level": "60"]),
@@ -76,15 +76,15 @@ let ruleCases: [RuleCase] = [
     .init("turn the volume up", "volume.up"),
     .init("turn up the volume", "volume.up"),
     .init("louder", "volume.up"),
-    .init("awaaz badhao", "volume.up", reply: "Awaaz badha di."),
+    .init("awaaz badhao", "volume.up", reply: "आवाज़ बढ़ा दी।"),
     .init("thoda volume badha do", "volume.up"),
     .init("volume down", "volume.down", ["delta": "-10"]),
     .init("lower the volume", "volume.down"),
-    .init("awaaz kam karo", "volume.down", reply: "Awaaz kam kar di."),
+    .init("awaaz kam karo", "volume.down", reply: "आवाज़ कम कर दी।"),
     .init("thoda awaaz dheere karo", "volume.down"),
     .init("mute", "volume.mute", ["mute": "true"], reply: "Muted."),
     .init("mute the sound", "volume.mute"),
-    .init("mute kar do", "volume.mute", reply: "Mute kar diya."),
+    .init("mute kar do", "volume.mute", reply: "म्यूट कर दिया।"),
     .init("awaaz band karo", "volume.mute"),
     .init("unmute", "volume.unmute", ["mute": "false"]),
     // Brightness
@@ -96,7 +96,7 @@ let ruleCases: [RuleCase] = [
     .init("brightness badhao", "brightness.up"),
     .init("brightness down", "brightness.down"),
     .init("dim the screen", "brightness.down"),
-    .init("brightness kam karo", "brightness.down", reply: "Brightness kam kar di."),
+    .init("brightness kam karo", "brightness.down", reply: "ब्राइटनेस कम कर दी।"),
     // Media
     .init("pause", "media.pause", ["action": "pause"]),
     .init("pause the music", "media.pause"),
@@ -120,7 +120,7 @@ let ruleCases: [RuleCase] = [
     .init("turn off wifi", "wifi.set", ["on": "off"], reply: "Wi-Fi off."),
     .init("turn on Wi-Fi", "wifi.set", ["on": "on"]),
     .init("wifi off", "wifi.set", ["on": "off"]),
-    .init("wifi band karo", "wifi.set", ["on": "off"], reply: "Wi-Fi off kar diya."),
+    .init("wifi band karo", "wifi.set", ["on": "off"], reply: "वाई-फ़ाई बंद कर दिया।"),
     .init("wifi chalu kar do", "wifi.set", ["on": "on"]),
     .init("disable wifi", "wifi.set", ["on": "off"]),
     .init("turn wi fi on", "wifi.set", ["on": "on"]),
@@ -147,14 +147,14 @@ let ruleCases: [RuleCase] = [
     .init("turn off the display", "screen.sleep_display"),
     .init("screen off karo", "screen.sleep_display"),
     .init("take a screenshot", "screen.screenshot", ["area": "full"], reply: "Screenshot saved."),
-    .init("screenshot lo", "screen.screenshot", reply: "Screenshot le liya."),
+    .init("screenshot lo", "screen.screenshot", reply: "स्क्रीनशॉट ले लिया।"),
     .init("screenshot", "screen.screenshot"),
     .init("capture the screen", "screen.screenshot"),
     // Timer
     .init("set a timer for 5 minutes", "timer.set", ["seconds": "300"], reply: "Timer set for 5 minutes."),
     .init("timer for 10 min", "timer.set", ["seconds": "600"]),
     .init("set timer for five minutes", "timer.set", ["seconds": "300"]),
-    .init("paanch minute ka timer lagao", "timer.set", ["seconds": "300"], reply: "paanch minute ka timer laga diya."),
+    .init("paanch minute ka timer lagao", "timer.set", ["seconds": "300"], reply: "5 मिनट का टाइमर लगा दिया।"),
     .init("das minute ka timer laga do", "timer.set", ["seconds": "600"]),
     .init("start a 25 minute timer", "timer.set", ["seconds": "1500"]),
     .init("timer for an hour", "timer.set", ["seconds": "3600"]),
@@ -183,7 +183,7 @@ let ruleCases: [RuleCase] = [
     .init("rehne do", "agent.cancel"),
     .init("undo", "agent.undo", reply: "Undone."),
     .init("undo that", "agent.undo"),
-    .init("undo kar do", "agent.undo", reply: "Wapas kar diya."),
+    .init("undo kar do", "agent.undo", reply: "वापस कर दिया।"),
     .init("quiet mode on", "agent.quiet_mode", ["on": "on"], reply: "Quiet mode on."),
     .init("turn off quiet mode", "agent.quiet_mode", ["on": "off"]),
     .init("quiet mode band karo", "agent.quiet_mode", ["on": "off"]),
@@ -199,7 +199,7 @@ let ruleCases: [RuleCase] = [
     .init("open system settings", "app.open", ["app": "com.apple.systempreferences"]),
     .init("quit Slack", "app.quit", ["app": "com.tinyspeck.slackmacgap"], reply: "Closed Slack."),
     .init("close chrome", "app.quit", ["app": "com.google.Chrome"]),
-    .init("spotify band karo", "app.quit", ["app": "com.spotify.client"], reply: "Spotify band kar diya."),
+    .init("spotify band karo", "app.quit", ["app": "com.spotify.client"], reply: "Spotify बंद कर दिया।"),
     .init("quit handy", "app.quit", ["app": "com.handy.app"]),
     .init("hide slack", "app.hide", ["app": "com.tinyspeck.slackmacgap"]),
     .init("chrome hide karo", "app.hide", ["app": "com.google.Chrome"]),
@@ -281,7 +281,7 @@ struct RulesEngineTableTests {
 struct RulesEngineBehaviourTests {
     @Test func languageHintOverrides() {
         let m = RulesFixtures.engine.match("volume 30", language: .hi)
-        #expect(m?.reply == "Volume 30 kar diya.")
+        #expect(m?.reply == "वॉल्यूम 30 कर दिया।")
     }
 
     @Test func fast() {
@@ -342,11 +342,11 @@ struct RulesEngineBehaviourTests {
           patterns: ["[please] (turn|switch) [the] (wi fi|wifi) {s:onoff} [karo|kar do]"]
           tool: system.wifi
           args: { on: "{s}" }
-          reply: { en: "Wi-Fi {s}.", hi: "Wi-Fi {s} kar diya." }
+          reply: { en: "Wi-Fi {s}.", hi: "वाई-फ़ाई {s} कर दिया।" }
         """
         let e = try RulesEngine(yaml: yaml, appLookup: { _ in nil })
         #expect(e.match("turn the wifi off")?.args["on"] == "off")
-        #expect(e.match("switch wi fi on kar do")?.reply == "Wi-Fi on kar diya.")
+        #expect(e.match("switch wi fi on kar do")?.reply == "वाई-फ़ाई चालू कर दिया।")
         #expect(e.match("turn the wifi") == nil)
     }
 }

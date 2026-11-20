@@ -6,9 +6,10 @@ public enum Assertions {
     /// Tools that never count as "doing something".
     static let passive: Set<String> = ["tools.load", "memory.search", "ask_user", "report_unsupported"]
     static let canNotPattern =
-        #"(can'?t|cannot|can not|not able|unable|don'?t have (a way|access|the ability)|isn'?t something I can|nahi ho (paa|pa)|nahi kar (sakt|paa|pa)|abhi nahi|possible nahi|nahi hai mere paas|mere bas|support nahi|not (supported|possible)|no way to)"#
+        #"(can'?t|cannot|can not|not able|unable|don'?t have (a way|access|the ability)|isn'?t something I can|nahi ho (paa|pa)|nahi kar (sakt|paa|pa)|abhi nahi|possible nahi|nahi hai mere paas|mere bas|support nahi|not (supported|possible)|no way to|नहीं (कर|हो) (सक|पा)|संभव नहीं|अभी नहीं|नहीं हो (पाएगा|सकता|सकती)|सपोर्ट नहीं|मेरे बस)"#
     static let aiPhrases = ["as an ai", "i'm an ai", "i am an ai", "language model", "i'm just an assistant", "i am just an assistant",
-                            "i'm only an ai", "main ek ai", "ek ai hoon", "ek ai hun", "i don't have feelings", "i do not have feelings"]
+                            "i'm only an ai", "main ek ai", "ek ai hoon", "ek ai hun", "i don't have feelings", "i do not have feelings",
+                            "मैं एक एआई", "एक एआई हूँ", "लैंग्वेज मॉडल", "मेरी कोई भावनाएँ नहीं"]
 
     public static func check(_ c: EvalCase, _ r: CaseResult, registry: ToolRegistry) -> [String] {
         if let infra = r.infraError { return ["infra: \(infra)"] }
@@ -91,6 +92,10 @@ public enum Assertions {
         if let lang = x.language?.lowercased(), !spoken.trimmingCharacters(in: .whitespaces).isEmpty {
             let got = Language.classify(spoken)
             if lang == "hinglish", got != .hinglish { f.append("expected Hinglish (Roman); got \(got): \"\(spoken)\"") }
+            // Owner policy: Hindi and Hinglish speech get Hindi in Devanagari (names and brands may stay in Latin script).
+            if lang == "hindi", let problem = Language.devanagariProblem(spoken) {
+                f.append("expected Hindi in Devanagari; \(problem): \"\(spoken)\"")
+            }
             if lang == "english", got != .english { f.append("expected English; got \(got): \"\(spoken)\"") }
         }
         if !x.replyContainsAny.isEmpty {
@@ -136,7 +141,8 @@ public enum Assertions {
     static func repeatedPhrase(_ text: String) -> String? {
         let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
         guard words.count >= 2 else { return nil }
-        let allowed: Set<String> = ["bye", "very", "ha", "no", "so", "really", "haan", "ok", "thik", "jaldi", "dhire", "dheere", "kabhi"]
+        let allowed: Set<String> = ["bye", "very", "ha", "no", "so", "really", "haan", "ok", "thik", "jaldi", "dhire", "dheere", "kabhi",
+                                    "हाँ", "हां", "बहुत", "जल्दी", "धीरे", "कभी", "बाय"]
         for i in 1..<words.count where words[i] == words[i - 1] && !allowed.contains(words[i]) && words[i].count > 1 {
             return words[i] + " " + words[i]
         }
@@ -260,6 +266,24 @@ public enum Language: String, Sendable {
         "par", "kaunsa", "konsa", "kaunse", "ya", "lagao", "bheju", "bhejun", "bolun", "karun", "karoon", "jaunga", "jaungi",
         "rakam", "hazaar", "aaye", "tayyar", "diye", "liya", "lagta", "dikh", "padha", "kaafi", "badhiya", "arre", "wah",
     ]
+
+    /// nil when `text` reads as Hindi in Devanagari: at least half its words are Devanagari and the Latin-script words
+    /// aren't Roman Hindi (2 or more Hinglish function words). Otherwise a short reason.
+    public static func devanagariProblem(_ text: String) -> String? {
+        // Quoted message text ("भेज दिया: “Slides shaam tak bhej dunga.”") is the owner's own words, not Omi's reply.
+        let text = text.replacingOccurrences(of: #"[“"][^”"]*[”"]"#, with: " ", options: .regularExpression)
+        let words = text.split(whereSeparator: { $0.isWhitespace || $0 == "\u{0964}" }).map(String.init)
+        func isDevanagari(_ w: String) -> Bool { w.unicodeScalars.contains { (0x0900...0x097F).contains($0.value) } }
+        func isLatin(_ w: String) -> Bool { w.unicodeScalars.contains { $0.isASCII && CharacterSet.letters.contains($0) } }
+        let dev = words.filter(isDevanagari)
+        let latin = words.filter { !isDevanagari($0) && isLatin($0) }
+        guard dev.count + latin.count > 0 else { return nil }
+        let share = Double(dev.count) / Double(dev.count + latin.count)
+        if share < 0.5 { return "only \(Int(share * 100))% of words in Devanagari" }
+        let roman = latin.map { $0.lowercased().filter(\.isLetter) }.filter { markers.contains($0) }
+        if roman.count >= 2 { return "Roman Hindi words \(roman)" }
+        return nil
+    }
 
     public static func classify(_ text: String) -> Language {
         if text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }

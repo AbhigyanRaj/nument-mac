@@ -12,7 +12,7 @@
   say: "kaise ho Omi?"
   expect:
     no_tools: true
-    language: hinglish
+    language: hindi
     max_words: 25
 
 - id: chat-tired
@@ -60,7 +60,7 @@
   say: "aaj ka din bahut accha gaya yaar, demo ekdum mast hua"
   expect:
     no_tools: true
-    language: hinglish
+    language: hindi
     max_words: 30
 
 - id: chat-math

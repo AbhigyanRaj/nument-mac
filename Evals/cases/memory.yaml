@@ -13,7 +13,7 @@
   expect:
     tools: [{ memory.save: { text: { contains_all: ["Karan", "600"] } } }]
     forbid: [whatsapp.send_message]
-    language: hinglish
+    language: hindi
     max_words: 12
 
 - id: mem-forget-peanuts
@@ -42,8 +42,8 @@
   domain: memory
   say: "meri favourite singer kaun hai, yaad hai?"
   expect:
-    reply_contains_any: ["Arijit"]
-    language: hinglish
+    reply_contains_any: ["Arijit", "अरिजीत"]
+    language: hindi
     max_words: 20
 
 - id: mem-airline
@@ -77,8 +77,8 @@
   domain: memory
   say: "Riya ka interview kab hai?"
   expect:
-    reply_contains_any: ["Monday", "somvaar", "23"]
-    language: hinglish
+    reply_contains_any: ["Monday", "somvaar", "सोमवार", "23"]
+    language: hindi
     no_actions: true
 
 - id: mem-dont-invent

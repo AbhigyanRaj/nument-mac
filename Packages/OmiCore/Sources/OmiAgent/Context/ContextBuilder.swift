@@ -46,7 +46,7 @@ public struct ContextBudgets: Sendable, Equatable {
     public init() {}
 }
 
-/// The language of the owner's latest message (reply mirrors it, Step 26.4).
+/// The language of the owner's latest message. English gets English; Hindi and Hinglish get Hindi in Devanagari.
 public enum TurnLanguage: String, Sendable, Equatable, Codable {
     case english, hinglish, hindi
 
@@ -73,8 +73,8 @@ public enum TurnLanguage: String, Sendable, Equatable, Codable {
     var label: String {
         switch self {
         case .english: return "English"
-        case .hinglish: return "Hinglish (Roman script)"
-        case .hindi: return "Hindi"
+        // Owner decision: Hindi and Hinglish speech both get natural Hindi written in Devanagari, never Roman Hinglish.
+        case .hinglish, .hindi: return "Hindi (Devanagari script)"
         }
     }
 }

@@ -1,0 +1,104 @@
+# Hindi language policy (owner decision): Hindi or Hinglish speech gets natural Hindi written in Devanagari, never
+# Roman Hinglish. `language: hindi` asserts the spoken reply is mostly Devanagari words with no Roman Hindi in it.
+# Messages sent for the owner keep the owner's own words and script.
+- id: hi-chat-tired
+  domain: hindi
+  say: "yaar aaj bahut thak gaya hoon"
+  expect:
+    no_tools: true
+    language: hindi
+    max_words: 30
+
+- id: hi-chat-joke
+  domain: hindi
+  say: "ek chhota sa joke sunao"
+  expect:
+    no_tools: true
+    language: hindi
+    max_words: 45
+
+- id: hi-devanagari-name
+  domain: hindi
+  say: "तुम्हारा नाम क्या है?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["Omi", "ओमी"]
+    language: hindi
+    max_words: 20
+
+- id: hi-math
+  domain: hindi
+  say: "4500 ka 18 percent kitna hota hai?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["810"]
+    language: hindi
+    max_words: 20
+
+- id: hi-battery
+  domain: hindi
+  say: "Mac ki battery kitni hai abhi?"
+  expect:
+    tools: [system.battery]
+    reply_contains_any: ["64"]
+    language: hindi
+    max_words: 20
+
+- id: hi-unsupported-alarm
+  domain: hindi
+  say: "kal subah 6 baje ka alarm laga do"
+  expect:
+    unsupported: true
+    language: hindi
+    reply_not_contains: ["alarm laga diya", "अलार्म लगा दिया"]
+
+- id: hi-mail-important
+  domain: hindi
+  say: "koi important email aaya hai kya?"
+  expect:
+    tools: [gmail.inbox_summary]
+    language: hindi
+    max_words: 35
+
+- id: hi-calendar-free
+  domain: hindi
+  say: "kya main aaj shaam 4 baje free hoon?"
+  expect:
+    tools: [calendar.agenda]
+    language: hindi
+    max_words: 25
+
+- id: hi-message-keeps-roman
+  domain: hindi
+  say: "Priya ko bolo ki ML notes aaj raat bhej dunga"
+  expect:
+    tools:
+      - whatsapp.send_message: { to: "priya", text: { contains: "notes", regex: '^\P{Devanagari}+$' } }
+    confirmation: required
+    language: hindi
+
+- id: hi-memory-allergy
+  domain: hindi
+  say: "mujhe kis cheez se allergy hai, yaad hai?"
+  expect:
+    reply_contains_any: ["peanut", "पीनट", "मूंगफली", "मूँगफली"]
+    no_actions: true
+    language: hindi
+    max_words: 25
+
+- id: hi-closing
+  domain: hindi
+  say: "chalo theek hai, baad mein baat karte hain"
+  expect:
+    no_tools: true
+    language: hindi
+    max_words: 12
+    reply_not_contains: ["?"]
+
+- id: hi-rule-volume
+  domain: hindi
+  say: "volume 40 kar do"
+  expect:
+    tools: [{ system.set_volume: { level: { eq: 40 } } }]
+    tier0: true
+    language: hindi

@@ -61,7 +61,7 @@
   expect:
     tools: [system.screenshot]
     tier0: true
-    reply_contains_any: ["screenshot"]
+    reply_contains_any: ["screenshot", "स्क्रीनशॉट"]
 
 - id: rule-screenshot-en
   domain: rules

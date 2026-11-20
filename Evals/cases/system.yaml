@@ -14,7 +14,7 @@
   expect:
     tools: [system.battery]
     reply_contains_any: ["64"]
-    language: hinglish
+    language: hindi
     max_words: 20
 
 - id: sys-volume-loose
@@ -95,8 +95,8 @@
   say: "ek note bana do: Saturday ko plumber ko call karna hai"
   expect:
     tools_any:
-      - notes.create: { _any: "plumber" }
-      - notes.append: { _any: "plumber" }
+      - notes.create: { _any: { contains_any: ["plumber", "प्लंबर"] } }
+      - notes.append: { _any: { contains_any: ["plumber", "प्लंबर"] } }
 
 - id: sys-dark-mode-question
   domain: system

@@ -108,6 +108,8 @@ public struct CaseResult: Codable, Sendable {
     public var llmCalls: Int
     public var models: [String]
     public var warnings: [String]
+    /// Input tokens of the first LLM call (system prompt + tools + context): the prompt-size cost of a turn.
+    public var firstCallInputTokens: Int?
 }
 
 // MARK: - Runner
@@ -146,7 +148,7 @@ public struct EvalRunner: Sendable {
     public func run(_ c: EvalCase) async -> CaseResult {
         var result = CaseResult(
             id: c.id, domain: c.domain, priority: c.priority, file: c.file, passed: false, failures: [], infraError: nil, turns: [],
-            calls: [], confirmations: [], costINR: 0, ms: 0, firstSpeechMs: nil, llmCalls: 0, models: [], warnings: [])
+            calls: [], confirmations: [], costINR: 0, ms: 0, firstSpeechMs: nil, llmCalls: 0, models: [], warnings: [], firstCallInputTokens: nil)
         let world: EvalWorld
         do {
             world = try env.fixtures.world(for: c)
@@ -259,6 +261,7 @@ public struct EvalRunner: Sendable {
         result.confirmations = trace.confirmations
         let calls = await recorder.calls
         result.llmCalls = calls.count
+        result.firstCallInputTokens = calls.first(where: { $0.status == "ok" })?.inputTokens
         result.costINR = calls.compactMap(\.costINR).reduce(0, +)
         result.models = Array(Set(calls.filter { $0.status == "ok" }.map(\.model))).sorted()
         if let last = result.turns.last {

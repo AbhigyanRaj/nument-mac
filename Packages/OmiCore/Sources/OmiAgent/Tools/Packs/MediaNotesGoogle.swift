@@ -8,7 +8,7 @@ enum SpotifyPack {
     static let all: [ToolDefinition] = [control, nowPlaying, play, search]
 
     static let control = ToolDefinition(
-        name: "spotify.control", description: "Play, pause, next or previous in Spotify.",
+        name: "spotify.control", description: "Play, pause, next or previous in Spotify (a video in Chrome: chrome.media).",
         schema: .object([.init("op", .string(enumValues: SpotifyTools.Op.allCases.map(\.rawValue)))]), risk: .safe,
         timeout: .seconds(5), pack: .spotify, sideEffects: true
     ) { args, _ in
@@ -49,7 +49,7 @@ enum NotesPack {
     static let all: [ToolDefinition] = [create, append, search]
 
     static let create = ToolDefinition(
-        name: "notes.create", description: "Create a note in Apple Notes.",
+        name: "notes.create", description: "Create a note in Apple Notes (the owner's words and script).",
         schema: .object([.init("title", .string()), .init("body", .string())]), risk: .reversible, timeout: .seconds(10),
         pack: .notes, outputClass: .c2
     ) { args, _ in await NotesTools.create(title: try ToolKit.required(args, "title"), body: args.string("body") ?? "") }
@@ -93,7 +93,7 @@ enum GmailPack {
     static let send = ToolDefinition(
         name: "gmail.send",
         description: "Send an email (the owner confirms first). For replies pass thread_id. If you only have a name, find the "
-            + "address with gmail.inbox_summary (query 'from:name') before asking.",
+            + "address with gmail.inbox_summary (query 'from:name') before asking. Write the body in the owner's voice and language.",
         schema: .object([
             .init("to", .string(description: "Address or ⟨EMAIL_n⟩ token")), .init("subject", .string()), .init("body", .string()),
             .init("thread_id", .string(), required: false),
@@ -101,7 +101,7 @@ enum GmailPack {
         risk: .risky, timeout: .seconds(20), pack: .gmail, sendsContent: true, outputClass: .c2,
         preview: { args in
             let to = args.string("to") ?? "them"
-            return PreviewText(title: "Send email", spoken: "Send this to \(to)?", spokenHinglish: "\(to) ko bhej doon?",
+            return PreviewText(title: "Send email", spoken: "Send this to \(to)?", spokenHinglish: "\(to) को भेज दूँ?",
                                editableField: "body")
         }
     ) { args, ctx in
@@ -154,7 +154,7 @@ enum CalendarPack {
         },
         preview: { args in
             PreviewText(title: "Create event", spoken: "Create “\(args.string("title") ?? "this")” and send invites?",
-                        spokenHinglish: "Event bana ke invite bhej doon?")
+                        spokenHinglish: "इवेंट बनाकर इनवाइट भेज दूँ?")
         }
     ) { args, ctx in
         guard let cal = await ctx.services.calendar?() else { return .fail(notConnected) }
