@@ -287,6 +287,7 @@ final class VoiceCoordinator {
         }
         if dictation {
             capsule.model.preview = (finalText + " " + interimText).trimmingCharacters(in: .whitespaces)
+            capsule.relayout()
         } else {
             panel.model.state = .listening(final: finalText, interim: interimText)
             panel.reposition()
@@ -600,7 +601,7 @@ final class VoiceCoordinator {
     }
 
     private func finishDictation() {
-        capsule.model.phase = .finishing
+        capsule.model.phase = .finishing; capsule.relayout()
         Task { [weak self] in
             guard let self else { return }
             await self.live.finish()
@@ -632,9 +633,9 @@ final class VoiceCoordinator {
             guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }
             do {
                 try await self.inserter.insert(text, bundleID: self.dictationTarget)
-                self.capsule.model.phase = .inserted
+                self.capsule.model.phase = .inserted; self.capsule.relayout()
             } catch {
-                self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Omi")
+                self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Omi"); self.capsule.relayout()
             }
             self.capsule.hide(after: 0.6)
             self.unduck()
