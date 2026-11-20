@@ -104,16 +104,20 @@ public struct SynthesisRequest: Sendable, Equatable {
     public var rate: Double
     /// Output sample rate (the speech node's format). Buffers come back mono Float32 at this rate.
     public var sampleRate: Double
+    /// Model-specific settings for this voice (expressiveness, quality steps); engines ignore what they lack.
+    public var options: VoiceOptions
 
-    public init(text: String, voice: VoiceID, rate: Double = 1.05, sampleRate: Double = 48_000) {
+    public init(text: String, voice: VoiceID, rate: Double = 1.05, sampleRate: Double = 48_000,
+                options: VoiceOptions = VoiceOptions()) {
         self.text = text
         self.voice = voice
         self.rate = rate
         self.sampleRate = sampleRate
+        self.options = options
     }
 }
 
-/// A text-to-speech engine (Step 10.1). Apple voices by default (`AppleSpeechEngine`); Kokoro/cloud later.
+/// A text-to-speech engine (Step 10.1): Phonon by default, Apple voices, and the voice library's downloads.
 public protocol SpeechEngine: Sendable {
     /// Streams PCM buffers for `request.text` as they are rendered (mono Float32 at `request.sampleRate`).
     /// Cancelling the consuming task stops synthesis. Errors are `OmiError(.voiceFailed)`.
