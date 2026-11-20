@@ -75,6 +75,12 @@ public final class SettingsExtras {
     public var onSaveProvider: (ProviderDraft) -> Void = { _ in }
     public var onRoutingChange: (RoutingRow) -> Void = { _ in }
     public var onConnectGoogle: () -> Void = {}
+    public var googleClientReady = false
+    public var googleClientID = ""
+    public var googleClientSecret = ""
+    public var googleStatus = ""
+    public var onSaveGoogleClient: (String, String) -> Void = { _, _ in }
+    public var onDisconnectGoogle: (String) -> Void = { _ in }
     public init() {}
 }
 
@@ -292,5 +298,54 @@ struct SettingsCard<C: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: OmiTheme.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
+    }
+}
+
+/// Gmail + Calendar: your own Google OAuth client (one time), then connect accounts.
+struct GooglePage: View {
+    @Bindable var x: SettingsExtras
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("1. Google client").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
+                    if x.googleClientReady {
+                        HStack { Badge("Saved", tone: .green); Text("Your OAuth client is stored in the Keychain.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                            .padding(.bottom, 12)
+                    } else {
+                        Text("In Google Cloud Console: create a project, enable the Gmail API and Google Calendar API, then create an OAuth client of type “Desktop app”. Paste its ID and secret here.")
+                            .font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx2).fixedSize(horizontal: false, vertical: true)
+                        TextField("Client ID", text: $x.googleClientID).textFieldStyle(.roundedBorder)
+                        SecureField("Client secret", text: $x.googleClientSecret).textFieldStyle(.roundedBorder)
+                        HStack {
+                            Spacer()
+                            Button("Save") { x.onSaveGoogleClient(x.googleClientID, x.googleClientSecret) }
+                                .buttonStyle(InkButtonStyle())
+                                .disabled(x.googleClientID.isEmpty || x.googleClientSecret.isEmpty)
+                        }.padding(.bottom, 12)
+                    }
+                }
+            }
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("2. Accounts").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
+                    if x.googleAccounts.isEmpty {
+                        Text("No account connected yet. Omi uses the first one for Gmail and Calendar.").font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx3)
+                    }
+                    ForEach(x.googleAccounts) { a in
+                        HStack {
+                            Text(a.title).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)
+                            Spacer()
+                            Button("Disconnect") { x.onDisconnectGoogle(a.id) }.buttonStyle(SoftButtonStyle())
+                        }
+                    }
+                    if !x.googleStatus.isEmpty { Text(x.googleStatus).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                    HStack {
+                        Spacer()
+                        Button("Connect Google account") { x.onConnectGoogle() }.buttonStyle(InkButtonStyle()).disabled(!x.googleClientReady)
+                    }.padding(.bottom, 12)
+                }
+            }
+        }
     }
 }

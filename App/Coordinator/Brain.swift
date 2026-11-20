@@ -55,7 +55,7 @@ enum Brain {
     }
 
     static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler, bridge: BridgeServer?,
-                            meetings: MeetingStore? = nil) throws -> AgentRuntime {
+                            meetings: MeetingStore? = nil, google: GoogleAccounts? = nil) throws -> AgentRuntime {
         seedProvidersIfNeeded(secrets: env.secrets)
         let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
         let llm = try makeLLM(secrets: env.secrets, database: env.database)
@@ -66,7 +66,14 @@ enum Brain {
         let recall = Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
         let lexicon = (try? Data(contentsOf: res.appendingPathComponent("Lexicons/relationships.json"))).flatMap { try? RelationshipLexicon(data: $0) }
         let whatsapp = AppWhatsApp()
-        let services = ToolServices(apps: { appResolver }, memory: env.memory, recall: recall, secrets: env.secrets,
+        var gmail: (@Sendable () async -> (any MailService)?)?
+        var calendar: (@Sendable () async -> (any CalendarService)?)?
+        if let google {
+            gmail = { @Sendable in await MainActor.run { google.mail() } }
+            calendar = { @Sendable in await MainActor.run { google.calendar() } }
+        }
+        let services = ToolServices(apps: { appResolver }, gmail: gmail, calendar: calendar,
+                                    memory: env.memory, recall: recall, secrets: env.secrets,
                                     whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
                                     timeline: env.timeline, lexicon: lexicon, meetings: meetings)
         let deps = AgentDependencies(

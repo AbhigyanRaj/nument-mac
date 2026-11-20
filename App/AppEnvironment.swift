@@ -21,6 +21,7 @@ final class AppEnvironment {
     let memory: MemoryStore
     let timeline: TimelineStore
     let recorder: ActivityRecorder
+    lazy var google = GoogleAccounts(secrets: secrets)
     private(set) var startupNotice: String?
     private var timers: [Timer] = []
 
@@ -87,6 +88,32 @@ final class AppEnvironment {
     // MARK: Settings data
 
     func refreshSettingsExtras(_ x: SettingsExtras) async {
+        x.googleClientReady = google.config != nil
+        x.googleAccounts = google.accounts.enumerated().map { i, email in
+            ConnectionRow(id: email, title: email, detail: i == 0 ? "Used for Gmail and Calendar" : "", status: "Connected", ok: true)
+        }
+        x.onSaveGoogleClient = { [weak self, weak x] id, secret in
+            self?.google.saveClient(id: id, secret: secret)
+            x?.googleClientID = ""; x?.googleClientSecret = ""
+            if let x { Task { await self?.refreshSettingsExtras(x) } }
+        }
+        x.onConnectGoogle = { [weak self, weak x] in
+            guard let self, let x else { return }
+            x.googleStatus = "Finish signing in in your browser…"
+            Task {
+                do {
+                    let email = try await self.google.connect()
+                    x.googleStatus = "Connected \(email)."
+                } catch {
+                    x.googleStatus = "Sign-in didn't finish. Try again."
+                }
+                await self.refreshSettingsExtras(x)
+            }
+        }
+        x.onDisconnectGoogle = { [weak self, weak x] email in
+            self?.google.disconnect(email)
+            if let x { Task { await self?.refreshSettingsExtras(x) } }
+        }
         let facts = (try? await memory.allActiveFacts(limit: 500)) ?? []
         let df = DateFormatter(); df.dateFormat = "d MMM"
         x.facts = facts.map { f in

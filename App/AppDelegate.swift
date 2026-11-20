@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         for session in bridge.sessions { mc.handle(.connected(session)) }  // profiles that connected before us
                     }
                     let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler,
-                                                        bridge: self.bridge, meetings: self.meetings?.store)
+                                                        bridge: self.bridge, meetings: self.meetings?.store, google: env.google)
                     voice.attach(runtime: runtime)
                 } catch {
                     Log.app.error("agent runtime failed to start")

@@ -238,8 +238,7 @@ public struct SettingsView: View {
         case .speed: SpeedPage(x: model.extras)
         case .routing: RoutingPage(x: model.extras)
         case .google:
-            statusCard(model.extras.googleAccounts, empty: "No Google account connected. Connect to let Omi read and send Gmail and manage Calendar.")
-            HStack { Spacer(); Button("Connect Google account") { model.extras.onConnectGoogle() }.buttonStyle(InkButtonStyle()) }
+            GooglePage(x: model.extras)
         default:
             card {
                 Text("Coming with this feature.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14)
