@@ -461,6 +461,24 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Mac went to sleep: stop listening cleanly. On wake: rebuild audio (devices may have changed) and resume.
+    func systemWillSleep() {
+        cancelAll()
+        stopWakeListening()
+        Task { @AudioActor [engine] in engine.stop() }
+        audioReady = false
+    }
+
+    func systemDidWake() {
+        Task { @AudioActor [engine] in
+            let ok = (try? engine.start()) != nil
+            await MainActor.run { [weak self] in
+                self?.audioReady = ok
+                if ok, self?.wakeEnabled == true { self?.startWakeListening() }
+            }
+        }
+    }
+
     /// Audio engine + voice without wake listening (onboarding previews and enrollment, before setup finishes).
     func prepareAudio() {
         if !audioStarted {

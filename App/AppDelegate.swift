@@ -55,6 +55,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settingsWindow.chromeProfiles = { [weak self] in self?.bridge?.sessions.map(\.profile.email) ?? [] }
         settingsWindow.onReport = { [weak self] in self?.reportProblem(note: nil) }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.voice?.systemWillSleep() }
+        }
+        wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard OnboardingWindowController.isComplete else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.voice?.systemDidWake() }
+            }
+        }
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
         startBridge()
@@ -169,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             menu.addItem(.separator())
             menu.addItem(withTitle: "Talk to Omi  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "What can I say?", action: #selector(openSkills), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             let debug = NSMenuItem(title: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "")
@@ -211,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func openSettings() { settingsWindow.show() }
+    @objc private func openSkills() { settingsWindow.show(page: .skills) }
 
     /// Writes accessibility maps of the owner's main apps (values truncated to 20 chars) for building tools (Step 2.9).
     @objc private func dumpAXMaps() {
