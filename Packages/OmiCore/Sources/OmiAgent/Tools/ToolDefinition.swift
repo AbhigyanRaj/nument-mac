@@ -1,4 +1,5 @@
 import Foundation
+import OmiComputer
 import OmiFoundation
 import OmiLLM
 import OmiMemory
@@ -209,6 +210,8 @@ public struct ToolServices: Sendable {
     public var timeline: TimelineStore?
     public var lexicon: RelationshipLexicon?
     public var meetings: MeetingStore?
+    /// Computer-use agent for `computer.do` / `screen.read` (nil → those tools say it isn't set up).
+    public var computer: ComputerAgent?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
@@ -217,9 +220,10 @@ public struct ToolServices: Sendable {
         claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,
         secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
         chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil,
-        meetings: MeetingStore? = nil
+        meetings: MeetingStore? = nil, computer: ComputerAgent? = nil
     ) {
         self.meetings = meetings
+        self.computer = computer
         self.whatsapp = whatsapp
         self.chrome = chrome
         self.timeline = timeline

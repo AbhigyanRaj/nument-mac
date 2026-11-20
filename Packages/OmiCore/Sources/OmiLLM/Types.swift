@@ -36,9 +36,19 @@ public enum ImageDetail: String, Sendable, Codable {
     case low, high, auto
 }
 
+/// MIME type of image bytes in a `.image` part (the label says png, but JPEG keeps screenshots small).
+public enum ImageMime {
+    public static func sniff(_ data: Data) -> String {
+        let head = [UInt8](data.prefix(4))
+        if head.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
+        if head.starts(with: [0x52, 0x49, 0x46, 0x46]) { return "image/webp" }
+        return "image/png"
+    }
+}
+
 public enum Part: Sendable, Equatable {
     case text(String)
-    /// Vision steps only.
+    /// Vision steps only. PNG or JPEG bytes (the MIME type is sniffed).
     case image(png: Data, detail: ImageDetail)
     /// A tool call made by the model. `signature` is provider state that must be echoed back
     /// (Gemini 3 `thoughtSignature`); nil for OpenAI.
@@ -99,11 +109,13 @@ public struct ToolSpec: Sendable, Equatable {
 /// What a call is for; the router maps each job to a model (Step 11.4).
 public enum Job: String, Sendable, Codable, CaseIterable {
     case agent, chat, vision, hard, polish, summarize, extractMemory, classify
+    /// Computer-use planner on a text perception (DOM / AX) and on a marked screenshot.
+    case computer, computerVision
 
     /// Interactive jobs get fewer retries and short Retry-After tolerance.
     public var isInteractive: Bool {
         switch self {
-        case .agent, .chat, .vision, .hard, .polish, .classify: return true
+        case .agent, .chat, .vision, .hard, .polish, .classify, .computer, .computerVision: return true
         case .summarize, .extractMemory: return false
         }
     }

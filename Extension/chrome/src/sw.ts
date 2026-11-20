@@ -76,6 +76,15 @@ async function inContent(tabId: number, cmd: string, args: unknown) {
   return out.data;
 }
 
+function waitForLoad(tabId: number, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const t = setTimeout(done, ms);
+    function done() { clearTimeout(t); chrome.tabs.onUpdated.removeListener(listener); resolve(); }
+    function listener(id: number, info: chrome.tabs.TabChangeInfo) { if (id === tabId && info.status === "complete") done(); }
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
 async function handle(cmd: string, a: any): Promise<unknown> {
   switch (cmd) {
     case "tabs.list": {
@@ -93,6 +102,17 @@ async function handle(cmd: string, a: any): Promise<unknown> {
       await chrome.tabs.update(t.id!, { active: true });
       await chrome.windows.update(t.windowId, { focused: true });
       return { tabId: t.id };
+    }
+    case "tabs.navigate": {
+      const t = await tabOrActive(a.tabId);
+      await chrome.tabs.update(t.id!, { url: a.url });
+      await waitForLoad(t.id!, a.timeoutMs ?? 10_000);
+      const done = await chrome.tabs.get(t.id!);
+      return { tabId: t.id, url: done.url, title: done.title };
+    }
+    case "tabs.active": {
+      const t = await tabOrActive(a.tabId);
+      return { tabId: t.id, windowId: t.windowId, url: t.url, title: t.title, status: t.status };
     }
     case "tabs.close": { const t = await tabOrActive(a.tabId); await chrome.tabs.remove(t.id!); return { closed: t.id }; }
     case "page.screenshot": {

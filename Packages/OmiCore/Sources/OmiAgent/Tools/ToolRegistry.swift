@@ -13,7 +13,8 @@ public struct ToolRegistry: Sendable {
     public static func standard() -> ToolRegistry {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
-                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all)
+                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
+                + ComputerPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -87,6 +88,13 @@ public struct ToolRegistry: Sendable {
         }
         if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
+        // Anything on screen without a dedicated tool: forms, buttons, settings, other apps, multi-app flows.
+        if any(["fill", "form", "forms", "click", "scroll", "navigate", "screen", "on my screen", "go to", "type in", "slack", "notion",
+                "sheet", "sheets", "spreadsheet", "excel", "settings", "system settings", "toggle", "enable", "disable", "turn on",
+                "turn off", "tick", "uncheck", "button", "field", "dropdown", "submit", "sign up", "register", "book",
+                "copy", "paste", "teams", "discord", "telegram", "figma", "finder", "textedit", "keynote", "bhar*", "daba*"]) {
+            packs.insert(.computer)
+        }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):

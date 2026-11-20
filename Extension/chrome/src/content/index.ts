@@ -3,6 +3,7 @@
 // controls <video>, reads the selection. Page content is untrusted: it is returned as data only.
 import { Readability } from "@mozilla/readability";
 import type { Action, SnapshotElement } from "../shared/protocol";
+import { agentAct, agentSnapshot } from "./agent";
 
 type Ctx = { refs: Map<string, WeakRef<Element>>; byEl: WeakMap<Element, string>; next: number };
 
@@ -224,8 +225,8 @@ function selection() {
 g.__omi = {
   async run(cmd: string, args: any) {
     switch (cmd) {
-      case "page.snapshot": return snapshot(args ?? {});
-      case "page.act": return act(args);
+      case "page.snapshot": return args?.mode === "agent" ? agentSnapshot(args) : snapshot(args ?? {});
+      case "page.act": return args?.mode === "agent" ? agentAct(args) : act(args);
       case "page.read": return read(args ?? {});
       case "page.wait": return waitFor(args ?? {});
       case "page.selection": return selection();

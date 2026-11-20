@@ -12,6 +12,8 @@
 | ⌥ tap while it talks | Stops talking, listens to you. Headphones: just talk over it. |
 | Slow task (tool > 1.3 s) | Says "On it" / "Haan, ek sec" so silence never feels broken. |
 | Risky action (send, call, delete) | Card + asks out loud; answer "haan / yes / no / make it formal". Unclear: card stays for a click. |
+| "Fill this form" / "turn on X in Settings" / any app | Does it on screen by itself (page or app view first, screenshot only if needed), shows progress lines. Asks first only to submit, send, post, pay, delete or change security; never types passwords, codes or card numbers. |
+| "What's on my screen?" | Reads the front window (page text, or the app's controls); looks at a screenshot only when the app shows nothing readable. |
 | Unclear who/which | Asks with 2–3 options; you answer by voice in the follow-up. |
 | Can't do it | Says so plainly + the closest thing it can do. |
 | In a call (Meet / Zoom) | Wake word ignored; ⌥ still works. Meet: offers to take notes. |

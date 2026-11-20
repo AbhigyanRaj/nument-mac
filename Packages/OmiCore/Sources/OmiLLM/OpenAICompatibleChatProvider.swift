@@ -97,7 +97,7 @@ public struct OpenAICompatibleChatProvider: LLMProvider {
                     content.append([
                         "type": "image_url",
                         "image_url": [
-                            "url": .string("data:image/png;base64," + png.base64EncodedString()),
+                            "url": .string("data:\(ImageMime.sniff(png));base64," + png.base64EncodedString()),
                             "detail": .string(detail.rawValue),
                         ],
                     ])

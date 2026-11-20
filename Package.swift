@@ -17,7 +17,7 @@ let package = Package(
             name: "OmiApp",
             dependencies: ["OmiFoundation", "OmiStore", "OmiSecrets", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake",
                            "OmiASR", "OmiTTS", "OmiLLM", "OmiPrivacy", "OmiMemory", "OmiResolve", "OmiAX",
-                           "OmiTools", "OmiBridge", "OmiAgent", "OmiUI", "OmiVoiceID"].map { .product(name: $0, package: core) },
+                           "OmiTools", "OmiBridge", "OmiComputer", "OmiAgent", "OmiUI", "OmiVoiceID"].map { .product(name: $0, package: core) },
             path: "App",
             exclude: ["Info.plist", "Omi.entitlements", "Resources", "LaunchAgents"],
             swiftSettings: [.swiftLanguageMode(.v6)]

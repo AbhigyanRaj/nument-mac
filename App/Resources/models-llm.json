@@ -16,7 +16,9 @@
     "polish": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "maxOutputTokens": 600, "note": "dictation; no fallback (local text), 600 ms budget" },
     "summarize": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "fallback": { "model": "gemini-3.8-flash", "effort": "none" }, "maxOutputTokens": 1500 },
     "extractMemory": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "fallback": { "model": "gemini-3.8-flash", "effort": "none" }, "maxOutputTokens": 1500, "note": "structured output" },
-    "classify": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "maxOutputTokens": 200 }
+    "classify": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "maxOutputTokens": 200 },
+    "computer": { "primary": { "model": "gemini-3.5-flash-lite", "effort": "minimal" }, "fallback": { "model": "gpt-6-luna", "effort": "none" }, "maxOutputTokens": 1500, "note": "computer.do planner on DOM/AX text (Evals/computer)" },
+    "computerVision": { "primary": { "model": "gemini-3.5-flash-lite", "effort": "minimal" }, "fallback": { "model": "gemini-3.8-flash", "effort": "low" }, "maxOutputTokens": 1500, "note": "computer.do planner on a Set-of-Marks screenshot" }
   },
   "escalation": { "agent": "hard", "chat": "hard" }
 }

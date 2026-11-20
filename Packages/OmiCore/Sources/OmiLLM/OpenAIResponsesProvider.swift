@@ -97,7 +97,7 @@ public struct OpenAIResponsesProvider: LLMProvider {
                 case .image(let png, let detail):
                     hasImage = true
                     content.append([
-                        "type": "input_image", "image_url": .string("data:image/png;base64," + png.base64EncodedString()),
+                        "type": "input_image", "image_url": .string("data:\(ImageMime.sniff(png));base64," + png.base64EncodedString()),
                         "detail": .string(detail.rawValue),
                     ])
                 case .toolCall(let id, let name, let args, _):
