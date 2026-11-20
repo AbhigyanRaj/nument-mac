@@ -5,6 +5,7 @@ import OmiBridge
 import OmiFoundation
 import OmiInput
 import OmiUI
+import ServiceManagement
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -22,6 +23,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var capsule = CapsuleController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // One Omi at a time (e.g. the installed app and a dev build): hand over to the running one.
+        let me = ProcessInfo.processInfo.processIdentifier
+        if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.voicely.omi")
+            .first(where: { $0.processIdentifier != me }), ProcessInfo.processInfo.environment["OMI_ALLOW_SECOND"] == nil {
+            Log.app.notice("another Omi is running; exiting")
+            other.activate()
+            NSApp.terminate(nil)
+            return
+        }
         NSApp.setActivationPolicy(.accessory)
         OmiTheme.registerFonts()
 
@@ -65,7 +75,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 voice.settingsSnapshot = { prefsStore.snapshot }
-                settingsWindow.onSettingsChanged = { [weak voice] snap in voice?.applySettings(snap) }
+                settingsWindow.onSettingsChanged = { [weak voice] snap in
+                    voice?.applySettings(snap)
+                    AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
+                }
+                AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)
                 settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
                 voice.polishSettings = { (prefsStore.snapshot.dictationPolish, prefsStore.snapshot.dictationHindiScript) }
                 do {
@@ -243,6 +257,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
         let name = settingsStore.snapshot.ownerName
         return name.isEmpty ? "\(part)." : "\(part), \(name)."
+    }
+
+    // MARK: Lifecycle
+
+    /// Opening Omi again (Spotlight, Launchpad, Finder) while it runs shows the panel.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if OnboardingWindowController.isComplete { panel?.show(); panel?.reposition() } else { onboarding.show() }
+        return false
+    }
+
+    /// Start at login (Settings → General). Only the installed copy registers, never dev builds.
+    static func applyLaunchAtLogin(_ enabled: Bool) {
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        let service = SMAppService.mainApp
+        do {
+            if enabled, service.status != .enabled { try service.register() }
+            if !enabled, service.status == .enabled { try service.unregister() }
+        } catch {
+            Log.app.error("login item update failed")
+        }
     }
 
     // MARK: Chrome bridge

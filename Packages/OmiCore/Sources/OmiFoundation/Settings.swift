@@ -9,6 +9,7 @@ public enum SettingsKeys {
     public static let ownerName = "owner.name"
     public static let appearance = "ui.appearance"
     public static let quietMode = "ui.quietMode"
+    public static let launchAtLogin = "app.launchAtLogin"
     public static let replyStyle = "ui.replyStyle"
     public static let followUpSeconds = "ui.followUpSeconds"
     public static let ttsVoiceEnglish = "voice.ttsVoice.en"
@@ -205,6 +206,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var ownerName = ""
     public var appearance = Appearance.system
     public var quietMode = false
+    public var launchAtLogin = true
     public var replyStyle = ReplyStyle.speakAndShow
     public var followUpSeconds = 8
     /// Empty until onboarding picks a voice.
@@ -307,6 +309,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.ownerName, \.ownerName),
             field(K.appearance, \.appearance),
             field(K.quietMode, \.quietMode),
+            field(K.launchAtLogin, \.launchAtLogin),
             field(K.replyStyle, \.replyStyle),
             field(K.followUpSeconds, \.followUpSeconds),
             field(K.ttsVoiceEnglish, \.ttsVoiceEnglish),

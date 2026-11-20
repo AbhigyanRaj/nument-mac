@@ -1,5 +1,5 @@
 SHELL := /bin/zsh
-.PHONY: build run release test logs lint fmt ext cert
+.PHONY: build run release install dmg test logs lint fmt ext cert
 APP := build/debug/Omi.app
 
 build:            ## build + bundle debug app
@@ -8,6 +8,10 @@ run: build
 	pkill -x Omi || true; open $(APP)
 release:
 	./Scripts/bundle.sh release
+install:          ## optimized build → /Applications/Omi.app, native host, launch
+	./Scripts/install.sh
+dmg:              ## build/Omi-<version>.dmg
+	./Scripts/make-dmg.sh
 test:
 	cd Packages/OmiCore && ../../Scripts/swift-test.sh
 logs:

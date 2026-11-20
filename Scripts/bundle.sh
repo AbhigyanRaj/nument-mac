@@ -5,8 +5,8 @@ set -euo pipefail
 CONFIG=${1:-debug}
 ROOT=${0:A:h:h}
 cd "$ROOT"
-swift build -c "$CONFIG" -j 4 --product Omi
-swift build -c "$CONFIG" -j 4 --product omi-native-host
+swift build -c "$CONFIG" -j ${OMI_JOBS:-2} --product Omi
+swift build -c "$CONFIG" -j ${OMI_JOBS:-2} --product omi-native-host
 BIN=$(swift build -c "$CONFIG" --show-bin-path)
 APP="build/$CONFIG/Omi.app"
 rm -rf "$APP"

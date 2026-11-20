@@ -51,6 +51,7 @@ final class SettingsWindowController {
         let s = store.snapshot
         model.ownerName = s.ownerName
         model.quietMode = s.quietMode
+        model.launchAtLogin = s.launchAtLogin
         model.speakReplies = s.replyStyle == .speakAndShow
         model.followUpSeconds = Double(s.followUpSeconds)
         model.heyOmi = s.wakeHeyEnabled
@@ -89,6 +90,7 @@ final class SettingsWindowController {
         store.update { s in
             s.ownerName = m.ownerName
             s.quietMode = m.quietMode
+            s.launchAtLogin = m.launchAtLogin
             s.replyStyle = m.speakReplies ? .speakAndShow : .showOnly
             s.followUpSeconds = Int(m.followUpSeconds)
             s.wakeHeyEnabled = m.heyOmi
