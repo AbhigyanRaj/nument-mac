@@ -6,8 +6,8 @@ let v6: [SwiftSetting] = [.swiftLanguageMode(.v6)]
 func lib(_ name: String, _ deps: [Target.Dependency] = [], resources: [Resource]? = nil) -> Target {
     .target(name: name, dependencies: deps, resources: resources, swiftSettings: v6)
 }
-func tests(_ name: String, _ deps: [Target.Dependency] = []) -> Target {
-    .testTarget(name: "\(name)Tests", dependencies: [.byName(name: name)] + deps, swiftSettings: v6)
+func tests(_ name: String, _ deps: [Target.Dependency] = [], exclude: [String] = []) -> Target {
+    .testTarget(name: "\(name)Tests", dependencies: [.byName(name: name)] + deps, exclude: exclude, swiftSettings: v6)
 }
 
 let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiVoiceID", "OmiASR",
@@ -37,7 +37,7 @@ let package = Package(
         lib("OmiInput", ["OmiFoundation"]),
         lib("OmiAudio", ["OmiFoundation"]),
         lib("OmiVAD", ["OmiAudio"]),
-        lib("OmiWake", ["OmiAudio"]),
+        lib("OmiWake", ["OmiAudio"], resources: [.copy("Resources/WakeEmbedding.mlmodelc"), .copy("Resources/WakeHead.json"), .copy("Resources/WakeHead.bin")]),
         // Voice ID: CAM++ speaker embeddings on Core ML (3D-Speaker, Apache-2.0); model compiled on first use.
         lib("OmiVoiceID", ["OmiFoundation", "OmiSecrets"], resources: [.copy("Resources/CAMPPlus.mlpackage")]),
         lib("OmiLLM", ["OmiFoundation", "OmiSecrets"]),
@@ -58,5 +58,5 @@ let package = Package(
                            "OmiSecrets", "Yams"]),
         // `omi-eval`: the eval runner (implementation.md Step 30). Real agent + real LLM, dry-run world.
         .executableTarget(name: "OmiEvalCLI", dependencies: ["OmiEvalKit"], path: "Sources/OmiEvalCLI", swiftSettings: v6),
-    ] + modules.map { tests($0) }
+    ] + modules.map { tests($0, exclude: $0 == "OmiWake" ? ["Fixtures"] : []) }
 )

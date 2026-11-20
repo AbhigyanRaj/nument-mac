@@ -16,3 +16,4 @@ Tools/**/__pycache__/
 docs/private/
 Evals/fixtures/private/
 .claude/
+!Packages/OmiCore/Sources/OmiWake/Resources/WakeEmbedding.mlmodelc/

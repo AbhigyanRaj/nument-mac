@@ -1,0 +1,76 @@
+{
+ "version": 1,
+ "window": 16,
+ "embeddingDim": 96,
+ "outputs": [
+  "omi",
+  "hey"
+ ],
+ "layers": [
+  {
+   "type": "linear",
+   "inputs": 1536,
+   "outputs": 128
+  },
+  {
+   "type": "layernorm",
+   "dim": 128,
+   "eps": 1e-05
+  },
+  {
+   "type": "relu"
+  },
+  {
+   "type": "linear",
+   "inputs": 128,
+   "outputs": 128
+  },
+  {
+   "type": "layernorm",
+   "dim": 128,
+   "eps": 1e-05
+  },
+  {
+   "type": "relu"
+  },
+  {
+   "type": "linear",
+   "inputs": 128,
+   "outputs": 2
+  },
+  {
+   "type": "sigmoid"
+  }
+ ],
+ "templateLayer": 5,
+ "operating": [
+  {
+   "sensitivity": 0.0,
+   "omi": 0.97,
+   "hey": 0.95
+  },
+  {
+   "sensitivity": 0.25,
+   "omi": 0.9,
+   "hey": 0.85
+  },
+  {
+   "sensitivity": 0.5,
+   "omi": 0.8,
+   "hey": 0.7
+  },
+  {
+   "sensitivity": 0.75,
+   "omi": 0.6,
+   "hey": 0.5
+  },
+  {
+   "sensitivity": 1.0,
+   "omi": 0.4,
+   "hey": 0.3
+  }
+ ],
+ "smoothing": 2,
+ "refractoryMs": 1500,
+ "trainedOn": "v1 (interim): TTS say+Kokoro (train voices) + LibriSpeech train-clean shard 0; thresholds hand-set"
+}

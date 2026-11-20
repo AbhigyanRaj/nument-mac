@@ -1,6 +1,7 @@
 import Foundation
 
-/// v1 wake detection over on-device live transcription (decision-log: used until the trained "Hey Omi" model lands).
+/// Fallback wake detection over on-device live transcription. The primary path is `WakeWordModel` (trained
+/// keyword spotter); this stays for when the model can't load and as a cross-check.
 /// Feeds partial transcripts; fires when the wake phrase appears at the start of an utterance (or after a pause).
 public struct PhraseSpotter: Sendable {
     public enum Phrase: String, Sendable { case heyOmi, omi }
@@ -14,12 +15,13 @@ public struct PhraseSpotter: Sendable {
     public init(plainOmiEnabled: Bool = true) { self.plainOmiEnabled = plainOmiEnabled }
 
     /// How recognizers commonly hear "Omi" (Indian English): normalized single tokens.
-    static let omiForms: Set<String> = ["omi", "omee", "omie", "ommi", "ommy", "omy", "oemi", "aumi", "homi", "omni"]
+    static let omiForms: Set<String> = ["omi", "omee", "omie", "ommi", "ommy", "omy", "oemi", "aumi", "homi", "omni",
+                                        "ohmi", "ohmee", "omii", "omiii", "oomi", "omey", "omhi"]
     /// Two-token forms ("oh me", "o me").
-    static let omiPairs: Set<String> = ["oh me", "o me", "oh mi", "o mi", "ho me"]
-    static let heyForms: Set<String> = ["hey", "hi", "hay", "he", "a", "ay", "hai", "ok", "okay"]
+    static let omiPairs: Set<String> = ["oh me", "o me", "oh mi", "o mi", "ho me", "oh mee", "o mee", "oh mii"]
+    static let heyForms: Set<String> = ["hey", "hi", "hay", "he", "a", "ay", "hai", "ok", "okay", "hello", "arre", "arey", "oye", "heyy"]
     /// Plain "Omi" alone is only accepted from these exact forms (stricter: fewer false wakes).
-    static let strictOmiForms: Set<String> = ["omi", "omee", "omie", "ommi"]
+    static let strictOmiForms: Set<String> = ["omi", "omee", "omie", "ommi", "ohmi", "ohmee", "omii", "omiii"]
 
     public func spot(_ partial: String) -> Hit? {
         let words = Self.normalize(partial)
