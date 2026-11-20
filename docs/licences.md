@@ -22,4 +22,15 @@ Verified 20 Nov 2026 from the upstream LICENSE file or Hugging Face model card (
 | Model: handy-computer/Qwen3-ASR-0.6B-gguf, `Qwen3-ASR-0.6B-Q8_0.gguf` | file sha256 `f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8` (Handy snapshot `e4e16599`) | Apache-2.0 | yes | GGUF conversion of Qwen/Qwen3-ASR-0.6B (credit both). |
 | Apple Speech (SpeechAnalyzer/SpeechTranscriber/DictationTranscriber), AVSpeechSynthesizer | macOS 26.5 SDK | Apple SDK | yes | System frameworks. |
 
-Not yet verified (outside this spike's scope): GRDB, KeyboardShortcuts, Yams, MCP swift-sdk, onnxruntime, EmbeddingGemma, openWakeWord, speaker-embedding models, Whisper large-v3-turbo.
+## Voice ID (Step 9.5)
+
+| Item | Pinned as | Licence | Public OK | Attribution / notes |
+|---|---|---|---|---|
+| Model: iic/speech_campplus_sv_zh_en_16k-common_advanced (3D-Speaker CAM++, 192-d, zh+en, 200k speakers) | ModelScope `campplus_cn_en_common.pt` sha256 `92f29b94e6948786a26778c9e302525d185bb08c8b9f5252ed98776902840199` | Apache-2.0 (model card `license: Apache License 2.0`) | yes | Trained on Alibaba's own large zh/en speaker data (no VoxCeleb CC-BY dependency). Credit "CAM++, 3D-Speaker, Alibaba DAMO Academy" + Apache text. |
+| Core ML conversion `Packages/OmiCore/Sources/OmiVoiceID/Resources/CAMPPlus.mlpackage` | made by `Tools/voiceid/convert.py` (coremltools 9.0, torch 2.7.0), fp32, 27.7 MB | Apache-2.0 (derivative) | yes | Format conversion only; parity cos ≥ 0.99999 vs PyTorch for 0.45–7.3 s inputs. |
+| modelscope/3D-Speaker (model code, adapted in `Tools/voiceid/campplus.py`) | commit `065629c313eaf1a01c65c640c46d77e61e9607b4` | Apache-2.0 (LICENSE file) | yes | Only the CAM++ network definition + fbank recipe are used (in the conversion script); nothing from it ships as code. |
+| Rejected: FluidInference/speaker-diarization-coreml (pyannote/WeSpeaker ResNet34 embedding) | HF | "scoped-cc-by-4.0" (other) | — | Not Apache/MIT/BSD. |
+| Rejected: FluidInference/campplus-coreml | HF `f316edbc` | "campplus-upstream" (other) | — | Chinese-only CAM++ (`zh-cn_16k-common`); licence field not a standard id. Same architecture as ours. |
+| Considered: iic/speech_campplus_sv_en_voxceleb_16k, Wespeaker CAM++/ResNet (VoxCeleb) | ModelScope / HF | Apache-2.0 card, but WeSpeaker states VoxCeleb-trained models follow the dataset's CC-BY-4.0 | — | Measured as an alternative (docs/spike-voiceid.md); not shipped. |
+
+Not yet verified (outside this spike's scope): GRDB, KeyboardShortcuts, Yams, MCP swift-sdk, onnxruntime, EmbeddingGemma, openWakeWord, Whisper large-v3-turbo.

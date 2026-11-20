@@ -10,7 +10,7 @@ func tests(_ name: String, _ deps: [Target.Dependency] = []) -> Target {
     .testTarget(name: "\(name)Tests", dependencies: [.byName(name: name)] + deps, swiftSettings: v6)
 }
 
-let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiASR",
+let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiVoiceID", "OmiASR",
                "OmiTTS", "OmiLLM", "OmiPrivacy", "OmiMemory", "OmiResolve", "OmiAX", "OmiTools", "OmiBridge",
                "OmiAgent", "OmiUI", "OmiEvalKit"]
 
@@ -34,6 +34,8 @@ let package = Package(
         lib("OmiAudio", ["OmiFoundation"]),
         lib("OmiVAD", ["OmiAudio"]),
         lib("OmiWake", ["OmiAudio"]),
+        // Voice ID: CAM++ speaker embeddings on Core ML (3D-Speaker, Apache-2.0); model compiled on first use.
+        lib("OmiVoiceID", ["OmiFoundation", "OmiSecrets"], resources: [.copy("Resources/CAMPPlus.mlpackage")]),
         lib("OmiLLM", ["OmiFoundation", "OmiSecrets"]),
         // transcribe.cpp C API (vendored header + dlopen shim; the dylib comes from Scripts/build-qwen-asr.sh).
         .target(name: "CTranscribe"),
