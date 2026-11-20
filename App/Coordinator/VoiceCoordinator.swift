@@ -340,8 +340,9 @@ final class VoiceCoordinator {
         mode = .thinking
         let live = self.live
         Task { [weak self] in
-            // Flush Apple's last words (it lags speech by ~0.4 s), but never wait long for it.
-            _ = await withDeadline(.milliseconds(350)) { await live.finish(); return true }
+            // Flush Apple's last words (it lags speech by ~0.4 s), but never wait long; skip if it already caught up.
+            let caughtUp = await MainActor.run { [weak self] in (self?.voiceClock.silenceSeconds() ?? 0) > 0.5 && Date().timeIntervalSince(self?.lastPartialAt ?? .distantPast) > 0.3 }
+            if !caughtUp { _ = await withDeadline(.milliseconds(200)) { await live.finish(); return true } }
             await Task.yield(); await Task.yield()
             guard let self else { return }
             let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -693,8 +694,9 @@ final class VoiceCoordinator {
                 guard let self, self.mode == .listening || self.confirmListening else { continue }
                 let text = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
                 guard !text.isEmpty, let quietFor = clock.silenceSeconds() else { continue }
-                let needed = text.hasSuffix("?") ? 0.45 : 0.65
-                if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.2 { self.endOfTurn(); return }
+                // Apple adds punctuation: a finished sentence needs less waiting than a trailing phrase.
+                let needed = text.hasSuffix("?") ? 0.35 : (text.hasSuffix(".") || text.hasSuffix("!")) ? 0.42 : 0.55
+                if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.15 { self.endOfTurn(); return }
             }
         }
         levelTask = Task { [weak self] in
