@@ -1,4 +1,5 @@
 import AppKit
+import OmiASR
 import OmiAX
 import OmiBridge
 import OmiFoundation
@@ -48,6 +49,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let panel = self.panel {
                 let voice = VoiceCoordinator(panel: panel, capsule: capsule)
                 voice.wakeEnabled = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
+                voice.polisher = DictationPolisher(llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database),
+                                                   resources: Bundle.main.resourceURL ?? URL(fileURLWithPath: "."))
+                let prefsStore = settingsStore
+                if let sample = ProcessInfo.processInfo.environment["OMI_POLISH"], var polisher = voice.polisher {
+                    polisher.deadline = .seconds(20)
+                    Task.detached { [polisher] in
+                        let t0 = Date()
+                        let p = polisher
+                        _ = await p.polish("warm up the connection please now okay", style: .casualChat, appName: "WhatsApp", script: .roman)
+                        let t0b = Date()
+                        let out = await p.polish(DictationCleanup.clean(sample), style: .casualChat, appName: "WhatsApp", script: .roman)
+                        print("POLISH cold+warm \(Int(Date().timeIntervalSince(t0) * 1000)) ms, warm \(Int(Date().timeIntervalSince(t0b) * 1000)) ms")
+                        print("POLISH \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(out ?? "(fallback)")"); fflush(stdout)
+                    }
+                }
+                voice.polishSettings = { (prefsStore.snapshot.dictationPolish, prefsStore.snapshot.dictationHindiScript) }
                 do {
                     if let bridge = self.bridge {
                         let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: bridge, timeline: env.recorder,

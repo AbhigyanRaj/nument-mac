@@ -12,7 +12,11 @@ import OmiUI
 @MainActor
 final class AppEnvironment {
     let paths = AppPaths.standard
-    let secrets: any SecretStore = KeychainStore()
+    let secrets: any SecretStore = AppEnvironment.sharedSecrets
+    /// One vault for the whole app (one Keychain item, one prompt per update at most).
+    /// `OMI_DEV_SECRETS=1` (debug runs): in-memory secrets seeded from `.env.local`, no Keychain prompts, no backups.
+    nonisolated static let devSecrets = ProcessInfo.processInfo.environment["OMI_DEV_SECRETS"] == "1"
+    static let sharedSecrets: any SecretStore = devSecrets ? InMemorySecretStore() : VaultSecretStore()
     let database: OmiDatabase
     let memory: MemoryStore
     let timeline: TimelineStore
@@ -61,7 +65,7 @@ final class AppEnvironment {
         Task.detached(priority: .utility) {
             _ = try? await RetentionJob(db).run()
             _ = try? await mem.expireLoops()
-            guard let key else { return }
+            guard let key, !AppEnvironment.devSecrets else { return }
             let manager = BackupManager(database: db, folder: BackupManager.defaultFolder())
             let today = "omi-\(DayKey.string(for: Date())).omibak"
             if !manager.backups().contains(where: { $0.lastPathComponent == today }) {

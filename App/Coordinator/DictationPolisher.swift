@@ -1,0 +1,57 @@
+import Foundation
+import OmiASR
+import OmiFoundation
+import OmiLLM
+import OmiPrivacy
+
+/// LLM polish for dictation (implementation.md Step 23.3): grammar, fillers, self-corrections; masked, with a hard
+/// deadline so a slow network never holds the text back. Falls back to the local cleanup.
+struct DictationPolisher: Sendable {
+    let llm: LLMClient
+    let template: String
+    /// Past this, the local cleanup is inserted instead.
+    var deadline: Duration = .milliseconds(1_800)
+
+    init?(llm: LLMClient?, resources: URL) {
+        guard let llm, let t = try? String(contentsOf: resources.appendingPathComponent("Prompts/polish.md"), encoding: .utf8) else { return nil }
+        self.llm = llm
+        // Drop the version comment line.
+        template = t.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("<!--") }.joined(separator: "\n")
+    }
+
+    /// Short or code text isn't worth a round trip.
+    static func worthPolishing(_ text: String, style: DictationStyle) -> Bool {
+        style != .code && text.split(separator: " ").count >= 6
+    }
+
+    func polish(_ text: String, style: DictationStyle, appName: String, script: HindiScript) async -> String? {
+        let masker = Masker(entities: [])
+        let masked = masker.mask(text, dataClass: .c2).text
+        let prompt = template
+            .replacingOccurrences(of: "{{app_name}}", with: appName)
+            .replacingOccurrences(of: "{{style}}", with: style.promptStyle)
+            .replacingOccurrences(of: "{{hindi_script}}", with: script == .devanagari ? "Devanagari" : "Roman letters (Hinglish)")
+            .replacingOccurrences(of: "{{text}}", with: masked)
+        let request = LLMRequest(job: .polish, messages: [.user(prompt)], maxOutputTokens: 600, maskedExcerpt: String(masked.prefix(2_000)))
+        // Race the call against the deadline without waiting for the loser (a buffered stream ignores cancel).
+        let llm = self.llm, deadline = self.deadline
+        let result: String? = await withCheckedContinuation { cont in
+            let once = Once()
+            let call = Task { let r = try? await llm.complete(request).text; if once.claim() { cont.resume(returning: r) } }
+            Task { try? await Task.sleep(for: deadline); if once.claim() { call.cancel(); cont.resume(returning: nil) } }
+        }
+        guard var out = result?.trimmingCharacters(in: .whitespacesAndNewlines), !out.isEmpty else { return nil }
+        out = masker.session.unmask(out)
+        // Guard against the model answering instead of cleaning: reject big length swings.
+        let ratio = Double(out.count) / Double(max(text.count, 1))
+        guard ratio > 0.4, ratio < 1.6 else { return nil }
+        if style == .searchBox, out.hasSuffix(".") { out.removeLast() }
+        return out
+    }
+}
+
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}

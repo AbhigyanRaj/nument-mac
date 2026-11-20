@@ -34,6 +34,8 @@ final class VoiceCoordinator {
     private var dictationTarget: String?
     private var sessionOpen = false
     var wakeEnabled = true
+    var polisher: DictationPolisher?
+    var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
     var hints: [String] = ["Omi", "Hey Omi", "WhatsApp", "Spotify", "Chrome", "nument", "Devin", "Gmail"]
 
     init(panel: PanelController, capsule: CapsuleController) {
@@ -261,8 +263,14 @@ final class VoiceCoordinator {
             self.feedTask?.cancel()
             self.levelTask?.cancel()
             let raw = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
-            let code = DictationStyle.forApp(bundleID: self.dictationTarget) == .code
-            let text = DictationCleanup.clean(raw, codeMode: code)
+            let style = DictationStyle.forApp(bundleID: self.dictationTarget)
+            var text = DictationCleanup.clean(raw, codeMode: style == .code)
+            let prefs = self.polishSettings()
+            if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
+                let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
+                if let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script) { text = polished }
+            }
+            if prefs.script == .roman { text = Hinglish.romanize(text) }
             self.mode = .idle
             guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }
             do {
