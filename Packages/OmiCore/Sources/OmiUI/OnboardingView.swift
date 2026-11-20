@@ -95,14 +95,14 @@ public struct OnboardingView: View {
             }
         case .microphone:
             VStack(alignment: .leading, spacing: 16) {
-                lead("Omi listens only when you call it — “Hey Omi” or a tap on Control.")
+                lead("Omi listens only when you call it — “Hey Omi”, “Omi”, or a tap on Option.")
                 permission("Microphone", "To hear you. Audio stays on this Mac.", allowed: model.micAllowed, action: "Allow", model.requestMic)
                 nav(canContinue: model.micAllowed)
             }
         case .keyboard:
             VStack(alignment: .leading, spacing: 16) {
-                lead("These let Omi notice your Control tap and type for you. Omi turns on by itself as soon as you flip them.")
-                permission("Input Monitoring", "To notice when you tap Control.", allowed: model.inputMonitoringAllowed, action: "Open Settings", model.requestInputMonitoring)
+                lead("These let Omi notice your Option and Control taps and type for you. Omi turns on by itself as soon as you flip them.")
+                permission("Input Monitoring", "To notice when you tap Option or Control.", allowed: model.inputMonitoringAllowed, action: "Open Settings", model.requestInputMonitoring)
                 permission("Accessibility", "To type your dictation and press buttons in apps.", allowed: model.accessibilityAllowed, action: "Open Settings", model.openAccessibility)
                 Text("Mail, Calendar and Screen Recording are asked later, only when you first use them.")
                     .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
@@ -110,9 +110,9 @@ public struct OnboardingView: View {
             }
         case .tryIt:
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) { Text("Tap").font(OmiTheme.title(28)); KeyCap("control"); Text("and say").font(OmiTheme.title(28)) }
+                HStack(spacing: 8) { Text("Tap").font(OmiTheme.title(28)); KeyCap("option"); Text("and say").font(OmiTheme.title(28)) }
                 Text("“open Calculator”").font(OmiTheme.title(34)).tracking(-0.6)
-                lead("Runs entirely on your Mac. Tap Control twice to dictate into any app.")
+                lead("Runs entirely on your Mac. Tap Control to dictate into any app, and tap it again to insert.")
                 nav(canContinue: true, label: model.triedIt ? "Continue" : "Skip for now")
             }
         case .aboutYou:
@@ -125,7 +125,7 @@ public struct OnboardingView: View {
             }
         case .done:
             VStack(alignment: .leading, spacing: 16) {
-                lead("Say “Hey Omi” or tap Control any time. Add your AI provider in Settings → Providers for bigger tasks.")
+                lead("Say “Hey Omi” or tap Option any time. Tap Control to dictate. Add your AI provider in Settings → Providers for bigger tasks.")
                 Button("Start using Omi") { model.finish(model.name) }.buttonStyle(InkButtonStyle())
             }
         }

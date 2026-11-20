@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: "Talk to Omi  (tap ⌃)", action: #selector(talk), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Talk to Omi  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             menu.addItem(withTitle: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "").target = self
             menu.addItem(.separator())
@@ -123,14 +123,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await signal in signals {
                 guard let self else { return }
                 switch signal {
-                case .gesture(.singleTap): self.onboarding.markTried(); self.showListening()
-                case .gesture(.doubleTap): self.panel?.hide(); self.capsule.model.phase = .listening; self.capsule.show()
-                case .gesture(.tapStarted): break   // audio pre-buffer starts here (Step 6)
+                // Option tap = Omi (tap again to close). Control tap = dictation (tap again to insert). Esc cancels both.
+                case .gesture(.singleTap, key: .option), .gesture(.singleTap, key: .rightOption):
+                    self.onboarding.markTried()
+                    if self.panel?.isVisible == true { self.panel?.hide() } else { self.showListening() }
+                case .gesture(.singleTap, key: .control):
+                    self.onboarding.markTried()
+                    if self.capsule.isVisible { self.finishDictation() } else { self.startDictation() }
+                case .gesture: break
                 case .escape: self.panel?.hide(); self.capsule.hide()
                 case .stop: break
                 }
             }
         }
+    }
+
+    private func startDictation() {
+        panel?.hide()
+        capsule.model.phase = .listening
+        capsule.model.preview = ""
+        capsule.show()
+    }
+
+    /// Dictation insert is wired to speech-to-text in Step 23; for now it closes the capsule.
+    private func finishDictation() {
+        capsule.model.phase = .finishing
+        capsule.hide(after: 0.25)
     }
 
     private func showListening() {

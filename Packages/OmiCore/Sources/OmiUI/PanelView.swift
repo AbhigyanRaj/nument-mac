@@ -163,7 +163,7 @@ public struct PanelView: View {
                 serif(Text(greeting))
                 HStack(spacing: 6) {
                     Text("Say “Hey Omi”, tap").foregroundStyle(OmiTheme.tx3)
-                    KeyCap("⌃")
+                    KeyCap("⌥")
                     Text("or type").foregroundStyle(OmiTheme.tx3)
                 }.font(OmiTheme.body(14))
                 TextField("Ask or tell Omi to do something…", text: $model.typed)
@@ -294,7 +294,7 @@ public struct PanelView: View {
         case .idle:
             AnyView(HStack { hint("Listening for “Hey Omi”"); Spacer(); Button("Settings", action: model.onOpenSettings).buttonStyle(SoftButtonStyle()) })
         case .listening:
-            AnyView(HStack(spacing: 6) { KeyCap("esc"); hint("cancel"); Spacer(); hint("tap"); KeyCap("⌃"); hint("to send now") })
+            AnyView(HStack(spacing: 6) { KeyCap("esc"); hint("cancel"); Spacer(); hint("tap"); KeyCap("⌥"); hint("to close") })
         case .working(_, _, let footer):
             AnyView(HStack(spacing: 6) { KeyCap("⌘"); KeyCap("."); hint("stop"); Spacer(); hint(footer) })
         case .confirm(let c):

@@ -62,3 +62,27 @@ private func run(_ events: [InputEvent], until end: Int64 = 2_000, recognizer: G
         #expect(run([down(0), up(80)], recognizer: .init(key: .rightOption)).isEmpty)
     }
 }
+
+@Suite struct TwoKeyTests {
+    @Test func optionAndControlAreIndependentSingleTaps() {
+        var opt = GestureRecognizer(key: .option, fasterSingleTap: true)
+        var ctl = GestureRecognizer(key: .control, fasterSingleTap: true)
+        let events: [InputEvent] = [
+            .init(.modifier(key: .option, isDown: true, otherModifiersDown: false), at: 0),
+            .init(.modifier(key: .option, isDown: false, otherModifiersDown: false), at: 80),
+            .init(.modifier(key: .control, isDown: true, otherModifiersDown: false), at: 500),
+            .init(.modifier(key: .control, isDown: false, otherModifiersDown: false), at: 560),
+        ]
+        var o: [Gesture] = [], c: [Gesture] = []
+        for e in events { o += opt.handle(e); c += ctl.handle(e) }
+        #expect(o == [.singleTap] && c == [.singleTap])
+    }
+
+    @Test func optionAsTypingModifierIsIgnored() {
+        var opt = GestureRecognizer(key: .option, fasterSingleTap: true)
+        var out = opt.handle(.init(.modifier(key: .option, isDown: true, otherModifiersDown: false), at: 0))
+        out += opt.handle(.init(.keyDown, at: 40))            // ⌥E (typing é)
+        out += opt.handle(.init(.modifier(key: .option, isDown: false, otherModifiersDown: false), at: 120))
+        #expect(out.isEmpty)
+    }
+}

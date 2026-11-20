@@ -6,24 +6,25 @@ import Synchronization
 /// Listen-only CGEventTap on its own thread/run loop → GestureRecognizer → gestures on an AsyncStream.
 /// Needs Input Monitoring permission (`CGPreflightListenEventAccess`). Also reports Esc and ⌘. presses.
 public final class GestureTap: Sendable {
-    public enum Signal: Sendable, Equatable { case gesture(Gesture), escape, stop }
+    public enum Signal: Sendable, Equatable { case gesture(Gesture, key: ModifierKey), escape, stop }
 
     public let signals: AsyncStream<Signal>
     private let sink: AsyncStream<Signal>.Continuation
-    private let recognizer: Mutex<GestureRecognizer>
+    private let recognizers: Mutex<[GestureRecognizer]>
     /// CF objects are only touched from the tap thread or under this lock.
     private final class CFBox: @unchecked Sendable { var tap: CFMachPort?; var runLoop: CFRunLoop? }
     private let cf = Mutex(CFBox())
 
-    public init(recognizer: GestureRecognizer = .init()) {
-        self.recognizer = Mutex(recognizer)
+    /// One recognizer per gesture key (default: Control = dictation, Option = Omi; both single-tap).
+    public init(recognizers: [GestureRecognizer] = [.init(key: .control, fasterSingleTap: true), .init(key: .option, fasterSingleTap: true)]) {
+        self.recognizers = Mutex(recognizers)
         (signals, sink) = AsyncStream.makeStream(of: Signal.self)
     }
 
     public static var hasPermission: Bool { CGPreflightListenEventAccess() }
     @discardableResult public static func requestPermission() -> Bool { CGRequestListenEventAccess() }
 
-    public func update(_ change: @Sendable (inout GestureRecognizer) -> Void) { recognizer.withLock { change(&$0) } }
+    public func update(_ change: @Sendable (inout [GestureRecognizer]) -> Void) { recognizers.withLock { change(&$0) } }
 
     /// Starts the tap. Returns false if permission is missing or the tap couldn't be created.
     public func start() -> Bool {
@@ -74,22 +75,27 @@ public final class GestureTap: Sendable {
     private static var nowMs: Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
 
     fileprivate func tick() {
-        let out = recognizer.withLock { $0.pendingDeadline == nil ? [] : $0.tick(now: Self.nowMs) }
-        for g in out { sink.yield(.gesture(g)) }
+        let out = recognizers.withLock { rs -> [(Gesture, ModifierKey)] in
+            var o: [(Gesture, ModifierKey)] = []
+            for i in rs.indices where rs[i].pendingDeadline != nil { o += rs[i].tick(now: Self.nowMs).map { ($0, rs[i].key) } }
+            return o
+        }
+        for (g, k) in out { sink.yield(.gesture(g, key: k)) }
     }
 
     fileprivate func handle(type: CGEventType, event: CGEvent) {
         let now = Self.nowMs
-        let key = recognizer.withLock { $0.key }
+        let keys = recognizers.withLock { $0.map(\.key) }
         let flags = event.flags
         var input: InputEvent?
         switch type {
         case .flagsChanged:
             let code = event.getIntegerValueField(.keyboardEventKeycode)
-            let changed = Self.modifier(forKeycode: code)
+            var changed = Self.modifier(forKeycode: code)
+            if changed == .rightOption, keys.contains(.option), !keys.contains(.rightOption) { changed = .option }
             let isDown = Self.isDown(changed, flags: flags)
             var others = flags.intersection([.maskShift, .maskAlternate, .maskCommand, .maskControl, .maskSecondaryFn])
-            others.remove(Self.flag(for: key))
+            others.remove(Self.flag(for: changed))
             input = .init(.modifier(key: changed, isDown: isDown, otherModifiersDown: !others.isEmpty), at: now)
         case .keyDown:
             let code = event.getIntegerValueField(.keyboardEventKeycode)
@@ -101,13 +107,18 @@ public final class GestureTap: Sendable {
         default: break
         }
         guard let input else { return }
-        let out = recognizer.withLock { $0.handle(input) }
-        for g in out { sink.yield(.gesture(g)) }
+        let out = recognizers.withLock { rs -> [(Gesture, ModifierKey)] in
+            var o: [(Gesture, ModifierKey)] = []
+            for i in rs.indices { o += rs[i].handle(input).map { ($0, rs[i].key) } }
+            return o
+        }
+        for (g, k) in out { sink.yield(.gesture(g, key: k)) }
     }
 
     static func modifier(forKeycode code: Int64) -> ModifierKey {
         switch code {
         case 59, 62: .control
+        case 58: .option
         case 61: .rightOption
         case 54: .rightCommand
         case 63, 179: .function
@@ -117,7 +128,7 @@ public final class GestureTap: Sendable {
     static func flag(for key: ModifierKey) -> CGEventFlags {
         switch key {
         case .control: .maskControl
-        case .rightOption: .maskAlternate
+        case .option, .rightOption: .maskAlternate
         case .rightCommand: .maskCommand
         case .function: .maskSecondaryFn
         case .other: []

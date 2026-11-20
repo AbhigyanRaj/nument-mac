@@ -164,7 +164,7 @@ public struct SettingsView: View {
             }
         case .shortcuts:
             card {
-                row("Gesture key", "Tap once for Omi, twice to dictate") {
+                row("Gesture key", "Option opens Omi · Control dictates (tap again to close)") {
                     Picker("", selection: $model.gestureKey) { ForEach(["Control", "Right Option", "Right Command", "fn"], id: \.self) { Text($0) } }.frame(width: 200)
                 }
                 row("Faster single tap", "Opens instantly; dictation moves to its own shortcut") { Toggle("", isOn: $model.fasterSingleTap).toggleStyle(.switch) }

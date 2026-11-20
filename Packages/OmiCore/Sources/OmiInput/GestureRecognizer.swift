@@ -17,7 +17,7 @@ public struct InputEvent: Sendable, Equatable {
 }
 
 public enum ModifierKey: String, Sendable, CaseIterable, Codable {
-    case control, rightOption, rightCommand, function, other
+    case control, option, rightOption, rightCommand, function, other
 }
 
 public enum Gesture: Sendable, Equatable {

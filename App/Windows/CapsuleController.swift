@@ -23,6 +23,8 @@ final class CapsuleController {
         panel.contentView = host
     }
 
+    var isVisible: Bool { panel.isVisible }
+
     func show() {
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
