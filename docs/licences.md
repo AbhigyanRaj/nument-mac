@@ -37,3 +37,15 @@ unroutable host so it never fetches anything itself. No onnxruntime and no espea
 | Model: hexgrad/Kokoro-82M → FluidInference/kokoro-82m-coreml (ANE split, Misaki lexicon, BART G2P) | HF sha `51c072023b254cd02368102ab88bcfbff6cad4cd`, 49 files, 97 MB | Apache-2.0 | yes | Voices af_heart, af_bella. |
 | Model: kyutai/pocket-tts → FluidInference/pocket-tts-coreml (english_2026-10, voice alba only) | HF sha `c2e998e269e4d4b51f74061faddb8450cd8f9a9a`, 24 files, 370 MB | **CC-BY-4.0** (Kyutai code MIT) | yes, with attribution | Shown under the Alba row: "Pocket TTS by Kyutai (CC BY 4.0), Core ML port by FluidInference". Keep it in About/acknowledgements too. |
 | Model: Supertone/supertonic-3 → FluidInference/supertonic-3-coreml (int4 ANE-bucketed vector estimator, style F1) | HF sha `2b5b939dfa1bca362c5212dcafeb8aadde90b1bc`, 29 files, 169 MB | **BigScience OpenRAIL-M** | yes, with use restrictions | Commercial use allowed; the licence's use-based restrictions (no impersonation, disinformation, etc.) must be passed on to users. Shown on the row ("OpenRAIL-M"). |
+## Voice ID (Step 9.5)
+
+| Item | Pinned as | Licence | Public OK | Attribution / notes |
+|---|---|---|---|---|
+| Model: iic/speech_campplus_sv_zh_en_16k-common_advanced (3D-Speaker CAM++, 192-d, zh+en, 200k speakers) | ModelScope `campplus_cn_en_common.pt` sha256 `92f29b94e6948786a26778c9e302525d185bb08c8b9f5252ed98776902840199` | Apache-2.0 (model card `license: Apache License 2.0`) | yes | Trained on Alibaba's own large zh/en speaker data (no VoxCeleb CC-BY dependency). Credit "CAM++, 3D-Speaker, Alibaba DAMO Academy" + Apache text. |
+| Core ML conversion `Packages/OmiCore/Sources/OmiVoiceID/Resources/CAMPPlus.mlpackage` | made by `Tools/voiceid/convert.py` (coremltools 9.0, torch 2.7.0), fp32, 27.7 MB | Apache-2.0 (derivative) | yes | Format conversion only; parity cos ≥ 0.99999 vs PyTorch for 0.45–7.3 s inputs. |
+| modelscope/3D-Speaker (model code, adapted in `Tools/voiceid/campplus.py`) | commit `065629c313eaf1a01c65c640c46d77e61e9607b4` | Apache-2.0 (LICENSE file) | yes | Only the CAM++ network definition + fbank recipe are used (in the conversion script); nothing from it ships as code. |
+| Rejected: FluidInference/speaker-diarization-coreml (pyannote/WeSpeaker ResNet34 embedding) | HF | "scoped-cc-by-4.0" (other) | — | Not Apache/MIT/BSD. |
+| Rejected: FluidInference/campplus-coreml | HF `f316edbc` | "campplus-upstream" (other) | — | Chinese-only CAM++ (`zh-cn_16k-common`); licence field not a standard id. Same architecture as ours. |
+| Considered: iic/speech_campplus_sv_en_voxceleb_16k, Wespeaker CAM++/ResNet (VoxCeleb) | ModelScope / HF | Apache-2.0 card, but WeSpeaker states VoxCeleb-trained models follow the dataset's CC-BY-4.0 | — | Measured as an alternative (docs/spike-voiceid.md); not shipped. |
+
+Not yet verified (outside this spike's scope): GRDB, KeyboardShortcuts, Yams, MCP swift-sdk, onnxruntime, EmbeddingGemma, openWakeWord, Whisper large-v3-turbo.
