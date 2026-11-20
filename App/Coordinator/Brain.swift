@@ -54,7 +54,8 @@ enum Brain {
                          recorder: StoreLLMCallRecorder(repo: LLMCallRepository(database)))
     }
 
-    static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler, bridge: BridgeServer?) throws -> AgentRuntime {
+    static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler, bridge: BridgeServer?,
+                            meetings: MeetingStore? = nil) throws -> AgentRuntime {
         seedProvidersIfNeeded(secrets: env.secrets)
         let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
         let llm = try makeLLM(secrets: env.secrets, database: env.database)
@@ -67,7 +68,7 @@ enum Brain {
         let whatsapp = AppWhatsApp()
         let services = ToolServices(apps: { appResolver }, memory: env.memory, recall: recall, secrets: env.secrets,
                                     whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
-                                    timeline: env.timeline, lexicon: lexicon)
+                                    timeline: env.timeline, lexicon: lexicon, meetings: meetings)
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,

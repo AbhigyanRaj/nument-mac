@@ -9,6 +9,7 @@ import OmiUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var bridge: BridgeServer?
+    private var meetings: MeetingCoordinator?
     private var panel: PanelController?
     private let gestures = GestureTap()
     private lazy var settingsStore = SettingsStore()
@@ -48,7 +49,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let voice = VoiceCoordinator(panel: panel, capsule: capsule)
                 voice.wakeEnabled = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
                 do {
-                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler, bridge: self.bridge)
+                    if let bridge = self.bridge {
+                        let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: bridge, timeline: env.recorder,
+                                                    micRing: voice.micRing, llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database))
+                        let store = settingsStore
+                        mc.mode = { store.snapshot.meetingsMode }
+                        mc.ask = { [weak voice] title in
+                            await voice?.askYesNo(badge: "Google Meet", question: "Take notes for \(title)?",
+                                                  body: "Omi transcribes on this Mac and writes a summary with your action items. Audio is deleted after the call.",
+                                                  primary: "Take notes") ?? false
+                        }
+                        mc.notify = { [weak voice] text in voice?.showNotice(text) }
+                        self.meetings = mc
+                        for session in bridge.sessions { mc.handle(.connected(session)) }  // profiles that connected before us
+                    }
+                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler,
+                                                        bridge: self.bridge, meetings: self.meetings?.store)
                     voice.attach(runtime: runtime)
                 } catch {
                     Log.app.error("agent runtime failed to start")
@@ -211,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task {
                 for await event in server.events {
                     if case .connected(let s) = event { Log.bridge.info("Chrome profile connected: \(s.profile.email, privacy: .private)") }
+                    self.meetings?.handle(event)
                 }
             }
         } catch {

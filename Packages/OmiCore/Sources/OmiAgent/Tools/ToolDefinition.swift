@@ -196,6 +196,7 @@ public struct ToolServices: Sendable {
     public var chrome: ChromeTools?
     public var timeline: TimelineStore?
     public var lexicon: RelationshipLexicon?
+    public var meetings: MeetingStore?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = nil,
@@ -203,8 +204,10 @@ public struct ToolServices: Sendable {
         calendar: (@Sendable () async -> (any CalendarService)?)? = nil, shell: any ShellExecuting = LoginShellExecutor(),
         claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,
         secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
-        chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil
+        chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil,
+        meetings: MeetingStore? = nil
     ) {
+        self.meetings = meetings
         self.whatsapp = whatsapp
         self.chrome = chrome
         self.timeline = timeline

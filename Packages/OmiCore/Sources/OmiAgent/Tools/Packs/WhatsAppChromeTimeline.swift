@@ -9,6 +9,7 @@ extension ToolPack {
     public static let whatsapp: ToolPack = "whatsapp"
     public static let chrome: ToolPack = "chrome"
     public static let timeline: ToolPack = "timeline"
+    public static let meetings: ToolPack = "meetings"
 }
 
 /// App-provided WhatsApp access (the live driver is MainActor; the app wraps it).
@@ -180,5 +181,38 @@ enum TimelinePack {
         let df = DateFormatter(); df.dateFormat = "d MMM h:mm a"
         let lines = clips.map { "\(df.string(from: $0.copiedAt)) · \($0.url ?? Minimizer.truncate($0.text ?? "", max: 200))" }
         return .ok(lines.isEmpty ? "Nothing found." : lines.joined(separator: "\n"))
+    }
+}
+
+/// Google Meet notes (Step 25.4): search transcripts and read the latest meeting's notes.
+enum MeetingsPack {
+    static let all: [ToolDefinition] = [search, recent]
+
+    static let search = ToolDefinition(
+        name: MeetingsSearch.name, description: MeetingsSearch.description + " e.g. 'what did Priya say about the launch?'",
+        schema: .object([.init("query", .string()), .init("speaker", .string(), required: false),
+                         .init("from", .string(description: "ISO date"), required: false), .init("to", .string(description: "ISO date"), required: false)]),
+        risk: .safe, timeout: .seconds(5), pack: .meetings, outputClass: .c2, untrustedOutput: true
+    ) { args, ctx in
+        guard let store = ctx.services.meetings else { return .fail("Meeting notes are off.") }
+        let iso = { (s: String?) -> Date? in s.flatMap { ISO8601DateFormatter().date(from: $0.count == 10 ? $0 + "T00:00:00Z" : $0) } }
+        return await MeetingsSearch(store: store).run(query: try ToolKit.required(args, "query"), speaker: args.string("speaker"),
+                                                      from: iso(args.string("from")), to: iso(args.string("to")), limit: 10)
+    }
+
+    static let recent = ToolDefinition(
+        name: "meetings.notes", description: "Notes (summary, decisions, action items) of recent recorded meetings, newest first.",
+        schema: .object([.init("limit", .integer(), required: false)]),
+        risk: .safe, timeout: .seconds(5), pack: .meetings, outputClass: .c2, untrustedOutput: true
+    ) { args, ctx in
+        guard let store = ctx.services.meetings else { return .fail("Meeting notes are off.") }
+        let rows = try await store.recentMeetings(limit: min(args.int("limit") ?? 3, 5))
+        guard !rows.isEmpty else { return .ok("No recorded meetings yet.") }
+        let df = DateFormatter(); df.dateFormat = "d MMM h:mm a"
+        let text = rows.map { m in
+            let head = "\(m.title ?? "Meeting") · \(df.string(from: m.startedAt))"
+            return head + "\n" + (m.summaryJSON.map { Minimizer.truncate($0, max: 2_000) } ?? "(no notes yet)")
+        }.joined(separator: "\n\n")
+        return .ok(text)
     }
 }

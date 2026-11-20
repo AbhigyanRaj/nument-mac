@@ -45,6 +45,39 @@ final class VoiceCoordinator {
 
     func attach(runtime: AgentRuntime) { self.runtime = runtime }
     var confirmationsHandler: any ConfirmationHandler { confirmations }
+    /// The always-on mic ring (idle capture), shared with the meeting recorder.
+    var micRing: AudioRingBuffer { engine.ring }
+
+    /// A yes/no card in the panel (used for "Take notes for this Meet?").
+    func askYesNo(badge: String, question: String, body: String, primary: String) async -> Bool {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            var done = false
+            let finish: (Bool) -> Void = { [weak panel] ok in
+                guard !done else { return }
+                done = true
+                cont.resume(returning: ok)
+                panel?.hide()
+            }
+            panel.model.state = .confirm(ConfirmInfo(badge: badge, question: question, bodyText: body, primary: primary))
+            panel.model.onPrimary = { finish(true) }
+            panel.model.onCancel = { finish(false) }
+            panel.show()
+            panel.reposition()
+            Task { @MainActor in try? await Task.sleep(for: .seconds(30)); finish(false) }
+        }
+    }
+
+    /// A short note in the panel that closes itself.
+    func showNotice(_ text: String) {
+        guard mode == .idle else { return }
+        panel.model.state = .done(summary: Self.noDash(text), steps: [], undoLabel: nil, cost: nil)
+        panel.show()
+        panel.reposition()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if self?.mode == .idle { self?.panel.hide() }
+        }
+    }
 
     /// Starts the microphone (idle mode) and, if enabled, wake-phrase spotting.
     func start() {
