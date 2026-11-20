@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "models": {
+    "gpt-6-luna": { "provider": "openai", "efforts": ["none", "low", "medium", "high"], "firstTokenTimeoutMs": 8000, "vision": true },
+    "gpt-6.1-terra": { "provider": "openai", "efforts": ["low", "medium", "high"], "firstTokenTimeoutMs": 12000, "vision": true, "note": "403 for the current gateway key (20 Nov 2026); not routed" },
+    "gpt-6.1-sol": { "provider": "openai", "efforts": ["low", "medium", "high"], "firstTokenTimeoutMs": 20000, "vision": true },
+    "gemini-3.8-flash": { "provider": "gemini", "efforts": ["none", "low", "medium", "high"], "firstTokenTimeoutMs": 8000, "vision": true },
+    "gemini-3.5-flash-lite": { "provider": "gemini", "efforts": ["none", "low", "medium", "high"], "firstTokenTimeoutMs": 8000, "vision": true },
+    "gemini-4-argon": { "provider": "gemini", "efforts": ["low", "medium", "high"], "firstTokenTimeoutMs": 20000, "vision": true }
+  },
+  "jobs": {
+    "agent": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "fallback": { "model": "gemini-3.8-flash", "effort": "none" }, "maxOutputTokens": 1024, "note": "tool use, conversation; Luna rejects effort minimal" },
+    "chat": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "fallback": { "model": "gemini-3.8-flash", "effort": "none" }, "maxOutputTokens": 800, "note": "no tools, small talk / Q&A" },
+    "vision": { "primary": { "model": "gemini-3.8-flash", "effort": "low" }, "fallback": { "model": "gpt-6.1-sol", "effort": "low" }, "maxOutputTokens": 1024, "note": "screenshots; Terra is not enabled for the gateway key, so Flash leads" },
+    "hard": { "primary": { "model": "gpt-6.1-sol", "effort": "medium" }, "fallback": { "model": "gemini-4-argon", "effort": "medium" }, "maxOutputTokens": 4096, "note": "long plans, tricky reasoning" },
+    "polish": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "maxOutputTokens": 600, "note": "dictation; no fallback (local text), 600 ms budget" },
+    "summarize": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "fallback": { "model": "gemini-3.8-flash", "effort": "none" }, "maxOutputTokens": 1500 },
+    "extractMemory": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "fallback": { "model": "gemini-3.8-flash", "effort": "none" }, "maxOutputTokens": 1500, "note": "structured output" },
+    "classify": { "primary": { "model": "gpt-6-luna", "effort": "none" }, "maxOutputTokens": 200 }
+  },
+  "escalation": { "agent": "hard", "chat": "hard" }
+}
