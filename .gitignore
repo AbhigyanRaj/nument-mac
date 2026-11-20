@@ -1,0 +1,17 @@
+.DS_Store
+/build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+.build/
+.swiftpm/
+Config/Local.xcconfig
+.env.local
+/Models/
+Extension/chrome/dist/
+Extension/chrome/node_modules/
+Tools/**/.venv/
+Tools/**/__pycache__/
+*.mlmodelc/
+docs/private/
+Evals/fixtures/private/

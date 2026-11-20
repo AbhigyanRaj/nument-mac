@@ -1,0 +1,30 @@
+#!/bin/zsh
+# Builds Omi with SwiftPM and wraps it into build/<config>/Omi.app, then signs it.
+# Usage: Scripts/bundle.sh [debug|release]
+set -euo pipefail
+CONFIG=${1:-debug}
+ROOT=${0:A:h:h}
+cd "$ROOT"
+swift build -c "$CONFIG" -j 4 --product Omi
+swift build -c "$CONFIG" -j 4 --product omi-native-host
+BIN=$(swift build -c "$CONFIG" --show-bin-path)
+APP="build/$CONFIG/Omi.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
+cp "$BIN/Omi" "$APP/Contents/MacOS/Omi"
+cp "$BIN/omi-native-host" "$APP/Contents/Helpers/omi-native-host"
+cp App/Info.plist "$APP/Contents/Info.plist"
+# App resources (fonts, earcons, lexicons, prompts…) and SwiftPM resource bundles.
+[ -d App/Resources ] && rsync -a --exclude '.keep' App/Resources/ "$APP/Contents/Resources/"
+for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done
+NAME=${OMI_SIGN_IDENTITY:-"Omi Local Signing"}
+# Untrusted self-signed identities still sign fine; the designated requirement pins the cert hash.
+IDENTITY=$(security find-identity -p codesigning | grep "\"$NAME\"" | head -1 | awk '{print $2}')
+if [ -n "$IDENTITY" ]; then
+  codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP/Contents/Helpers/omi-native-host"
+  codesign --force --options runtime --timestamp=none --entitlements App/Omi.entitlements --sign "$IDENTITY" "$APP"
+else
+  echo "warning: signing identity '$IDENTITY' not found; ad-hoc signing (permissions reset on every build)"
+  codesign --force --sign - --entitlements App/Omi.entitlements "$APP"
+fi
+echo "$APP"
