@@ -16,6 +16,7 @@ final class SettingsWindowController {
     /// Connected Chrome profiles (emails) from the bridge.
     var chromeProfiles: () -> [String] = { [] }
     var onReport: () -> Void = {}
+    var onReteachVoice: () -> Void = {}
     private static let meetingNames: [(MeetingsMode, String)] = [(.ask, "Ask each time"), (.always, "Always"), (.never, "Never")]
 
     static let keyNames: [(GestureKey, String)] = [(.option, "Option"), (.rightOption, "Right Option"), (.control, "Control"), (.rightCommand, "Right Command"), (.fn, "fn")]
@@ -40,6 +41,7 @@ final class SettingsWindowController {
                 ChromeSetup.openExtensionsPage()
                 ChromeSetup.revealExtension()
             case "report": self?.onReport()
+            case "voiceid.reteach": self?.onReteachVoice()
             case "reports.open":
                 try? FileManager.default.createDirectory(at: ProblemReporter.folder, withIntermediateDirectories: true)
                 NSWorkspace.shared.open(ProblemReporter.folder)

@@ -6,6 +6,7 @@ import OmiFoundation
 import OmiInput
 import OmiTTS
 import OmiVAD
+import OmiVoiceID
 import OmiUI
 import OmiWake
 
@@ -62,6 +63,8 @@ final class VoiceCoordinator {
     private let ducker = SpotifyDucker()
     /// True during a call (Meet / Zoom): the wake word is ignored so Omi never butts into meetings.
     var inCall: () -> Bool = { false }
+    /// Only the owner wakes Omi and drives follow-ups (Voice ID; fail-open when not enrolled or off).
+    var voiceID: VoiceIDService?
     /// "That was wrong" / "report a problem": save a report for the tester.
     var onReport: ((String) -> Void)?
     private var speakTask: Task<Void, Never>?
@@ -330,6 +333,52 @@ final class VoiceCoordinator {
         beginListening(prefill: prefill)
     }
 
+    enum OwnerVerdict { case proceed, ignore }
+
+    /// Builds a Voice ID check over recent audio (wake) or the whole captured utterance (turns). nil = no check.
+    func ownerCheck(lastSeconds: Double = 2.5, fromCapture: Bool = false) -> (@Sendable () async -> OwnerVerdict)? {
+        guard let voiceID else { return nil }
+        let ring = engine.ring
+        let end = ring.endIndex
+        let start = fromCapture ? max(captureStart, ring.startIndex) : max(ring.startIndex, end - Int64(lastSeconds * 16_000))
+        let mic: MicKind = Self.currentMicKind()
+        return {
+            let samples = ring.copy(from: start, to: end).samples
+            let result = await voiceID.verify(samples, mic: mic)
+            switch VoiceIDPolicy.onWake(result) {
+            case .ignore: return .ignore
+            default: return .proceed
+            }
+        }
+    }
+
+    static func currentMicKind() -> MicKind {
+        switch AudioDevices.defaultInputDevice()?.transport {
+        case .builtIn?: .builtIn
+        case .bluetooth?, .bluetoothLE?: .bluetooth
+        case .usb?: .wired
+        default: .unknown
+        }
+    }
+
+    // MARK: Voice ID enrollment (onboarding / Settings)
+
+    /// Records one enrollment phrase: waits for speech, stops after ~0.8 s of silence (max 7 s). Returns 16 kHz samples.
+    func recordPhrase() async -> [Float] {
+        prepareAudio()
+        let ring = engine.ring, processor = self.processor
+        let start = ring.endIndex
+        var model = EnergySpeechModel(frameSize: 512)
+        var heard = false, quiet = 0, total = 0
+        for await f in await processor.frames(size: 512, from: start) {
+            total += 512
+            let p = f.samples.withUnsafeBufferPointer { model.probability($0) }
+            if p > 0.6 { heard = true; quiet = 0 } else if heard { quiet += 512 }
+            if (heard && quiet >= 13_000) || total >= 7 * 16_000 { break }
+        }
+        return ring.copy(from: max(start, ring.startIndex), to: ring.endIndex).samples
+    }
+
     private func stopSpeaking() {
         bargeTask?.cancel(); bargeTask = nil
         speakTask?.cancel(); speakTask = nil
@@ -429,6 +478,13 @@ final class VoiceCoordinator {
             }
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
+            // Voice ID on the whole utterance: someone else talking in the room is ignored.
+            if self.voiceID != nil, let check = self.ownerCheck(fromCapture: true), await check() == .ignore {
+                Log.app.info("voiceid: utterance ignored (not the owner)")
+                self.mode = .idle
+                if wasFollowUp { self.beginFollowUp() } else { self.cancelAll() }
+                return
+            }
             self.panel.model.state = .thinking(said: said)
             self.run(said, source: .voice)
         }
@@ -436,6 +492,7 @@ final class VoiceCoordinator {
 
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
+        if let voiceID { let strict = VoiceIDStrictness(onlyMyVoice: snapshot.voiceIDEnabled); Task { await voiceID.setStrictness(strict) } }
         EarconPlayerShared.volume = Float(snapshot.earconVolume)
         spotter.plainOmiEnabled = snapshot.wakePlainEnabled
         if let runtime { let quiet = snapshot.quietMode; Task { await runtime.setQuietMode(quiet) } }
@@ -879,6 +936,7 @@ final class VoiceCoordinator {
             for await p in partials {
                 if let hit = spotter.spot(p.text) {
                     if await MainActor.run(body: { self?.isSpeaking == true || self?.inCall() == true }) { continue }   // own voice / in a call
+                    if let check = await MainActor.run(body: { self?.ownerCheck(lastSeconds: 2.5) }), await check() == .ignore { continue }
                     feeder.cancel()
                     await wl.stop()
                     await MainActor.run {

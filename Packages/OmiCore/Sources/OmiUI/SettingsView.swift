@@ -206,7 +206,12 @@ public struct SettingsView: View {
                 row("“Hey Omi”", "Wake phrase") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
                 row("“Omi”", "Short wake word; may trigger by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
                 row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }
-                row("Only my voice", "Others can't wake Omi or hear personal things") { Toggle("", isOn: $model.voiceID).toggleStyle(.switch) }
+                row("Only my voice", "Others can't wake Omi or hear personal things") {
+                    HStack(spacing: 10) {
+                        Button("Teach again") { model.onAction("voiceid.reteach") }.buttonStyle(SoftButtonStyle())
+                        Toggle("", isOn: $model.voiceID).toggleStyle(.switch)
+                    }
+                }
                 row("Interrupt by talking", "Omi stops when you start speaking") { Toggle("", isOn: $model.bargeIn).toggleStyle(.switch) }
                 row("Sound volume", nil) { Slider(value: $model.earconVolume, in: 0...1).frame(width: 200) }
             }

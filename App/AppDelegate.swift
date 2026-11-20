@@ -8,6 +8,7 @@ import OmiInput
 import OmiMemory
 import OmiStore
 import OmiUI
+import OmiVoiceID
 import ServiceManagement
 
 @MainActor
@@ -24,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var env: AppEnvironment?
     private var voice: VoiceCoordinator?
     private lazy var capsule = CapsuleController()
+    private var voiceID: VoiceIDService?
+    private var enrollClips: [[Float]] = [[], [], []]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One Omi at a time (e.g. the installed app and a dev build): hand over to the running one.
@@ -55,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settingsWindow.chromeProfiles = { [weak self] in self?.bridge?.sessions.map(\.profile.email) ?? [] }
         settingsWindow.onReport = { [weak self] in self?.reportProblem(note: nil) }
+        settingsWindow.onReteachVoice = { [weak self] in self?.reteachVoice() }
         let wsCenter = NSWorkspace.shared.notificationCenter
         wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.voice?.systemWillSleep() }
@@ -131,6 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if OnboardingWindowController.isComplete { voice.start() }
                 self.voice = voice
+                let vid = VoiceIDService.live(secrets: env.secrets)
+                self.voiceID = vid
+                voice.voiceID = vid
                 voice.applySettings(settingsStore.snapshot)
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
@@ -395,6 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.settingsStore.update { $0.ttsVoiceEnglish = id }
             self.voice?.applySettings(self.settingsStore.snapshot)
         }
+        m.enrollAvailable = true
+        m.recordPhrase = { [weak self] i in self?.recordEnrollment(i) }
         m.openChromeExtensions = { ChromeSetup.openExtensionsPage() }
         m.revealExtension = { ChromeSetup.revealExtension() }
         Task { [weak self] in
@@ -403,6 +412,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+
+    /// Onboarding / Settings: record phrase i; after all three, build the voice print.
+    func recordEnrollment(_ i: Int) {
+        guard let voice, let voiceID else { return }
+        let m = onboarding.model
+        m.recordingIndex = i
+        m.enrollMessage = "Say it now…"
+        Task { @MainActor in
+            let clip = await voice.recordPhrase()
+            m.recordingIndex = nil
+            do {
+                try VoiceIDService.validateEnrollmentClip(clip)
+            } catch let e as VoiceIDError {
+                m.enrollMessage = e.userMessage
+                return
+            } catch { m.enrollMessage = "That didn't record. Try again."; return }
+            enrollClips[i] = clip
+            m.enrolled[i] = true
+            m.enrollMessage = ""
+            guard m.enrolled.allSatisfy({ $0 }) else { return }
+            m.enrollMessage = "Learning your voice…"
+            do {
+                _ = try await voiceID.enroll(enrollClips, mic: VoiceCoordinator.currentMicKind())
+                m.enrollMessage = "Done. Only you can wake Omi now."
+                settingsStore.update { $0.voiceIDEnabled = true }
+                voice.applySettings(settingsStore.snapshot)
+            } catch let e as VoiceIDError {
+                m.enrolled = [false, false, false]
+                enrollClips = [[], [], []]
+                m.enrollMessage = e.userMessage
+            } catch {
+                m.enrolled = [false, false, false]
+                m.enrollMessage = "Something went wrong. Please record the three lines again."
+            }
+        }
+    }
+
+    /// Settings → Voice → "Teach Omi my voice again".
+    func reteachVoice() {
+        configureOnboarding()
+        onboarding.model.enrolled = [false, false, false]
+        enrollClips = [[], [], []]
+        onboarding.model.step = .voiceID
+        onboarding.show()
     }
 
     // MARK: Lifecycle
