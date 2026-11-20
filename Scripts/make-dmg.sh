@@ -8,6 +8,7 @@ VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" build/re
 STAGE=$(mktemp -d)
 ditto build/release/Omi.app "$STAGE/Omi.app"
 ln -s /Applications "$STAGE/Applications"
+[ -f docs/testing-week.md ] && cp docs/testing-week.md "$STAGE/Read me first.md"
 DMG="build/Omi-$VERSION.dmg"
 rm -f "$DMG"
 hdiutil create -volname "Omi $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
