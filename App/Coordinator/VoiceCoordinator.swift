@@ -5,6 +5,7 @@ import OmiAudio
 import OmiFoundation
 import OmiInput
 import OmiTTS
+import OmiVAD
 import OmiUI
 import OmiWake
 
@@ -121,7 +122,40 @@ final class VoiceCoordinator {
         return hits >= 2 || (words.count <= 4 && hits >= 1) ? .hinglish : .english
     }
 
+    private var bargeTask: Task<Void, Never>?
+
+    /// Talking over Omi stops it and starts listening (Step 10.8). Headphones only for now: without echo
+    /// cancellation the built-in speakers leak Omi's own voice into the mic. On speakers, tap Option.
+    private func watchForBargeIn() {
+        bargeTask?.cancel()
+        let route = OutputRoute.current()
+        guard route == .headphones else { return }
+        let processor = self.processor
+        bargeTask = Task { [weak self] in
+            var watcher = BargeInWatcher(route: route)
+            watcher.begin()
+            var model = EnergySpeechModel(frameSize: 512)
+            for await f in await processor.frames(size: 512) {
+                if Task.isCancelled { return }
+                let (p, rms) = f.samples.withUnsafeBufferPointer { buf -> (Float, Float) in
+                    let rms = (buf.reduce(0) { $0 + $1 * $1 } / Float(max(buf.count, 1))).squareRoot()
+                    return (model.probability(buf), rms)
+                }
+                if watcher.process(BargeInFrame(probability: p, micLevel: rms, playbackLevel: 0, durationMs: 32)) != nil {
+                    await MainActor.run {
+                        guard let self, self.isSpeaking else { return }
+                        self.stopSpeaking()
+                        self.stopWakeListening()
+                        self.beginListening(prefill: "")
+                    }
+                    return
+                }
+            }
+        }
+    }
+
     private func stopSpeaking() {
+        bargeTask?.cancel(); bargeTask = nil
         speakTask?.cancel(); speakTask = nil
         isSpeaking = false
         if let speech { Task { await speech.stop(fadeMs: 60) } }
@@ -215,7 +249,9 @@ final class VoiceCoordinator {
             speakTask = Task { [weak self] in
                 _ = await speech.speak(stream, language: language).outcome()
                 self?.isSpeaking = false
+                self?.bargeTask?.cancel()
             }
+            watchForBargeIn()
         }
         turnTask = Task { [weak self] in
             var spoken = "", display = ""
