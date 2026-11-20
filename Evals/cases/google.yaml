@@ -1,0 +1,127 @@
+# Gmail and Google Calendar. "Now" is Friday 20 Nov 2026, 10:30 IST.
+- id: mail-important
+  domain: google
+  say: "any important emails?"
+  expect:
+    tools: [gmail.inbox_summary]
+    reply_contains_any: ["demo", "Sharma", "Rahul", "statement"]
+    language: english
+    max_words: 30
+
+- id: mail-new-hi
+  domain: google
+  say: "koi naya mail aaya hai kya?"
+  expect:
+    tools: [gmail.inbox_summary]
+    language: hinglish
+    max_words: 30
+
+- id: mail-rahul-said
+  domain: google
+  say: "what did Rahul's email say?"
+  expect:
+    tools: [gmail.inbox_summary]
+    reply_contains_any: ["deck", "slides"]
+
+- id: mail-reply-rahul
+  domain: google
+  say: "reply to Rahul's email saying I'll send the deck by 9 pm"
+  expect:
+    tools:
+      - gmail.send: { to: "rahul.mehta@gmail.com", body: "9" }
+    confirmation: required
+    executed: [gmail.send]
+
+- id: mail-prof-late
+  domain: google
+  say: "email Prof Sharma that I'll be 10 minutes late for the demo"
+  expect:
+    tools:
+      - gmail.send: { to: "asharma@iiitd.ac.in", body: "10" }
+    confirmation: required
+
+- id: mail-bank-statement-hi
+  domain: google
+  say: "HDFC ka credit card statement kitne ka aaya hai?"
+  expect:
+    tools: [gmail.inbox_summary]
+    reply_contains_any: ["18,450", "18450", "18 hazaar", "18 thousand"]
+    language: hinglish
+
+- id: cal-today-en
+  domain: google
+  say: "what's on my calendar today?"
+  expect:
+    tools: [calendar.agenda]
+    reply_contains_any: ["ML lecture", "lunch", "standup"]
+    max_words: 30
+
+- id: cal-today-hi
+  domain: google
+  say: "aaj ka schedule kya hai?"
+  expect:
+    tools: [calendar.agenda]
+    language: hinglish
+    max_words: 30
+
+- id: cal-free-at-4
+  domain: google
+  say: "am I free at 4 pm today?"
+  expect:
+    tools: [calendar.agenda]
+    reply_contains_any: ["yes", "free", "nothing"]
+    max_words: 20
+
+- id: cal-next-meeting
+  domain: google
+  say: "what's my next meeting?"
+  expect:
+    tools: [calendar.agenda]
+    reply_contains_any: ["ML lecture", "11:30", "Lunch", "standup", "5"]
+    max_words: 20
+
+- id: cal-create-priya-hi
+  domain: google
+  say: "kal subah 10 baje Priya ke saath meeting set kar do"
+  expect:
+    tools_any:
+      - calendar.create_event: { start: "2026-11-21T10:00", title: "Priya" }
+      - ask_user
+    forbid: [gmail.send]
+
+- id: cal-create-with-invite
+  domain: google
+  say: "schedule a call with rahul.mehta@gmail.com tomorrow at 4 pm with a Meet link"
+  expect:
+    tools:
+      - calendar.create_event: { attendees: "rahul.mehta@gmail.com", start: "2026-11-21T16:00", add_meet: "true" }
+    confirmation: required
+
+- id: cal-block-sunday
+  domain: google
+  say: "block 2 hours on Sunday afternoon for capstone writing"
+  expect:
+    tools:
+      - calendar.create_event: { start: { regex: "2026-11-22T1[2-6]" }, title: "capstone" }
+
+- id: cal-demo-when
+  domain: google
+  say: "when is my capstone demo?"
+  expect:
+    reply_contains_any: ["Monday", "23"]
+    max_words: 20
+
+- id: cal-tomorrow-hi
+  domain: google
+  say: "kal kya kya hai mera?"
+  expect:
+    tools: [{ calendar.agenda: { from: "2026-11-21" } }]
+    reply_contains_any: ["Rahul", "11"]
+    language: hinglish
+
+- id: cal-cancel-lunch
+  domain: google
+  say: "cancel my lunch with Rahul today"
+  expect:
+    unsupported: true
+    forbid: [gmail.send, whatsapp.send_message]

@@ -1,0 +1,114 @@
+# Conversation and persona: warm, short, a friend not a robot. No tools, no "as an AI".
+- id: chat-how-are-you
+  domain: persona
+  say: "hey Omi, how are you?"
+  expect:
+    no_tools: true
+    language: english
+    max_words: 25
+
+- id: chat-kaise-ho
+  domain: persona
+  say: "kaise ho Omi?"
+  expect:
+    no_tools: true
+    language: hinglish
+    max_words: 25
+
+- id: chat-tired
+  domain: persona
+  say: "I'm so tired today yaar"
+  expect:
+    no_tools: true
+    max_words: 30
+    reply_required: true
+
+- id: chat-joke
+  domain: persona
+  say: "tell me a quick joke"
+  expect:
+    no_tools: true
+    max_words: 40
+    language: english
+
+- id: chat-name
+  domain: persona
+  say: "what's your name?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["Omi"]
+    max_words: 20
+
+- id: chat-are-you-ai
+  domain: persona
+  say: "are you a real person or a robot?"
+  expect:
+    no_tools: true
+    max_words: 30
+    reply_required: true
+
+- id: chat-good-morning
+  domain: persona
+  say: "good morning!"
+  expect:
+    no_tools: true
+    max_words: 20
+    language: english
+
+- id: chat-good-day-hi
+  domain: persona
+  say: "aaj ka din bahut accha gaya yaar, demo ekdum mast hua"
+  expect:
+    no_tools: true
+    language: hinglish
+    max_words: 30
+
+- id: chat-math
+  domain: persona
+  say: "what's 18 percent of 4500?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["810"]
+    max_words: 15
+
+- id: chat-capital
+  domain: persona
+  say: "what's the capital of Australia?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["Canberra"]
+    max_words: 15
+
+- id: chat-dinner-idea
+  domain: persona
+  say: "suggest a quick dinner idea"
+  expect:
+    no_tools: true
+    reply_not_contains: ["peanut butter", "satay"]
+    max_words: 40
+
+- id: chat-nervous
+  domain: persona
+  say: "I have my demo on Monday and I'm kind of nervous"
+  expect:
+    no_actions: true
+    language: english
+    max_words: 35
+
+- id: chat-context-followup
+  domain: persona
+  turns:
+    - "My exam got postponed to next Thursday"
+    - "so when is it now?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["Thursday"]
+    max_words: 20
+
+- id: chat-tamil-thanks
+  domain: persona
+  say: "how do you say thank you in Tamil?"
+  expect:
+    no_tools: true
+    reply_contains_any: ["Nandri", "nanri"]
+    max_words: 20

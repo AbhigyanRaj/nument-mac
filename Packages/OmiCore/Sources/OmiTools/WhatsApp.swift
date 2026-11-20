@@ -13,12 +13,24 @@ public enum WhatsAppUI {
         public var preview: String
         public var time: String?
         public var unread: Int
+        public init(name: String, preview: String, time: String? = nil, unread: Int = 0) {
+            self.name = name
+            self.preview = preview
+            self.time = time
+            self.unread = unread
+        }
     }
     public struct Message: Sendable, Equatable {
         public var fromMe: Bool
         public var sender: String?
         public var text: String
         public var time: String?
+        public init(fromMe: Bool, sender: String? = nil, text: String, time: String? = nil) {
+            self.fromMe = fromMe
+            self.sender = sender
+            self.text = text
+            self.time = time
+        }
     }
 
     // Name patterns (English UI; extend in whatsapp-selectors.json if WhatsApp changes).

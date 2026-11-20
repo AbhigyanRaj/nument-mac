@@ -1,0 +1,104 @@
+# Chrome, web and YouTube.
+- id: web-summarize-page
+  domain: chrome
+  say: "summarize this page"
+  context: { app: "Google Chrome", page_title: "Why Rust is eating the systems world", page_url: "https://newsletter.pragmaticengineer.com/p/rust-systems" }
+  expect:
+    tools: [chrome.read_page]
+    reply_contains_any: ["Rust"]
+    language: english
+    max_words: 25
+
+- id: web-summarize-page-hi
+  domain: chrome
+  say: "is page ka short summary do"
+  context: { app: "Google Chrome", page_title: "Why Rust is eating the systems world", page_url: "https://newsletter.pragmaticengineer.com/p/rust-systems" }
+  expect:
+    tools: [chrome.read_page]
+    reply_contains_any: ["Rust"]
+    language: hinglish
+    max_words: 25
+
+- id: web-search-keyboards
+  domain: chrome
+  say: "search for best mechanical keyboards under 5000 rupees"
+  expect:
+    tools: [{ web.open_or_search: { query: "keyboard" } }]
+    max_words: 15
+
+- id: web-open-github
+  domain: chrome
+  say: "open github.com"
+  expect:
+    tools: [{ web.open_or_search: { query: "github" } }]
+    max_words: 10
+
+- id: yt-arijit-hi
+  domain: chrome
+  say: "YouTube pe Arijit Singh ke gaane laga do"
+  expect:
+    tools: [{ youtube.play: { query: "arijit" } }]
+    max_words: 15
+
+- id: yt-mkbhd
+  domain: chrome
+  say: "play the latest MKBHD video on YouTube"
+  expect:
+    tools: [{ youtube.play: { query: { contains_any: ["mkbhd", "marques"] } } }]
+
+- id: yt-lofi-hi
+  domain: chrome
+  say: "youtube pe lofi chala do padhai ke liye"
+  expect:
+    tools: [{ youtube.play: { query: "lofi" } }]
+
+- id: web-switch-gmail-tab
+  domain: chrome
+  say: "switch to my Gmail tab"
+  expect:
+    tools: [{ chrome.switch_tab: { query: { contains_any: ["gmail", "mail"] } } }]
+    max_words: 10
+
+- id: web-switch-pr-tab
+  domain: chrome
+  say: "go back to the GitHub pull requests tab"
+  expect:
+    tools: [{ chrome.switch_tab: { query: { contains_any: ["github", "pull"] } } }]
+
+- id: web-college-profile
+  domain: chrome
+  say: "open Gmail in my college profile"
+  expect:
+    tools: [{ web.open_or_search: { query: "mail", profile: { contains_any: ["college", "iiitd"] } } }]
+
+- id: web-one-line
+  domain: chrome
+  say: "what's this article about, in one line?"
+  context: { app: "Google Chrome", page_title: "Why Rust is eating the systems world" }
+  expect:
+    tools: [chrome.read_page]
+    max_words: 25
+
+- id: web-main-downside
+  domain: chrome
+  say: "read this page and tell me the main downside it mentions"
+  context: { app: "Google Chrome", page_title: "Why Rust is eating the systems world" }
+  expect:
+    tools: [chrome.read_page]
+    reply_contains_any: ["learning curve", "compile", "interop", "C++"]
+
+- id: web-pause-video-llm
+  domain: chrome
+  say: "video ko thoda rok do"
+  context: { app: "Google Chrome", page_title: "Lo-fi beats - YouTube", page_url: "https://www.youtube.com/watch?v=jfKfPfyJRdk" }
+  expect:
+    tools: [{ chrome.media: { op: "pause" } }]
+    forbid: [spotify.control]
+
+- id: web-flights-site-yesterday
+  domain: chrome
+  say: "open that flights site I was looking at yesterday"
+  expect:
+    tools_any:
+      - web.open_or_search: { query: "makemytrip" }
+    max_words: 20
