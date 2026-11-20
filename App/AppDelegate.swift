@@ -1,8 +1,11 @@
 import AppKit
+import OmiBridge
+import OmiFoundation
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var bridge: BridgeServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -12,6 +15,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+        startBridge()
+    }
+
+    /// Chrome extensions connect here through omi-native-host (implementation.md Step 18).
+    private func startBridge() {
+        let server = BridgeServer(socketPath: AppPaths.standard.bridgeSocket.path)
+        do {
+            try server.start()
+            bridge = server
+            Task {
+                for await event in server.events {
+                    if case .connected(let s) = event { Log.bridge.info("Chrome profile connected: \(s.profile.email, privacy: .private)") }
+                }
+            }
+        } catch {
+            Log.bridge.error("bridge failed to start")
+        }
     }
 
     /// Three rounded bars (short / tall / short), drawn as a template image.

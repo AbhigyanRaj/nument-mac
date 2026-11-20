@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Omi for Chrome",
+  "description": "Lets Omi (Voicely's Mac assistant) read and act on pages when you ask it to.",
+  "version": "0.1.0",
+  "key": "__KEY__",
+  "minimum_chrome_version": "120",
+  "permissions": ["tabs", "scripting", "nativeMessaging", "identity", "identity.email", "storage", "alarms", "sessions"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "sw.js", "type": "module" },
+  "action": { "default_title": "Omi" },
+  "icons": { "128": "icons/omi-128.png" }
+}

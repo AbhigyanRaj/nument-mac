@@ -24,7 +24,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "OmiNativeHost",
-            dependencies: [.product(name: "OmiBridge", package: core)],
+            dependencies: [.product(name: "OmiBridge", package: core), .product(name: "OmiFoundation", package: core)],
             path: "NativeHost",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

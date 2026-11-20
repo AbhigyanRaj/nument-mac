@@ -21,7 +21,7 @@ NAME=${OMI_SIGN_IDENTITY:-"Omi Local Signing"}
 # Untrusted self-signed identities still sign fine; the designated requirement pins the cert hash.
 IDENTITY=$(security find-identity -p codesigning | grep "\"$NAME\"" | head -1 | awk '{print $2}')
 if [ -n "$IDENTITY" ]; then
-  codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP/Contents/Helpers/omi-native-host"
+  codesign --force --options runtime --timestamp=none -i com.voicely.omi.native-host --sign "$IDENTITY" "$APP/Contents/Helpers/omi-native-host"
   codesign --force --options runtime --timestamp=none --entitlements App/Omi.entitlements --sign "$IDENTITY" "$APP"
 else
   echo "warning: signing identity '$IDENTITY' not found; ad-hoc signing (permissions reset on every build)"

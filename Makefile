@@ -20,3 +20,5 @@ ext:
 	cd Extension/chrome && bun install && bun run build.ts
 cert:             ## one-time: create the local code-signing identity
 	./Scripts/make-signing-cert.sh
+host:             ## register the Chrome native-messaging host (debug build)
+	./Scripts/install-native-host.sh debug
