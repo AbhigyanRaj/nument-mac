@@ -34,7 +34,7 @@ let package = Package(
         lib("OmiWake", ["OmiAudio"]),
         lib("OmiLLM", ["OmiFoundation", "OmiSecrets"]),
         lib("OmiASR", ["OmiAudio", "OmiLLM"]),
-        lib("OmiTTS", ["OmiAudio"]),
+        lib("OmiTTS", ["OmiFoundation", "OmiAudio"]),
         lib("OmiPrivacy", ["OmiFoundation", "OmiStore"]),
         lib("OmiMemory", ["OmiStore", "OmiLLM", "OmiPrivacy"]),
         lib("OmiResolve", ["OmiStore", .product(name: "Algorithms", package: "swift-algorithms")]),
