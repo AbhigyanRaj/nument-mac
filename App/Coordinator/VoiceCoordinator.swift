@@ -798,7 +798,7 @@ final class VoiceCoordinator {
     private func startFeeding(_ onPartial: @escaping @MainActor (AppleLiveTranscriber.Partial) -> Void) {
         stopFeeding()
         captureStart = engine.ring.preRollIndex(milliseconds: 300, before: engine.ring.endIndex)
-        if let qwen { Task { try? await qwen.prewarm() } }
+        if mode == .dictating, let qwen { Task { try? await qwen.prewarm() } }   // only dictation uses Qwen
         let processor = self.processor, live = self.live, hints = self.hints
         feedTask = Task {
             guard let partials = try? await live.start(hints: hints) else { return }
