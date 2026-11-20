@@ -79,6 +79,15 @@ struct ToolFailure: Error {
 
 /// Always-present tools (Step 13.4 core).
 enum CoreTools {
+    /// Every pack the model can load (kept in sync with the registry by a test).
+    static let loadablePacks = ["system", "apps", "files", "shell", "dev", "spotify", "notes", "gmail", "calendar", "whatsapp",
+                                "chrome", "timeline", "meetings"]
+    static let packGuide = "system (volume, battery, screenshot, dark mode, display), apps (quit, hide, arrange windows), "
+        + "files (move, trash), shell (terminal: git, disk space, ports, processes, versions), dev (Claude Code edits a project), "
+        + "spotify, notes (Apple Notes), gmail (inbox, send), calendar (agenda, create events), "
+        + "whatsapp (unread, read a chat, send, call), chrome (read the page, switch tabs, YouTube, video controls), "
+        + "timeline (apps/pages/files used earlier, clipboard history), meetings (recorded meeting notes)."
+
     static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools]
 
     static let memorySearch = ToolDefinition(
@@ -165,21 +174,21 @@ enum CoreTools {
 
     static let reportUnsupported = ToolDefinition(
         name: ControlTool.reportUnsupported,
-        description: "Say honestly that Omi can't do something yet, with the closest thing it can do.",
+        description: "Say honestly that Omi can't do something yet (no tool for it), with the closest thing it can do. "
+            + "Call it right away; don't open websites or apps as a workaround unless the owner asks.",
         schema: .object([
-            .init("feature", .string(description: "What the owner wanted, in a few words")),
-            .init("closest", .string(description: "The closest thing Omi can do instead"), required: false),
+            .init("feature", .string(description: "What the owner wanted, as a short noun phrase, e.g. 'setting alarms'")),
+            .init("closest", .string(description: "The closest thing Omi can do, as a short verb phrase, e.g. 'add a calendar reminder'"),
+                  required: false),
+            .init("message", .string(description: "What to say: one short line (max 20 words) in the reply language, e.g. "
+                + "'I can't set alarms yet, but I can add a calendar reminder.' / 'Alarm abhi set nahi ho sakta, calendar reminder laga doon?'"),
+                  required: false),
         ]),
         risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
 
     static let loadTools = ToolDefinition(
         name: ControlTool.loadTools,
-        description: "Load another pack of tools: system (volume, battery, screenshot, dark mode), apps (quit, hide, windows), "
-            + "files (move, trash), shell, dev (Claude Code), spotify, notes, gmail, calendar.",
-        schema: .object([
-            .init(
-                "pack",
-                .string(enumValues: ["system", "apps", "files", "shell", "dev", "spotify", "notes", "gmail", "calendar"]))
-        ]),
+        description: "Load another pack of tools (only if the tool you need isn't listed already): " + packGuide,
+        schema: .object([.init("pack", .string(enumValues: loadablePacks))]),
         risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
 }

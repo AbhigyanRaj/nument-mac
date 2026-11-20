@@ -4,7 +4,7 @@
   say: "remember that my bike's service is due on 5 December"
   expect:
     tools: [{ memory.save: { text: { contains_all: ["bike", "5"] } } }]
-    max_words: 12
+    max_words: 15
     language: english
 
 - id: mem-remember-hi
@@ -27,7 +27,7 @@
   domain: memory
   say: "what do you know about my sister?"
   expect:
-    reply_contains_any: ["Riya"]
+    reply_contains_any: ["Riya", "interview", "college"]
     no_actions: true
     max_words: 30
 

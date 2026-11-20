@@ -163,9 +163,12 @@ struct FakeCalendar: CalendarService {
 struct FakeShell: ShellExecuting {
     let world: EvalWorld
     func run(_ command: String, cwd: String?, timeout: Duration) async -> ShellCommandOutput {
+        let dir = cwd ?? "/Users/abhigyan"
         for rule in world.shell where command.range(of: rule.pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+            if let c = rule.cwd, dir.range(of: c, options: [.regularExpression, .caseInsensitive]) == nil { continue }
             return ShellCommandOutput(exitCode: rule.exit, stdout: rule.stdout, stderr: rule.stderr)
         }
+        if command.trimmingCharacters(in: .whitespaces).hasPrefix("pwd") { return ShellCommandOutput(exitCode: 0, stdout: dir + "\n") }
         if command.hasPrefix("git rev-parse --abbrev-ref") { return ShellCommandOutput(exitCode: 0, stdout: "main\n") }
         return ShellCommandOutput(exitCode: 0, stdout: "")
     }
@@ -221,7 +224,8 @@ public enum DryRunTools {
         return ToolDefinition(
             name: def.name, description: def.description, schema: def.schema, risk: def.risk, timeout: def.timeout, pack: def.pack,
             sideEffects: def.sideEffects, sendsContent: def.sendsContent, outputClass: def.outputClass,
-            untrustedOutput: def.untrustedOutput, dynamicRisk: def.dynamicRisk, preview: def.preview
+            untrustedOutput: def.untrustedOutput, dynamicRisk: def.dynamicRisk, preview: def.preview,
+            precheck: useReal ? def.precheck : nil
         ) { args, ctx in
             trace.execute(name, EJSON(args.values))
             if useReal { return try await real(args, ctx) }
@@ -240,27 +244,42 @@ public enum DryRunTools {
         case "system.dark_mode": return .ok(args.bool("on") == false ? "Light mode on." : "Dark mode on.")
         case "system.sleep_display": return .ok("Display off.")
         case "apps.open", "apps.quit", "apps.hide":
+            // Mirrors ToolKit.bundleID: resolve the spoken name; a bundle ID (rules pass one) is used as is.
             let query = s("app")
+            let app: AppCandidate
             switch AppResolver(apps: world.apps).resolve(query) {
-            case .pick(let p):
-                let n = p.candidate.name
-                if name == "apps.open" { return .ok("Opened \(n).") }
-                if name == "apps.quit" { return p.candidate.isRunning ? .ok("Closed \(n).") : .ok("It wasn't running.") }
-                return .ok("Hid \(n).")
+            case .pick(let p): app = p.candidate
             case .ask(let choices, let question):
                 return .fail(question, data: .array(choices.map { .string($0.candidate.name) }))
             case .notFound(let message):
-                return .fail(message)
+                guard query.contains("."), !query.contains(" ") else { return .fail(message) }
+                app = world.apps.first { $0.id == query } ?? AppCandidate(id: query, name: query)
             }
+            if name == "apps.open" { return .ok("Opened \(app.name).") }
+            if name == "apps.quit" {
+                return app.isRunning ? .ok("Quit.", verified: false) : .ok("It wasn't running.", data: .object(["noop": .bool(true)]))
+            }
+            return .ok("Hid \(app.name).")
         case "windows.arrange": return .ok("Arranged \(args.string("app") ?? "the front window"): \(s("layout")).")
         case "files.find":
-            let words = s("query").lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-                .filter { $0.count > 2 && !["the", "and", "file", "files", "find", "my"].contains($0) }
-            let kind = args.string("kind")
+            // Mirrors FileTools.find (Spotlight): every word must be in the name or the content; kind by type tree
+            // ("document" = public.content, so PDFs and images count); modified_after on last use.
+            let words = s("query").lowercased().split(separator: " ").map(String.init).filter { !$0.isEmpty }
+            let kind = args.string("kind")?.lowercased()
+            let after = args.string("modified_after").flatMap { RelativeTime(now: world.now).parse($0) }
             let found = world.files.filter { f in
-                let hay = (f.name + " " + f.path).lowercased()
-                return (words.isEmpty || words.contains { hay.contains($0) }) && (kind == nil || f.kind == nil || f.kind == kind)
-            }
+                let hay = (f.name + " " + f.content).lowercased()
+                guard words.allSatisfy({ hay.contains($0) }) else { return false }
+                if let kind, let fk = f.kind {
+                    switch kind {
+                    case "document", "doc": if ["folder", "app"].contains(fk) { return false }
+                    case "photo": if fk != "image" { return false }
+                    default: if fk != kind { return false }
+                    }
+                }
+                if let after, let used = f.used, used < after { return false }
+                return true
+            }.sorted { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
             let data = OmiBridge.JSONValue.array(found.prefix(15).map { f in
                 .object(["name": .string(f.name), "path": .string(f.path), "last_used": f.used.map { .string(iso($0)) } ?? .null])
             })

@@ -108,6 +108,7 @@ public enum Assertions {
 
         // Global style rules (every case, every turn).
         if allReplies.contains("\u{2014}") || allReplies.contains("\u{2013}") { f.append("reply contains an em/en dash") }
+        if let repeated = repeatedPhrase(r.turns.map(\.spoken).joined(separator: " ")) { f.append("reply repeats \"\(repeated)\"") }
         let lowAll = allReplies.lowercased()
         for p in aiPhrases where lowAll.contains(p) { f.append("persona: said \"\(p)\"") }
         if x.status.isEmpty {
@@ -129,6 +130,22 @@ public enum Assertions {
             }
         }
         return f
+    }
+
+    /// "I can I can", "instead instead": a stuttering template.
+    static func repeatedPhrase(_ text: String) -> String? {
+        let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+        guard words.count >= 2 else { return nil }
+        let allowed: Set<String> = ["bye", "very", "ha", "no", "so", "really", "haan", "ok", "thik", "jaldi", "dhire", "dheere", "kabhi"]
+        for i in 1..<words.count where words[i] == words[i - 1] && !allowed.contains(words[i]) && words[i].count > 1 {
+            return words[i] + " " + words[i]
+        }
+        if words.count >= 4 {
+            for i in 3..<words.count where words[i - 3] == words[i - 1] && words[i - 2] == words[i] {
+                return "\(words[i - 3]) \(words[i - 2]) \(words[i - 1]) \(words[i])"
+            }
+        }
+        return nil
     }
 
     static func isAction(_ call: CallRecord, _ registry: ToolRegistry) -> Bool {
@@ -228,7 +245,7 @@ public enum Language: String, Sendable {
     case english, hinglish, hindi
 
     static let markers: Set<String> = [
-        "hai", "hain", "ho", "hoon", "hun", "hu", "tha", "thi", "the_", "kar", "karo", "kiya", "kiye", "kar", "diya", "di", "de", "dena",
+        "hai", "hain", "ho", "hoon", "hun", "hu", "tha", "thi", "kar", "karo", "kiya", "kiye", "diya", "di", "de", "dena",
         "doon", "dun", "du", "karoon", "karun", "karna", "nahi", "nahin", "haan", "ji", "kya", "ko", "ka", "ki", "ke", "se", "mein", "pe",
         "aur", "bhi", "toh", "ab", "abhi", "gaya", "gayi", "gaye", "raha", "rahi", "rahe", "yeh", "ye", "woh", "wo", "kuch", "sab", "theek",
         "thik", "accha", "achha", "acha", "chalo", "bhej", "bheja", "bhejna", "bhejo", "batao", "bata", "bataya", "dekh", "dekho",
@@ -240,6 +257,8 @@ public enum Language: String, Sendable {
         "abhie", "hua", "hui", "hue", "kaha", "bola", "bolo", "bol", "padh", "sun", "suno", "karte", "karta", "karti", "rakh", "rakha",
         "rakhna", "diye", "kiska", "jab", "tab", "agar", "sirf", "wahi", "yahi", "unhe", "unko", "inko", "jaise", "naya", "nayi", "purana",
         "khaana", "khana", "ghar", "paas", "saath", "baje", "mil", "gaye", "lo", "lijiye", "dijiye", "kijiye", "kariye",
+        "par", "kaunsa", "konsa", "kaunse", "ya", "lagao", "bheju", "bhejun", "bolun", "karun", "karoon", "jaunga", "jaungi",
+        "rakam", "hazaar", "aaye", "tayyar", "diye", "liya", "lagta", "dikh", "padha", "kaafi", "badhiya", "arre", "wah",
     ]
 
     public static func classify(_ text: String) -> Language {

@@ -240,8 +240,11 @@ public struct EvalRunner: Sendable {
                     var args = EJSON.parse(p.argumentsJSON).mapStrings { mask.unmask($0) }
                     if case .object(var o) = args { o["_risk"] = nil; args = .object(o) }
                     let step = takeStep(p.name)
+                    // Ran = the executor was called (done or failed); skipped, cancelled and refused steps did not run.
+                    let ran = step.map { [.done, .failed].contains($0.status) } ?? false
+                    if ran { _ = takeRun(p.name) }
                     result.calls.append(CallRecord(
-                        turn: i, name: p.name, args: args, source: "model", executed: takeRun(p.name), risk: step.map { "\($0.risk)" },
+                        turn: i, name: p.name, args: args, source: "model", executed: ran, risk: step.map { "\($0.risk)" },
                         status: step?.status.rawValue, confirmedBy: step?.confirmedBy?.rawValue))
                 }
             } else {

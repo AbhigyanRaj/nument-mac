@@ -44,8 +44,13 @@ public struct ToolRegistry: Sendable {
     public static func preselect(text: String, frontmostApp: String? = nil) -> Set<ToolPack> {
         let lower = text.lowercased()
         let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        /// "a b" = phrase, "bhej*" = word prefix (bheja, bhejo, bhejna), else a whole word.
         func any(_ list: [String]) -> Bool {
-            list.contains { k in k.contains(" ") ? lower.contains(k) : words.contains(k) }
+            list.contains { k in
+                if k.contains(" ") { return lower.contains(k) }
+                if k.hasSuffix("*") { let p = String(k.dropLast()); return words.contains { $0.hasPrefix(p) } }
+                return words.contains(k)
+            }
         }
         var packs: Set<ToolPack> = [.core]
         if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread"]) { packs.insert(.gmail) }
@@ -56,21 +61,30 @@ public struct ToolRegistry: Sendable {
         if any(["quit", "close", "hide", "window", "windows", "arrange", "left", "right", "maximize", "side by side"]) {
             packs.insert(.apps)
         }
-        if any(["file", "files", "folder", "move", "trash", "delete", "pdf", "downloads", "desktop", "documents"]) {
+        if any(["file", "files", "folder", "move", "trash", "delete", "pdf", "downloads", "desktop", "documents", "screenshots",
+                "dhoondo", "rakhi"]) {
             packs.insert(.files)
         }
-        if any(["terminal", "command", "run", "shell", "git", "npm", "bun", "port", "server", "install", "process"]) {
+        if any(["terminal", "command", "run", "shell", "git", "npm", "bun", "port", "server", "install", "process", "processes",
+                "disk", "storage", "space", "cpu", "ram", "node", "python", "version", "kill", "push", "commit", "pull", "branch",
+                "readme", "lsof", "brew"]) {
             packs.insert(.shell)
         }
-        if any(["code", "bug", "fix", "refactor", "test", "tests", "repo", "project", "claude", "implement", "feature"]) {
+        if any(["code", "bug", "fix", "refactor", "test", "tests", "repo", "project", "claude", "implement", "feature", "add",
+                "backend", "frontend", "app"]) {
             packs.insert(.dev)
             packs.insert(.shell)
         }
         if any(["spotify", "song", "songs", "music", "play", "playlist", "gaana", "gana", "track", "pause", "next",
                 "lofi", "lo-fi", "bajao"]) { packs.insert(.spotify) }
         if any(["note", "notes", "jot", "write down", "likh"]) { packs.insert(.notes) }
-        if any(["whatsapp", "message", "msg", "text", "bhej", "bolo", "call", "chat", "maa", "mom", "papa", "unread"]) { packs.insert(.whatsapp) }
-        if any(["chrome", "page", "tab", "youtube", "website", "site", "browser", "video", "article"]) { packs.insert(.chrome) }
+        if any(["whatsapp", "message*", "msg", "text", "bhej*", "bol*", "call", "chat*", "maa", "mom", "papa", "unread", "tell",
+                "reply", "group", "forward", "sister", "brother", "didi", "bhai*", "dad", "mummy", "ping", "wish", "padh*"]) {
+            packs.insert(.whatsapp)
+        }
+        if any(["chrome", "page", "tab", "tabs", "youtube", "website", "site", "browser", "video", "article", "link", "gist"]) {
+            packs.insert(.chrome)
+        }
         if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
         switch frontmostApp?.lowercased() {

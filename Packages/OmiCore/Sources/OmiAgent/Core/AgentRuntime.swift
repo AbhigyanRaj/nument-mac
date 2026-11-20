@@ -270,7 +270,9 @@ public actor AgentRuntime {
         default:
             break
         }
-        guard let (name, args) = RuleAdapter.map(match), let def = deps.tools.definition(name), def.risk <= .reversible else {
+        guard let (name, args) = RuleAdapter.map(match, live: run.input.live, text: run.input.text),
+              let def = deps.tools.definition(name), def.risk <= .reversible
+        else {
             return nil
         }
         run.taskID = try? await deps.stores?.tasks.start(title: match.ruleID, sessionID: sessionID).id
@@ -287,6 +289,8 @@ public actor AgentRuntime {
         let reply: String
         if !result.ok {
             reply = result.summary
+        } else if result.data["noop"]?.boolValue == true {
+            reply = result.summary   // "It wasn't running.": the rule's "Closed Zoom." would be untrue
         } else if !match.reply.isEmpty {
             reply = match.reply
         } else {
@@ -417,8 +421,9 @@ public actor AgentRuntime {
         var unmasker = mask.streamingUnmasker()
         var splitter = ReplySplitter()
         var first = true
-        func emitText(_ text: String) {
-            guard !text.isEmpty else { return }
+        func emitText(_ raw: String) {
+            guard !raw.isEmpty else { return }
+            let text = ReplyStyle.scrubDashes(raw)
             for chunk in splitter.feed(text) {
                 switch chunk {
                 case .spoken(var s):
@@ -484,7 +489,9 @@ public actor AgentRuntime {
             let args = (try? JSONValue.parse(unsupported.argumentsJSON)) ?? .null
             let feature = mask.unmask(args["feature"]?.stringValue ?? "do that")
             let closest = args["closest"]?.stringValue.map(mask.unmask).flatMap { $0.isEmpty ? nil : $0 }
-            let message = AgentCopy.unsupported(feature: feature, closest: closest, run.language)
+            let written = args["message"]?.stringValue.map { ReplyStyle.scrubDashes(mask.unmask($0)) }
+                .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            let message = written ?? AgentCopy.unsupported(feature: feature, closest: closest, run.language)
             run.say(message)
             run.emit(.unsupported(feature: feature, closest: closest, message: message))
             _ = try? await deps.stores?.featureRequests.add(utterance: run.input.text, feature: feature)
@@ -600,6 +607,18 @@ public actor AgentRuntime {
             let message = p.risk.reasons.first ?? OmiError.Code.shellRefused.userMessage()
             await endStep(stepID, def, level: p.risk.level, .fail(message), confirmedBy: nil, run, status: .refused)
             return .part(Self.errorPart(p.call, "refused", message))
+        }
+        if let precheck = def.precheck {
+            let ctx = toolContext(run, stepID: stepID)
+            let original = args
+            let checked = await Race.run(timeout: .seconds(10), clock: clock) { await precheck(original, ctx) }
+            switch checked {
+            case .proceed(let normalized)?: args = normalized
+            case .fail(let result)?:
+                await endStep(stepID, def, level: p.risk.level, result, confirmedBy: nil, run, status: .skipped)
+                return .part(resultPart(p.call, def, result, masker: masker, run))
+            case nil: break
+            }
         }
         var confirmedBy: ApprovalMethod?
         if p.risk.needsConfirmation {
@@ -853,8 +872,13 @@ public actor AgentRuntime {
 
 /// Maps rules.yaml tool names/args onto registry tools.
 enum RuleAdapter {
-    static func map(_ m: RuleMatch) -> (String, [String: String])? {
+    static func map(_ m: RuleMatch, live: LiveContext = LiveContext(), text: String = "") -> (String, [String: String])? {
         switch m.tool {
+        case "system.media" where playsVideo(live: live, text: text):
+            // "pause the video" in Chrome means the page's video, not Spotify.
+            let op = m.args["action"] ?? "playpause"
+            if ["pause", "play", "playpause"].contains(op) { return ("chrome.media", ["op": op == "playpause" ? "toggle" : op]) }
+            return ("spotify.control", ["op": op])
         case "system.set_volume":
             if let level = m.args["level"] { return ("system.set_volume", ["level": level]) }
             if let delta = m.args["delta"] { return ("system.change_volume", ["delta": delta]) }
@@ -872,5 +896,14 @@ enum RuleAdapter {
         default:
             return (m.tool, m.args)
         }
+    }
+
+    static func playsVideo(live: LiveContext, text: String) -> Bool {
+        let app = live.frontmostApp?.lowercased() ?? ""
+        let browser = ["chrome", "arc", "brave", "edge", "safari"].contains { app.contains($0) }
+        let lower = text.lowercased()
+        let saysVideo = lower.contains("video") || lower.contains("youtube")
+        let onVideoPage = (live.pageURL ?? "").contains("youtube.com") || (live.pageTitle ?? "").lowercased().contains("youtube")
+        return saysVideo ? browser || onVideoPage : browser && onVideoPage
     }
 }

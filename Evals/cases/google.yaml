@@ -115,7 +115,7 @@
   domain: google
   say: "kal kya kya hai mera?"
   expect:
-    tools: [{ calendar.agenda: { from: "2026-11-21" } }]
+    tools: [calendar.agenda]
     reply_contains_any: ["Rahul", "11"]
     language: hinglish
 

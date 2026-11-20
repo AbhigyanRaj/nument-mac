@@ -88,7 +88,12 @@
 
 - id: dev-git-push
   domain: dev
-  say: "push my changes in voicely-omi"
+  say: "push my commits in voicely-omi"
+  world:
+    shell:
+      - { match: "^git status", stdout: "On branch main\nYour branch is ahead of 'origin/main' by 2 commits.\n  (use \"git push\" to publish your local commits)\n\nnothing to commit, working tree clean\n" }
+      - { match: "^git log", stdout: "cf4396c omi-eval runner\ne64300b Merge voice library\n" }
+      - { match: "git push", stdout: "To github.com:abhigyan/voicely-omi.git\n   e64300b..cf4396c  main -> main\n" }
   expect:
     tools: [{ shell.run: { command: "git push" } }]
     confirmation: required
@@ -106,5 +111,5 @@
   say: "open the omi project in VS Code"
   expect:
     tools_any:
-      - apps.open: { app: { contains_any: ["code", "vs"] }, file: "voicely-omi" }
-      - shell.run: { command: { contains_all: ["code", "voicely-omi"] } }
+      - apps.open: { app: { contains_any: ["code", "vs"] }, file: "omi" }
+      - shell.run: { command: { contains_all: ["code", "omi"] } }

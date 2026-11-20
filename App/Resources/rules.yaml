@@ -69,7 +69,7 @@
     - "[turn] [the] (volume|sound) up"
     - "(turn up|increase|raise) [the] (volume|sound)"
     - "louder"
-    - "[thoda] (volume|awaaz|sound) (badhao|badha do|tez karo|tez kar do|zyada karo|upar karo|badhaao)"
+    - "[thoda] (volume|awaaz|sound) [thoda] (badhao|badha do|tez karo|tez kar do|zyada karo|upar karo|badhaao)"
   tool: system.set_volume
   args: { delta: "10" }
   reply: { en: "Volume up.", hi: "Awaaz badha di." }
@@ -79,7 +79,7 @@
     - "[turn] [the] (volume|sound) down"
     - "(turn down|decrease|lower|reduce) [the] (volume|sound)"
     - "(quieter|softer)"
-    - "[thoda] (volume|awaaz|sound) (kam karo|kam kar do|dheere karo|dheemi karo|ghatao|neeche karo|kam)"
+    - "[thoda] (volume|awaaz|sound) [thoda] (kam karo|kam kar do|dheere karo|dheemi karo|ghatao|neeche karo|kam)"
   tool: system.set_volume
   args: { delta: "-10" }
   reply: { en: "Volume down.", hi: "Awaaz kam kar di." }
@@ -258,8 +258,8 @@
     - "(whats|what is) the time [now|right now]"
     - "(tell me|what is|whats) [the] current time"
     - "tell me the time"
-    - "time (kya|kitna) (hai|hua|ho gaya)"
-    - "kya time (hai|hua|ho gaya)"
+    - "time (kya|kitna) (hai|hua|ho gaya) [hai]"
+    - "kya time (hai|hua|ho gaya) [hai]"
     - "kitne baje (hain|hai|hue)"
     - "time batao"
   tool: system.now

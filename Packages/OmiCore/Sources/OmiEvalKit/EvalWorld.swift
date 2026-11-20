@@ -36,6 +36,8 @@ public struct EvalWorld: Sendable {
         public var path: String
         public var kind: String?
         public var used: Date?
+        /// Text Spotlight indexes (kMDItemTextContent).
+        public var content: String
     }
 
     public struct Page: Sendable {
@@ -46,6 +48,8 @@ public struct EvalWorld: Sendable {
 
     public struct ShellRule: Sendable {
         public var pattern: String
+        /// Optional regex on the working directory.
+        public var cwd: String?
         public var stdout: String
         public var stderr: String
         public var exit: Int32
@@ -107,7 +111,8 @@ public struct EvalWorld: Sendable {
                 end: time.parse(e["end"]?.string) ?? start.addingTimeInterval(1_800), meet: e["meet"]?.string)
         }
         let files = (tree["files"]?.items ?? []).map { f in
-            File(name: f["name"]?.string ?? "", path: f["path"]?.string ?? "", kind: f["kind"]?.string, used: time.parse(f["used"]?.string))
+            File(name: f["name"]?.string ?? "", path: f["path"]?.string ?? "", kind: f["kind"]?.string, used: time.parse(f["used"]?.string),
+                 content: f["content"]?.string ?? "")
         }
         let projects = (tree["projects"]?.items ?? []).map { p in
             ProjectCandidate(id: p["path"]?.string ?? "", name: p["name"]?.string ?? "", path: p["path"]?.string ?? "",
@@ -122,7 +127,7 @@ public struct EvalWorld: Sendable {
                          isRunning: a["running"]?.bool ?? false)
         }
         let shell = (tree["shell"]?.items ?? []).map { s in
-            ShellRule(pattern: s["match"]?.string ?? ".*", stdout: s["stdout"]?.string ?? "", stderr: s["stderr"]?.string ?? "",
+            ShellRule(pattern: s["match"]?.string ?? ".*", cwd: s["cwd"]?.string, stdout: s["stdout"]?.string ?? "", stderr: s["stderr"]?.string ?? "",
                       exit: Int32(s["exit"]?.int ?? 0))
         }
         return EvalWorld(

@@ -39,7 +39,7 @@ public enum AppTools {
 
     public static func quit(bundleID: String, force: Bool = false) -> ToolResult {
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard !apps.isEmpty else { return .ok("It wasn't running.") }
+        guard !apps.isEmpty else { return .ok("It wasn't running.", data: ["noop": true]) }
         for a in apps { _ = force ? a.forceTerminate() : a.terminate() }
         return .ok(force ? "Force quit." : "Quit.", verified: false)
     }

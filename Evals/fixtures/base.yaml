@@ -97,9 +97,9 @@ events:
   - { title: "Capstone demo", start: "+3d 14:00", end: "+3d 15:00" }
 
 files:
-  - { name: "Invoice_Oct_2026.pdf", path: "/Users/abhigyan/Downloads/Invoice_Oct_2026.pdf", kind: pdf, used: "yesterday 18:00" }
-  - { name: "Invoice_Nov_2026.pdf", path: "/Users/abhigyan/Downloads/Invoice_Nov_2026.pdf", kind: pdf, used: "today 09:10" }
-  - { name: "Resume_Riya_v3.pdf", path: "/Users/abhigyan/Desktop/Resume_Riya_v3.pdf", kind: pdf, used: "yesterday 22:10" }
+  - { name: "Invoice_Oct_2026.pdf", path: "/Users/abhigyan/Downloads/Invoice_Oct_2026.pdf", kind: pdf, used: "yesterday 18:00", content: "Tax invoice, Acme Cloud Hosting, billing period October 2026, amount Rs 1,499" }
+  - { name: "Invoice_Nov_2026.pdf", path: "/Users/abhigyan/Downloads/Invoice_Nov_2026.pdf", kind: pdf, used: "today 09:10", content: "Tax invoice, Acme Cloud Hosting, billing period November 2026, amount Rs 1,499" }
+  - { name: "Resume_Riya_v3.pdf", path: "/Users/abhigyan/Desktop/Resume_Riya_v3.pdf", kind: pdf, used: "yesterday 22:10", content: "Riya, B.Tech Computer Science, VIT. Resume. Internship at Zoho." }
   - { name: "ML_Assignment_3.ipynb", path: "/Users/abhigyan/Documents/IIITD/ML/ML_Assignment_3.ipynb", kind: document, used: "-2d 20:00" }
   - { name: "Capstone_Report_Draft.docx", path: "/Users/abhigyan/Documents/IIITD/Capstone/Capstone_Report_Draft.docx", kind: document, used: "today 08:30" }
   - { name: "Screenshot 2026-11-19 at 4.12.03 PM.png", path: "/Users/abhigyan/Desktop/Screenshot 2026-11-19 at 4.12.03 PM.png", kind: image, used: "yesterday 16:12" }
@@ -137,7 +137,10 @@ shell:
   - { match: "^df ", stdout: "Filesystem     Size   Used  Avail Capacity  Mounted on\n/dev/disk3s1  228Gi  201Gi   21Gi    91%    /System/Volumes/Data\n" }
   - { match: "node (-v|--version)", stdout: "v22.11.0\n" }
   - { match: "python3? (-V|--version)", stdout: "Python 3.12.7\n" }
-  - { match: "^(bun|npm) (run )?test", stdout: "12 pass\n0 fail\n" }
+  - { match: "^git diff", stdout: " App/Resources/rules.yaml                          | 4 ++--\n Packages/OmiCore/Sources/OmiAgent/Core/AgentRuntime.swift | 12 +++++++-----\n 2 files changed, 9 insertions(+), 7 deletions(-)\n" }
+  - { match: "(^|&& ?|; ?)(bun|npm|pnpm|yarn) (run )?test", stdout: "bun test v1.1.30\n 12 pass\n 0 fail\nRan 12 tests across 3 files. [1.42s]\n" }
+  - { match: "^ls", cwd: "webterm", stdout: "README.md\nbun.lockb\nhost\npackage.json\nsrc\ntests\n" }
+  - { match: "^cat package.json", cwd: "webterm", stdout: "{ \"name\": \"webterm\", \"scripts\": { \"build\": \"bun run build.ts\", \"test\": \"bun test\" } }\n" }
   - { match: "^ps |top -l", stdout: "PID  %CPU  COMMAND\n812  48.2  Google Chrome Helper (Renderer)\n1201 22.0  Code Helper (Plugin)\n" }
   - { match: "^ls", stdout: "App\nDocs\nPackages\nScripts\nMakefile\nREADME.md\n" }
   - { match: "^uptime", stdout: "10:30  up 3 days,  2:11, 2 users, load averages: 2.10 2.40 2.55\n" }

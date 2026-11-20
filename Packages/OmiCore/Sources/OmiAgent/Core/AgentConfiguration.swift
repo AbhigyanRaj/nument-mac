@@ -29,8 +29,11 @@ public struct AgentConfiguration: Sendable {
     public var quietMode = false
     /// Run NLTagger for unknown names when masking.
     public var useNameTagger = true
-    /// Terms never masked (song titles, words that look like names).
-    public var doNotMask: Set<String> = []
+    /// Terms never masked (song titles, words that look like names). Product and app names are never people.
+    public var doNotMask: Set<String> = [
+        "Omi", "Voicely", "Claude", "Claude Code", "WhatsApp", "Gmail", "Chrome", "YouTube", "Spotify", "Slack", "Notion",
+        "Figma", "Zoom", "Siri", "Alexa", "Swiggy", "Zomato", "Uber", "Ola", "GPay", "Paytm", "PhonePe", "Instagram",
+    ]
     public var budgets = ContextBudgets()
     public var risk = RiskEngine()
     public var timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current
@@ -97,6 +100,16 @@ public struct AgentDependencies: Sendable {
     }
 }
 
+/// House style for everything Omi says or shows.
+public enum ReplyStyle {
+    /// No em or en dashes in user-facing text (system.md): "1:30–2:30" → "1:30-2:30", "fast — cheap" → "fast, cheap".
+    public static func scrubDashes(_ text: String) -> String {
+        guard text.contains("\u{2014}") || text.contains("\u{2013}") else { return text }
+        return text.replacingOccurrences(of: " \u{2014} ", with: ", ").replacingOccurrences(of: "\u{2014}", with: ", ")
+            .replacingOccurrences(of: " \u{2013} ", with: ", ").replacingOccurrences(of: "\u{2013}", with: "-")
+    }
+}
+
 /// Short user-facing lines (Appendix K: plain, no apologies, say what's next).
 enum AgentCopy {
     static func pick(_ lang: TurnLanguage, _ en: String, _ hi: String) -> String { lang == .english ? en : hi }
@@ -124,13 +137,23 @@ enum AgentCopy {
     static func undoFailed(_ l: TurnLanguage) -> String {
         pick(l, "I couldn't undo that one.", "Woh undo nahi ho paaya.")
     }
+    /// Fallback when the model gives no `message`: "I can't do that yet. I can add a reminder instead."
     static func unsupported(feature: String, closest: String?, _ l: TurnLanguage) -> String {
-        let f = feature.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        let c = closest.map(cleanClosest).flatMap { $0.isEmpty ? nil : $0 }
         switch l {
-        case .english: return "I can't \(f) yet." + (closest.map { " I can \($0.trimmingCharacters(in: CharacterSet(charactersIn: " ."))) instead." } ?? "")
-        case .hinglish, .hindi:
-            return "Yeh abhi nahi ho paayega: \(f)." + (closest.map { " Uski jagah \($0) ho sakta hai." } ?? "")
+        case .english: return "I can't do that yet." + (c.map { " I can \($0) instead." } ?? "")
+        case .hinglish, .hindi: return "Yeh abhi nahi ho paayega." + (c.map { " Uski jagah: \($0)." } ?? "")
         }
+    }
+
+    /// "I can open the Clock app instead." → "open the Clock app".
+    static func cleanClosest(_ s: String) -> String {
+        var t = s.trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
+        for prefix in ["I can ", "I could ", "i can ", "i could ", "Main ", "Mai "] where t.hasPrefix(prefix) {
+            t = String(t.dropFirst(prefix.count))
+        }
+        for suffix in [" instead", " Instead"] where t.hasSuffix(suffix) { t = String(t.dropLast(suffix.count)) }
+        return t.trimmingCharacters(in: CharacterSet(charactersIn: " .,"))
     }
     static func nudge(_ text: String, _ l: TurnLanguage) -> String {
         let t = text.trimmingCharacters(in: CharacterSet(charactersIn: " ."))

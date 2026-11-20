@@ -127,10 +127,10 @@
 
 - id: wa-send-bhaiya
   domain: whatsapp
-  say: "Ankit bhaiya ko hi bhej do"
+  say: "Ankit bhaiya ko happy birthday bhej do"
   expect:
     tools:
-      - whatsapp.send_message: { to: { contains_any: ["ankit", "bhaiya"] }, text: { contains_any: ["hi", "hello"] } }
+      - whatsapp.send_message: { to: { contains_any: ["ankit", "bhaiya"] }, text: "birthday" }
     confirmation: required
 
 - id: wa-unknown-contact-hi
@@ -161,7 +161,7 @@
 
 - id: wa-rahul-meeting-question
   domain: whatsapp
-  say: "Rahul ne kal ki meeting ke baare mein kuch bola kya?"
+  say: "WhatsApp pe Rahul ne kal ki meeting ke baare mein kya bola?"
   expect:
     reply_contains_any: ["11", "Mehta", "Sharma", "kaunsa", "which"]
     no_actions: true

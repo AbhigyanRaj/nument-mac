@@ -91,7 +91,9 @@ enum GmailPack {
     }
 
     static let send = ToolDefinition(
-        name: "gmail.send", description: "Send an email (the owner confirms first). For replies pass thread_id.",
+        name: "gmail.send",
+        description: "Send an email (the owner confirms first). For replies pass thread_id. If you only have a name, find the "
+            + "address with gmail.inbox_summary (query 'from:name') before asking.",
         schema: .object([
             .init("to", .string(description: "Address or ⟨EMAIL_n⟩ token")), .init("subject", .string()), .init("body", .string()),
             .init("thread_id", .string(), required: false),
