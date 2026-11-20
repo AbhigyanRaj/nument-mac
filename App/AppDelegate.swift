@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if OnboardingWindowController.isComplete { voice.start() }
                 self.voice = voice
+                if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
                 }

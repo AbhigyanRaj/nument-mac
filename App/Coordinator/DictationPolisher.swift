@@ -50,8 +50,17 @@ struct DictationPolisher: Sendable {
     }
 }
 
-private final class Once: @unchecked Sendable {
+final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
     func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}
+
+/// Runs `op` but returns nil at `deadline` without waiting for it (the loser keeps running, result dropped).
+func withDeadline<T: Sendable>(_ deadline: Duration, _ op: @escaping @Sendable () async -> T?) async -> T? {
+    await withCheckedContinuation { (cont: CheckedContinuation<T?, Never>) in
+        let once = Once()
+        let work = Task { let r = await op(); if once.claim() { cont.resume(returning: r) } }
+        Task { try? await Task.sleep(for: deadline); if once.claim() { work.cancel(); cont.resume(returning: nil) } }
+    }
 }

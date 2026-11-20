@@ -39,6 +39,9 @@ final class VoiceCoordinator {
     var polisher: DictationPolisher?
     /// Spoken replies (Step 10). Voice turns speak + show; typed turns only show.
     private var speech: SpeechQueue?
+    /// Final words (Step 8.3): Qwen3-ASR on the captured audio; Apple's live text is the preview and fallback.
+    private let qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
+    private var captureStart: Int64 = 0
     private var speakTask: Task<Void, Never>?
     private(set) var isSpeaking = false
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
@@ -154,6 +157,24 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Qwen's text for everything captured since listening began; nil when unavailable or too slow.
+    private func qwenFinal(deadline: Duration, roman: Bool) async -> String? {
+        guard let t = await qwenTranscript(deadline: deadline) else { return nil }
+        let text = (roman ? t.text : t.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private func qwenTranscript(deadline: Duration) async -> Transcript? {
+        guard let qwen else { return nil }
+        let ring = engine.ring
+        let samples = ring.copy(from: max(captureStart, ring.startIndex), to: ring.endIndex).samples
+        guard samples.count > 8_000 else { return nil }   // < 0.5 s: keep Apple's text
+        let hints = VocabularyHints(terms: hints)
+        let t = await withDeadline(deadline) { try? await qwen.transcribe(samples, hints: hints) }
+        guard let t, !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return t
+    }
+
     private func stopSpeaking() {
         bargeTask?.cancel(); bargeTask = nil
         speakTask?.cancel(); speakTask = nil
@@ -213,7 +234,27 @@ final class VoiceCoordinator {
         let said = (finalText + " " + interimText).trimmingCharacters(in: .whitespacesAndNewlines)
         stopFeeding()
         guard !said.isEmpty else { cancelAll(); return }
-        run(said, source: .voice)
+        mode = .thinking
+        panel.model.state = .thinking(said: said)
+        Task { [weak self] in
+            let better = await self?.qwenFinal(deadline: .milliseconds(1_200), roman: true)
+            self?.run(better ?? said, source: .voice)
+        }
+    }
+
+    /// Debug (OMI_QWEN_PROBE): load Qwen in the signed app and transcribe a file of 16 kHz Float32 samples.
+    func probeASR(rawFile: String) {
+        guard let qwen else { print("QWEN no model"); fflush(stdout); return }
+        Task.detached {
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: rawFile))
+                let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+                let t0 = Date()
+                let t = try await qwen.transcribe(samples, hints: VocabularyHints(terms: ["Omi"]))
+                print("QWEN \(Int(Date().timeIntervalSince(t0) * 1000)) ms [\(t.language)] \(t.text) | \(t.romanized)")
+            } catch { print("QWEN error \(error)") }
+            fflush(stdout)
+        }
     }
 
     /// Debug: run a request as if spoken (OMI_ASK_VOICE).
@@ -360,15 +401,28 @@ final class VoiceCoordinator {
             await self.live.finish()
             self.feedTask?.cancel()
             self.levelTask?.cancel()
-            let raw = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
-            let style = DictationStyle.forApp(bundleID: self.dictationTarget)
-            var text = DictationCleanup.clean(raw, codeMode: style == .code)
+            let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
             let prefs = self.polishSettings()
-            if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
-                let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
-                if let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script) { text = polished }
+            let style = DictationStyle.forApp(bundleID: self.dictationTarget)
+            let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
+            let q = apple.isEmpty ? nil : await self.qwenTranscript(deadline: .milliseconds(2_500))
+            var text: String
+            if let q, q.language == .english || prefs.script != .roman {
+                // Qwen's words; Devanagari kept when the owner wants it.
+                text = DictationCleanup.clean(q.text, codeMode: style == .code)
+                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style),
+                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script) { text = polished }
+            } else if let q, let polisher = self.polisher,
+                      let roman = await polisher.polish(q.text, style: style == .code ? .casualChat : style, appName: appName, script: .roman),
+                      !roman.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) {
+                // Hindi/Hinglish wanted in Roman: the polish step transliterates Qwen's Devanagari properly.
+                text = roman
+            } else {
+                // Apple's live text is already Roman Hinglish.
+                text = DictationCleanup.clean(apple, codeMode: style == .code)
+                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style),
+                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script) { text = polished }
             }
-            if prefs.script == .roman { text = Hinglish.romanize(text) }
             self.mode = .idle
             guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }
             do {
@@ -386,11 +440,13 @@ final class VoiceCoordinator {
 
     private func startFeeding(_ onPartial: @escaping @MainActor (AppleLiveTranscriber.Partial) -> Void) {
         stopFeeding()
+        captureStart = engine.ring.preRollIndex(milliseconds: 300, before: engine.ring.endIndex)
+        if let qwen { Task { try? await qwen.prewarm() } }
         let processor = self.processor, live = self.live, hints = self.hints
         feedTask = Task {
             guard let partials = try? await live.start(hints: hints) else { return }
             let consumer = Task { @MainActor in for await p in partials { onPartial(p) } }
-            let start = engine.ring.preRollIndex(milliseconds: 300, before: engine.ring.endIndex)
+            let start = await MainActor.run { self.captureStart }
             for await frame in await processor.frames(size: 1_600, from: start) {
                 if Task.isCancelled { break }
                 await live.feed(frame.samples)
