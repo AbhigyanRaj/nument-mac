@@ -130,7 +130,14 @@ final class VoiceCoordinator {
     func start() {
         audioStarted = true
         Task { @AudioActor [engine] in
-            let ok = (try? engine.start()) != nil
+            var failure = ""
+            do { try engine.start() } catch { failure = "\(error)" }
+            let ok = failure.isEmpty
+            if ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1" { print("AUDIO start ok=\(ok) \(failure)"); fflush(stdout) }
+            if ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1" {
+                let ev = engine.events
+                Task.detached { for await e in ev { print("AUDIO event \(e)"); fflush(stdout) } }
+            }
             await MainActor.run { [weak self] in self?.audioReady = ok }
             if !ok { Log.audio.error("audio engine failed to start") }
         }
@@ -253,8 +260,10 @@ final class VoiceCoordinator {
                 }
                 let needed = headphones ? 2 : 3
                 let words = PhraseSpotter.normalize(p.text)
-                if novel.count >= needed, Double(novel.count) / Double(max(words.count, 1)) >= 0.6 {
-                    if let check = self.ownerCheck(lastSeconds: 2.0), await check() == .ignore { continue }
+                // Full sentences interrupt only when Voice ID positively recognises the owner (room talk, TV and
+                // other people must never cancel a turn). Before enrolment only "stop" / "Omi" interrupt.
+                if novel.count >= needed, Double(novel.count) / Double(max(words.count, 1)) >= 0.6,
+                   await self.isOwnerSpeaking(lastSeconds: 2.0) {
                     self.interruptAndListen(prefill: novel.joined(separator: " "))
                     return
                 }
@@ -368,6 +377,16 @@ final class VoiceCoordinator {
     }
 
     enum OwnerVerdict { case proceed, ignore }
+
+    /// Strict check: true only when Voice ID is enrolled and scores this audio as the owner.
+    func isOwnerSpeaking(lastSeconds: Double) async -> Bool {
+        guard let voiceID, await voiceID.isEnrolled else { return false }
+        let ring = engine.ring
+        let end = ring.endIndex
+        let samples = ring.copy(from: max(ring.startIndex, end - Int64(lastSeconds * 16_000)), to: end).samples
+        let r = await voiceID.verify(samples, mic: Self.currentMicKind())
+        return r.isOwner && r.reason == .scored
+    }
 
     /// Builds a Voice ID check over recent audio (wake) or the whole captured utterance (turns). nil = no check.
     func ownerCheck(lastSeconds: Double = 2.5, fromCapture: Bool = false) -> (@Sendable () async -> OwnerVerdict)? {
