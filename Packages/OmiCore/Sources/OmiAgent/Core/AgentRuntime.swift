@@ -516,7 +516,7 @@ public actor AgentRuntime {
     }
 
     private func tools(for context: TurnContext) -> [ToolSpec] {
-        context.slim ? deps.tools.chatSpecs() : deps.tools.specs(for: context.packs)
+        context.slim ? self.tools.chatSpecs() : self.tools.specs(for: context.packs)
     }
 
     private func runLLM(_ text: String, _ run: TurnRun, masker: Masker, mentioned: [String], prefetched: Speculation? = nil)
