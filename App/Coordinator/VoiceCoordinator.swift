@@ -22,6 +22,7 @@ final class VoiceCoordinator {
     private lazy var processor = AudioProcessingActor(ring: engine.ring)
     private let live = AppleLiveTranscriber()
     private let wakeListener = AppleLiveTranscriber()
+    private let bargeListener = AppleLiveTranscriber()
     private let spotter = PhraseSpotter()
     private let inserter = TextInserter()
     private let confirmations = PanelConfirmations()
@@ -165,13 +166,27 @@ final class VoiceCoordinator {
     }
 
     private var bargeTask: Task<Void, Never>?
+    /// What Omi is saying right now (barge-in ignores the mic hearing these words).
+    private var replyWords: Set<String> = []
+    private var activeAudio = false
+
+    /// Echo cancellation + noise suppression for the whole conversation (Step 7.3); idle capture otherwise.
+    private func setActiveAudio(_ on: Bool) {
+        guard on != activeAudio else { return }
+        if on, !settingsSnapshot().bargeIn { return }
+        activeAudio = on
+        Task { @AudioActor [engine] in
+            do { try engine.setVoiceProcessing(on) } catch { Log.audio.error("voice processing switch failed") }
+        }
+    }
 
     /// Talking over Omi stops it and starts listening (Step 10.8). Headphones only for now: without echo
     /// cancellation the built-in speakers leak Omi's own voice into the mic. On speakers, tap Option.
     private func watchForBargeIn() {
         bargeTask?.cancel()
         let route = OutputRoute.current()
-        guard route == .headphones else { return }
+        guard settingsSnapshot().bargeIn else { return }
+        guard route == .headphones else { watchForBargeInBySpeech(); return }
         let processor = self.processor
         bargeTask = Task { [weak self] in
             var watcher = BargeInWatcher(route: route)
@@ -184,12 +199,7 @@ final class VoiceCoordinator {
                     return (model.probability(buf), rms)
                 }
                 if watcher.process(BargeInFrame(probability: p, micLevel: rms, playbackLevel: 0, durationMs: 32)) != nil {
-                    await MainActor.run {
-                        guard let self, self.isSpeaking else { return }
-                        self.stopSpeaking()
-                        self.stopWakeListening()
-                        self.beginListening(prefill: "")
-                    }
+                    await MainActor.run { self?.interruptAndListen(prefill: "") }
                     return
                 }
             }
@@ -262,6 +272,43 @@ final class VoiceCoordinator {
         return t
     }
 
+    /// Laptop/external speakers: the echo-cancelled mic is transcribed while Omi talks; two or more words that
+    /// aren't in Omi's own reply mean the owner is talking over it.
+    private func watchForBargeInBySpeech() {
+        let processor = self.processor, listener = self.bargeListener
+        bargeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))   // let echo cancellation settle
+            guard let partials = try? await listener.start(hints: []) else { return }
+            let feeder = Task { for await f in await processor.frames(size: 1_600) { await listener.feed(f.samples) } }
+            defer { feeder.cancel(); Task { await listener.stop() } }
+            for await p in partials {
+                if Task.isCancelled { return }
+                let words = PhraseSpotter.normalize(p.text)
+                guard words.count >= 2 else { continue }
+                let novel = await MainActor.run { [weak self] in words.filter { !(self?.replyWords.contains($0) ?? true) } }
+                if novel.count >= 2, Double(novel.count) / Double(words.count) >= 0.6 {
+                    await MainActor.run { self?.interruptAndListen(prefill: p.text) }
+                    return
+                }
+            }
+        }
+    }
+
+    /// The owner talked over Omi: stop the voice (and an unfinished turn) and listen.
+    private func interruptAndListen(prefill: String) {
+        guard isSpeaking else { return }
+        stopSpeaking()
+        if mode == .thinking {
+            turnTask?.cancel()
+            Task { await runtime?.cancel() }
+            mode = .idle
+        }
+        if mode == .listening { return }
+        inFollowUp = false
+        panel.model.followUp = false
+        beginListening(prefill: prefill)
+    }
+
     private func stopSpeaking() {
         bargeTask?.cancel(); bargeTask = nil
         speakTask?.cancel(); speakTask = nil
@@ -292,6 +339,7 @@ final class VoiceCoordinator {
         panel.reposition()
         openSessionIfNeeded()
         duck()
+        setActiveAudio(true)
         Task { await runtime?.prewarm() }
         if let speech { Task { await speech.refreshVoices() } }   // picks up newly downloaded Premium voices
         startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
@@ -425,6 +473,7 @@ final class VoiceCoordinator {
         panel.reposition()
         let live = LiveContextCapture.capture()
         stopSpeaking()
+        replyWords = []
         turnIsVoice = source == .voice
         var voiceOut: AsyncStream<String>.Continuation?
         if source == .voice, replyStyle() == .speakAndShow, let speech {
@@ -448,7 +497,7 @@ final class VoiceCoordinator {
             for await e in await runtime.handle(AgentInput(said, source: source, live: live)) {
                 guard let self else { return }
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
+                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.replyWords.formUnion(PhraseSpotter.normalize(t)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
@@ -543,10 +592,14 @@ final class VoiceCoordinator {
         unduck()
         if let goodbye, let speech, replyStyle() == .speakAndShow {
             panel.model.state = .answer(said: "", reply: goodbye, details: nil)
-            Task { _ = await speech.speak(goodbye, language: .english).outcome() }
+            Task { [weak self] in
+                _ = await speech.speak(goodbye, language: .english).outcome()
+                if self?.mode == .idle { self?.setActiveAudio(false) }
+            }
             Task { [weak self] in try? await Task.sleep(for: .seconds(1.5)); if self?.mode == .idle { self?.panel.hide() } }
         } else {
             panel.hide()
+            setActiveAudio(false)
         }
         startWakeListening()
         Task { [weak self] in
@@ -578,6 +631,7 @@ final class VoiceCoordinator {
             if case .confirm = self.panel.model.state { return }
             self.panel.hide()
             self.unduck()
+            self.setActiveAudio(false)
             self.startWakeListening()
             try? await Task.sleep(for: .seconds(120))
             if self.mode == .idle, !self.panel.isVisible, self.sessionOpen {
@@ -596,6 +650,7 @@ final class VoiceCoordinator {
 
     func cancelAll() {
         unduck()
+        setActiveAudio(false)
         stopConfirmListening()
         inFollowUp = false
         panel.model.followUp = false

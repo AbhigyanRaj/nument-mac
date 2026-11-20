@@ -43,7 +43,7 @@ public struct PhraseSpotter: Sendable {
         return nil
     }
 
-    static func normalize(_ s: String) -> [String] {
+    public static func normalize(_ s: String) -> [String] {
         s.lowercased()
             .replacingOccurrences(of: #"[^\p{L}\p{N}\s']"#, with: " ", options: .regularExpression)
             .split(separator: " ").map(String.init)
