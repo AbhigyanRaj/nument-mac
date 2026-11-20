@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController(store: settingsStore)
     private lazy var onboarding = OnboardingWindowController()
     private var gesturesRunning = false
+    private lazy var capsule = CapsuleController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -53,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] {
-            if demo == "settings" { settingsWindow.show() } else if demo == "onboarding" { onboarding.show() } else { showDemo(demo) }
+            if demo == "settings" { settingsWindow.show() } else if demo == "onboarding" { onboarding.show() } else if demo == "capsule" { capsule.model.level = 0.7; capsule.model.preview = "Shipping the build tonight, QA signed off"; capsule.show() } else { showDemo(demo) }
         }
     }
 
@@ -92,9 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 switch signal {
                 case .gesture(.singleTap): self.onboarding.markTried(); self.showListening()
-                case .gesture(.doubleTap): Log.app.info("dictation gesture (Step 23)")
+                case .gesture(.doubleTap): self.panel?.hide(); self.capsule.model.phase = .listening; self.capsule.show()
                 case .gesture(.tapStarted): break   // audio pre-buffer starts here (Step 6)
-                case .escape: self.panel?.hide()
+                case .escape: self.panel?.hide(); self.capsule.hide()
                 case .stop: break
                 }
             }
