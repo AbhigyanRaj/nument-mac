@@ -13,8 +13,11 @@ final class SettingsWindowController {
     private var window: NSWindow?
     var onSettingsChanged: (SettingsSnapshot) -> Void = { _ in }
     var onShow: (SettingsModel) -> Void = { _ in }
-    /// Connected Chrome profiles (emails) from the bridge.
-    var chromeProfiles: () -> [String] = { [] }
+    /// Connected Chrome profiles (emails) from the bridge. Shared with onboarding through `ChromeSetup`.
+    var chromeProfiles: () -> [String] = { [] } {
+        didSet { ChromeSetup.connectedEmails = chromeProfiles }
+    }
+    private var chromePoll: Timer?
     var onReport: () -> Void = {}
     var onReteachVoice: () -> Void = {}
     private static let meetingNames: [(MeetingsMode, String)] = [(.ask, "Ask each time"), (.always, "Always"), (.never, "Never")]
@@ -22,10 +25,14 @@ final class SettingsWindowController {
     static let keyNames: [(GestureKey, String)] = [(.option, "Option"), (.rightOption, "Right Option"), (.control, "Control"), (.rightCommand, "Right Command"), (.fn, "fn")]
 
     private let library = VoiceLibrary.shared
+    /// Set when the owner deletes a default pack (Supertonic) so launch doesn't download it again.
+    static let removedDefaultPacksKey = "voice.library.removedDefaults"
 
     init(store: SettingsStore) {
         self.store = store
         load()
+        ChromeSetup.wire(model.chrome)
+        ensureVoicePacks()
         model.onChange = { [weak self] m in self?.save(m) }
         model.onVoiceLibrary = { [weak self] action, id in self?.voiceLibraryAction(action, voiceID: id) }
         Task { @MainActor [weak self, library] in
@@ -39,7 +46,7 @@ final class SettingsWindowController {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") { NSWorkspace.shared.open(url) }
             case "chrome.connect":
                 ChromeSetup.openExtensionsPage()
-                ChromeSetup.revealExtension()
+                ChromeSetup.copyExtensionPath()
             case "report": self?.onReport()
             case "voiceid.reteach": self?.onReteachVoice()
             case "reports.open":
@@ -68,6 +75,30 @@ final class SettingsWindowController {
         onShow(model)
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+        startChromePoll()
+    }
+
+    /// Settings → Chrome shows connections live: re-read profiles and bridge sessions while that page is open.
+    private func startChromePoll() {
+        guard chromePoll == nil else { return }
+        chromePoll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.window?.isVisible == true else {
+                    self.chromePoll?.invalidate()
+                    self.chromePoll = nil
+                    return
+                }
+                if self.model.page == .chrome { ChromeSetup.refresh(self.model.chrome) }
+            }
+        }
+    }
+
+    /// App launch: install the Hindi voice (Supertonic F1/M1) in the background if it's missing, and bring
+    /// outdated packs up to date (fetching only new files). Never blocks the UI.
+    func ensureVoicePacks() {
+        let removed = Set(OmiIdentifiers.defaults.stringArray(forKey: Self.removedDefaultPacksKey) ?? [])
+        library.ensureInstalled(skip: removed)
     }
 
     private func load() {
@@ -87,7 +118,8 @@ final class SettingsWindowController {
         model.bargeIn = s.bargeIn
         model.earconVolume = s.earconVolume
         model.voiceEnglish = s.ttsVoiceEnglish
-        model.voiceHinglish = s.ttsVoiceHinglish
+        // The old "Hinglish voice" is now the Hindi voice: an English-only pick shows as Automatic (F1 when installed).
+        model.voiceHinglish = Self.isHindiChoice(s.ttsVoiceHinglish) ? s.ttsVoiceHinglish : ""
         model.voiceRate = s.voiceRate
         model.phononExpressiveness = s.voicePhononExpressiveness
         model.pocketExpressiveness = s.voicePocketExpressiveness
@@ -105,7 +137,7 @@ final class SettingsWindowController {
         // robotic legacy ones are hidden.
         let phonon = PhononSpeechEngine().availableVoices()
         let downloaded = VoiceCatalog.packs.filter { $0.engine != .phonon && library.isReady($0.id) }.flatMap { p in
-            p.voices.map { VoiceInfo(id: $0.id, name: $0.name, language: "en-US", quality: .premium, gender: $0.gender) }
+            p.voices.map(\.info)
         }
         let apple = VoicePicker(voices: AppleSpeechEngine.installedVoices().filter { !$0.isLowFidelity && !$0.isNovelty })
         func choice(_ v: VoiceInfo) -> VoiceChoice {
@@ -113,13 +145,15 @@ final class SettingsWindowController {
                 return VoiceChoice(id: v.id.rawValue, name: v.name, detail: v.id == PhononSpeechEngine.defaultVoice ? "Natural · default" : "Natural")
             }
             if let pack = VoiceCatalog.pack(for: v.id) {
-                return VoiceChoice(id: v.id.rawValue, name: v.name, detail: "Natural · \(pack.name)")
+                let hindi = v.id == VoiceCatalog.defaultHindiVoice ? " · default" : ""
+                return VoiceChoice(id: v.id.rawValue, name: v.name, detail: "Natural · \(pack.name)\(hindi)")
             }
             let region = Locale(identifier: "en").localizedString(forRegionCode: v.language.split(separator: "-").last.map(String.init) ?? "") ?? v.language
             return VoiceChoice(id: v.id.rawValue, name: v.name, detail: "Apple \(v.quality.label) · \(region)")
         }
         model.englishVoices = (phonon + downloaded + apple.ranked(for: .english)).map(choice)
-        model.hinglishVoices = (phonon + downloaded + apple.ranked(for: .hinglish)).map(choice)
+        // Hindi voice: Supertonic F1/M1 when installed, then Apple's hi-IN voices.
+        model.hinglishVoices = (downloaded.filter(\.speaksHindi) + apple.ranked(for: .hindi)).map(choice)
         model.hasNaturalVoice = !phonon.isEmpty || !downloaded.isEmpty || apple.ranked(for: .english).contains { $0.quality >= .enhanced }
         refreshLibraryRows()
     }
@@ -157,25 +191,46 @@ final class SettingsWindowController {
     private func voiceLibraryAction(_ action: String, voiceID: String) {
         guard let pack = VoiceCatalog.pack(for: VoiceID(voiceID)) else { return }
         switch action {
-        case "download": library.download(pack.id)
+        case "download":
+            Self.forgetRemoved(pack.id)
+            library.download(pack.id)
         case "cancel": library.cancelDownload(pack.id)
         case "retry": library.retry(pack.id)
         case "delete":
             // A removed voice that was in use falls back to automatic (Juniper).
             if VoiceCatalog.pack(for: VoiceID(model.voiceEnglish))?.id == pack.id { model.voiceEnglish = "" }
             if VoiceCatalog.pack(for: VoiceID(model.voiceHinglish))?.id == pack.id { model.voiceHinglish = "" }
+            if VoiceCatalog.defaultPacks.contains(where: { $0.id == pack.id }) {
+                var removed = OmiIdentifiers.defaults.stringArray(forKey: Self.removedDefaultPacksKey) ?? []
+                if !removed.contains(pack.id) { removed.append(pack.id) }
+                OmiIdentifiers.defaults.set(removed, forKey: Self.removedDefaultPacksKey)
+            }
             Task { [library] in
                 try? await library.delete(pack.id)
                 self.refreshVoices()
             }
-        case "preview": model.onPreviewVoice(voiceID, false)
+        case "preview":
+            // F1 and M1 are there for Hindi: preview them in Hindi.
+            model.onPreviewVoice(voiceID, VoiceCatalog.voice(VoiceID(voiceID))?.alsoSpeaks.contains("hi-IN") == true)
         case "use":
-            // One active voice: English, and Hinglish too unless the owner chose an Apple voice for it.
+            // The English voice. The Hindi voice changes only for a voice that reads Hindi (F1, M1).
             model.voiceEnglish = voiceID
-            if model.voiceHinglish.isEmpty || VoiceEngineKind.of(VoiceID(model.voiceHinglish)) != nil { model.voiceHinglish = voiceID }
+            if VoiceCatalog.voice(VoiceID(voiceID))?.alsoSpeaks.contains("hi-IN") == true { model.voiceHinglish = voiceID }
             refreshLibraryRows()
         default: break
         }
+    }
+
+    /// A stored Hindi/Hinglish pick that still makes sense for Hindi: an Apple voice, or a library voice that reads Hindi.
+    static func isHindiChoice(_ id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        guard VoiceEngineKind.of(VoiceID(id)) != nil else { return id.contains("hi-IN") }
+        return VoiceCatalog.voice(VoiceID(id))?.alsoSpeaks.contains("hi-IN") == true
+    }
+
+    private static func forgetRemoved(_ packID: String) {
+        let removed = (OmiIdentifiers.defaults.stringArray(forKey: removedDefaultPacksKey) ?? []).filter { $0 != packID }
+        OmiIdentifiers.defaults.set(removed, forKey: removedDefaultPacksKey)
     }
 
     private func save(_ m: SettingsModel) {
@@ -245,6 +300,7 @@ final class SettingsWindowController {
             row("mem", "Memory in use", "Omi's own footprint", true, "\(ProblemReporter.footprintMB()) MB", ""),
         ]
         model.chromeProfiles = chromeProfiles().map { ConnectionRow(id: $0, title: $0.isEmpty ? "Chrome profile" : $0, detail: "Extension connected", status: "Connected", ok: true) }
+        ChromeSetup.refresh(model.chrome)
         model.permissions = [
             ConnectionRow(id: "acc", title: "Accessibility", detail: "Typing dictation, pressing buttons in apps",
                           status: AXIsProcessTrusted() ? "Allowed" : "Off", ok: AXIsProcessTrusted()),

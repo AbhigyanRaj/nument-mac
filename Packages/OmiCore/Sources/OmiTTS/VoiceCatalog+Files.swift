@@ -93,7 +93,7 @@ enum VoiceCatalogFiles {
         ]
     }()
 
-    /// Supertonic 3, FluidAudio's Core ML conversion (int4 ANE-bucketed vector estimator), voice style F1.
+    /// Supertonic 3, FluidAudio's Core ML conversion (int4 ANE-bucketed vector estimator), voice styles F1 and M1.
     static let supertonic: [VoicePackFile] = {
         let repo = "FluidInference/supertonic-3-coreml", rev = "2b5b939dfa1bca362c5212dcafeb8aadde90b1bc"
         return [
@@ -126,6 +126,7 @@ enum VoiceCatalogFiles {
         .hf(repo, rev, "Vocoder.mlmodelc/model.mil", local: "supertonic-3/Vocoder.mlmodelc/model.mil", size: 75626, sha256: "5f57d6b16a4ee7237e046a423c265aa2c487857eb0003bba1c89fa66e577353f"),
         .hf(repo, rev, "Vocoder.mlmodelc/weights/weight.bin", local: "supertonic-3/Vocoder.mlmodelc/weights/weight.bin", size: 50672512, sha256: "b45e4c17a45cc4de30dcedae9f662548aa35f8f9763632c342b8bbef3089fcee"),
         .hf(repo, rev, "voice_styles/F1.json", local: "supertonic-3/voice_styles/F1.json", size: 292046, sha256: "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2"),
+        .hf(repo, rev, "voice_styles/M1.json", local: "supertonic-3/voice_styles/M1.json", size: 291748, sha256: "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b"),
         ]
     }()
 

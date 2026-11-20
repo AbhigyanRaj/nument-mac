@@ -38,7 +38,7 @@ struct VoiceLibrarySlowTests {
     }
 
     func measure(_ name: String, engine: any UnloadableSpeechEngine, voice: VoiceID, options: VoiceOptions = VoiceOptions(),
-                 wav: String? = nil) async throws {
+                 wav: String? = nil, text: String = Self.line, minAudio: Double = 3) async throws {
         let before = Self.footprintMB()
         let t0 = ContinuousClock.now
         for try await _ in engine.synthesize(SynthesisRequest(text: "Okay.", voice: voice, sampleRate: 48_000, options: options)) {}
@@ -50,7 +50,7 @@ struct VoiceLibrarySlowTests {
             var frames = 0
             samples = []
             let start = ContinuousClock.now
-            for try await a in engine.synthesize(SynthesisRequest(text: Self.line, voice: voice, sampleRate: 48_000, options: options)) {
+            for try await a in engine.synthesize(SynthesisRequest(text: text, voice: voice, sampleRate: 48_000, options: options)) {
                 if first == nil { first = ContinuousClock.now - start }
                 frames += a.frames
                 samples += Array(UnsafeBufferPointer(start: a.buffer.floatChannelData![0], count: a.frames))
@@ -63,7 +63,10 @@ struct VoiceLibrarySlowTests {
         let rtf = Double(ms(best.total)) / 1_000 / best.audio
         print(String(format: "VOICEBENCH %@ load+warm %d ms, first audio %d ms (runs: %@), RTF %.2f, audio %.1f s, footprint %d -> %d MB",
                      name, ms(load), ms(best.first), results.map { "\(ms($0.first))" }.joined(separator: "/"), rtf, best.audio, before, peak))
-        #expect(best.audio > 3)
+        #expect(best.audio > minAudio)
+        let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))).squareRoot()
+        print(String(format: "VOICEBENCH %@ rms %.3f", name, rms))
+        #expect(rms > 0.01, "not silence")
         if let dir = ProcessInfo.processInfo.environment["OMI_VOICE_WAV_DIR"] ?? wav {
             let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
             let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(samples.count))!
@@ -102,6 +105,22 @@ struct VoiceLibrarySlowTests {
         let e = SupertonicSpeechEngine()
         for steps in [3, 5, 8] {
             try await measure("supertonic-f1-\(steps)steps", engine: e, voice: "supertonic:F1", options: VoiceOptions(qualitySteps: steps))
+        }
+    }
+
+    /// Hindi with Supertonic 3 (the owner's F1 and M1). Brings an older install up to date first (fetches M1 only).
+    @Test func supertonicHindi() async throws {
+        let lib = VoiceLibrary.shared
+        if lib.isOutdated("supertonic-3") {
+            let t0 = ContinuousClock.now
+            try await lib.install("supertonic-3")
+            print("VOICEBENCH supertonic-3 updated in place in \(ContinuousClock.now - t0)")
+        }
+        guard lib.isReady("supertonic-3") else { return }
+        let e = SupertonicSpeechEngine()
+        let hindi = "नमस्ते, मैं ओमी हूँ। बताइए, क्या करना है? आपकी अगली मीटिंग दस मिनट में गूगल मीट पर है।"
+        for voice in ["F1", "M1"] {
+            try await measure("supertonic-hindi-\(voice)", engine: e, voice: VoiceID("supertonic:\(voice)"), text: hindi, minAudio: 2.5)
         }
     }
 

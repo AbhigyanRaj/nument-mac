@@ -176,6 +176,31 @@ public final class VoiceLibrary: Sendable {
         }
     }
 
+    /// Installed under an older catalog (a file was added, e.g. Supertonic's M1 style): an update fetches only
+    /// what changed and reuses the rest (see `performInstall`).
+    public func isOutdated(_ packID: String) -> Bool {
+        guard let pack = pack(packID), pack.availability == .download,
+              let receipt = Receipt.read(directory(for: packID).appendingPathComponent(Self.receiptName))
+        else { return false }
+        return receipt.fingerprint != pack.fingerprint
+    }
+
+    /// App launch: brings outdated packs up to date and installs the default packs (Supertonic, the Hindi voice)
+    /// when missing, in the background. `skip` lists packs the owner removed on purpose (not reinstalled).
+    /// Returns the packs it started.
+    @discardableResult
+    public func ensureInstalled(defaults: [VoicePack] = VoiceCatalog.defaultPacks, skip: Set<String> = []) -> [String] {
+        var started: [String] = []
+        for pack in packs where pack.availability == .download && status(pack.id) == .notDownloaded {
+            let wanted = isOutdated(pack.id) || (defaults.contains { $0.id == pack.id } && !skip.contains(pack.id))
+            guard wanted else { continue }
+            download(pack.id)
+            started.append(pack.id)
+        }
+        if !started.isEmpty { Log.event(.tts, "voice_pack_auto_install", ["packs": .identifier(started.joined(separator: ","))]) }
+        return started
+    }
+
     // MARK: Observing
 
     /// Status changes from now on (multi-consumer; each call gets its own stream).
@@ -281,10 +306,15 @@ public final class VoiceLibrary: Sendable {
         try Self.excludeFromBackup(stagingRoot)
 
         let total = max(pack.size, 1)
+        // Updating an installed pack: files already in place (same size; the hash is checked before reuse) are
+        // cloned, not downloaded again, so a pack that gained one small file fetches only that file.
+        let installed = directory(for: pack.id)
+        let reusable = pack.files.filter { Self.fileSize(installed.appendingPathComponent($0.path)) == $0.size }
+        let needed = pack.size - reusable.reduce(0) { $0 + $1.size }
         if let free = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, free < pack.size + (200 << 20)
+            .volumeAvailableCapacityForImportantUsage, free < needed + (200 << 20)
         {
-            throw VoiceLibraryError.notEnoughSpace(needed: pack.size)
+            throw VoiceLibraryError.notEnoughSpace(needed: needed)
         }
 
         var done: Int64 = 0
@@ -308,6 +338,14 @@ public final class VoiceLibrary: Sendable {
                 continue
             }
             try? fm.removeItem(at: dest)
+            let current = installed.appendingPathComponent(file.path)
+            if Self.fileSize(current) == file.size, (try? Self.sha256(of: current)) == file.sha256,
+               (try? fm.copyItem(at: current, to: dest)) != nil
+            {
+                done += file.size
+                report(done)
+                continue
+            }
             let part = dest.appendingPathExtension("part")
             var offset = Self.fileSize(part) ?? 0
             if offset > file.size {

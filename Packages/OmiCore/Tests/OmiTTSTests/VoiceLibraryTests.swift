@@ -17,7 +17,7 @@ import Testing
             #expect(!p.voices.isEmpty)
             for v in p.voices { #expect(VoiceEngineKind.of(v.id) == p.engine, "\(v.id) prefix") }
         }
-        #expect(VoiceCatalog.rankedVoices.map(\.voice.name) == ["Heart", "Alba", "Juniper", "Bella", "F1"])
+        #expect(VoiceCatalog.rankedVoices.map(\.voice.name) == ["Heart", "Alba", "Juniper", "Bella", "F1", "M1"])
     }
 
     @Test func filesArePinnedChecksummedAndSafe() {

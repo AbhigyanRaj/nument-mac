@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 import OmiFoundation
+import OmiTools
+import OmiUI
 
 /// Chrome integration setup: native-messaging host manifest pointing at this copy of Omi, and a stable
 /// unpacked-extension folder the owner loads once per profile.
@@ -49,5 +51,65 @@ enum ChromeSetup {
     static func revealExtension() {
         guard let folder = installExtensionFolder() else { return }
         NSWorkspace.shared.activateFileViewerSelecting([folder])
+    }
+
+    // MARK: Per-profile setup (no Web Store)
+
+    /// Emails of the profiles whose extension is connected (bridge sessions). Set by the Settings window's
+    /// `chromeProfiles` so onboarding sees the same live state.
+    static var connectedEmails: () -> [String] = { [] }
+
+    static var isChromeInstalled: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil
+    }
+
+    /// Chrome's profiles from Local State, each marked connected when a bridge session has its email.
+    static func profileRows() -> [ChromeProfileRow] {
+        let profiles = ChromeProfiles.list()
+        let connected = ChromeProfiles.connected(profiles, sessionEmails: connectedEmails())
+        return profiles.map {
+            ChromeProfileRow(id: $0.directory, name: $0.name, email: $0.email, connected: connected.contains($0.directory))
+        }
+    }
+
+    /// The extension folder, installed first if it isn't there yet.
+    static func ensureExtensionFolder() -> URL? {
+        let manifest = extensionFolder.appendingPathComponent("manifest.json")
+        if FileManager.default.fileExists(atPath: manifest.path) { return extensionFolder }
+        return installExtensionFolder()
+    }
+
+    /// Puts the extension folder's path on the clipboard (for ⌘⇧G in Chrome's "Load unpacked" panel).
+    @discardableResult
+    static func copyExtensionPath() -> Bool {
+        guard let folder = ensureExtensionFolder() else { return false }
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(folder.path, forType: .string)
+    }
+
+    /// "Set up" for one profile: copies the folder path, then opens chrome://extensions in that profile.
+    static func setUp(profileDirectory: String) {
+        copyExtensionPath()
+        Task.detached(priority: .userInitiated) {
+            if !ChromeProfiles.open("chrome://extensions", profileDirectory: profileDirectory) {
+                await MainActor.run { openExtensionsPage() }
+            }
+        }
+    }
+
+    /// Wires a `ChromeSetupModel` (Settings or onboarding) to the actions above.
+    static func wire(_ model: ChromeSetupModel) {
+        model.onSetUp = { setUp(profileDirectory: $0) }
+        model.onCopyPath = { copyExtensionPath() }
+        refresh(model)
+    }
+
+    /// Re-reads profiles and connection state; closes the instruction card once its profile connects.
+    static func refresh(_ model: ChromeSetupModel) {
+        let installed = isChromeInstalled
+        let rows = installed ? profileRows() : []
+        if model.chromeInstalled != installed { model.chromeInstalled = installed }
+        if model.profiles != rows { model.profiles = rows }
+        if let open = model.settingUp, rows.first(where: { $0.id == open })?.connected == true { model.settingUp = nil }
     }
 }

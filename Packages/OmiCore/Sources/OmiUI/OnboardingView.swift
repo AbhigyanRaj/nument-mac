@@ -30,6 +30,8 @@ public final class OnboardingModel {
     public var chromeConnected = false
     public var openChromeExtensions: () -> Void = {}
     public var revealExtension: () -> Void = {}
+    /// Per-profile setup (the same rows as Settings → Chrome).
+    public var chrome = ChromeSetupModel()
 
     public var requestMic: () -> Void = {}
     public var requestInputMonitoring: () -> Void = {}
@@ -179,15 +181,20 @@ public struct OnboardingView: View {
         case .chrome:
             VStack(alignment: .leading, spacing: 14) {
                 lead("Optional: let Omi read pages, switch tabs and play YouTube in Chrome.")
-                stepRow(1, "Open Chrome's extensions page and switch on Developer mode.") {
-                    Button("Open in Chrome", action: model.openChromeExtensions).buttonStyle(SoftButtonStyle())
+                if model.chrome.chromeInstalled, !model.chrome.profiles.isEmpty {
+                    ChromeProfilesList(model: model.chrome, compact: true)
+                    Text("Click Set up for each profile you use.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                } else {
+                    stepRow(1, "Open Chrome's extensions page and switch on Developer mode.") {
+                        Button("Open in Chrome", action: model.openChromeExtensions).buttonStyle(SoftButtonStyle())
+                    }
+                    stepRow(2, "Click “Load unpacked” and pick the Omi extension folder.") {
+                        Button("Show folder", action: model.revealExtension).buttonStyle(SoftButtonStyle())
+                    }
+                    stepRow(3, "Do it once in each Chrome profile you use.") { EmptyView() }
+                    if model.chromeConnected { Badge("Chrome connected", tone: .green) }
                 }
-                stepRow(2, "Click “Load unpacked” and pick the Omi extension folder.") {
-                    Button("Show folder", action: model.revealExtension).buttonStyle(SoftButtonStyle())
-                }
-                stepRow(3, "Do it once in each Chrome profile you use.") { EmptyView() }
-                if model.chromeConnected { Badge("Chrome connected", tone: .green) }
-                nav(canContinue: true, label: model.chromeConnected ? "Continue" : "Skip for now")
+                nav(canContinue: true, label: model.chromeConnected || model.chrome.anyConnected ? "Continue" : "Skip for now")
             }
         case .tryIt:
             VStack(alignment: .leading, spacing: 16) {

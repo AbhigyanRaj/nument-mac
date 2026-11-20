@@ -85,9 +85,11 @@ public struct LibraryVoice: Sendable, Hashable, Identifiable {
     public let pros: String
     public let cons: String
     public let options: [VoiceOptionKind]
+    /// Languages besides English the voice reads natively (BCP-47), e.g. `hi-IN` for Supertonic.
+    public let alsoSpeaks: [String]
 
     public init(id: VoiceID, name: String, gender: VoiceInfo.Gender, badge: String?, pros: String, cons: String,
-                options: [VoiceOptionKind] = []) {
+                options: [VoiceOptionKind] = [], alsoSpeaks: [String] = []) {
         self.id = id
         self.name = name
         self.gender = gender
@@ -95,6 +97,12 @@ public struct LibraryVoice: Sendable, Hashable, Identifiable {
         self.pros = pros
         self.cons = cons
         self.options = options
+        self.alsoSpeaks = alsoSpeaks
+    }
+
+    /// As an installed voice for the pickers (English, plus `alsoSpeaks`).
+    public var info: VoiceInfo {
+        VoiceInfo(id: id, name: name, language: "en-US", quality: .premium, gender: gender, alsoSpeaks: alsoSpeaks)
     }
 
     /// The model's own voice name ("af_heart" for "kokoro:af_heart").
@@ -204,9 +212,13 @@ public enum VoiceCatalog {
         id: "supertonic-3", name: "Supertonic 3", engine: .supertonic,
         voices: [
             LibraryVoice(
-                id: "supertonic:F1", name: "F1", gender: .female, badge: "Crisp",
-                pros: "Fast, clear and light; adjustable quality",
-                cons: "Less natural than the others", options: [.quality]),
+                id: "supertonic:F1", name: "F1", gender: .female, badge: "Hindi",
+                pros: "Speaks Hindi and English; fast, clear and light",
+                cons: "Less natural in English than the others", options: [.quality], alsoSpeaks: ["hi-IN"]),
+            LibraryVoice(
+                id: "supertonic:M1", name: "M1", gender: .male, badge: nil,
+                pros: "Male voice for Hindi and English; same download as F1",
+                cons: "Less natural in English than the others", options: [.quality], alsoSpeaks: ["hi-IN"]),
         ],
         files: VoiceCatalogFiles.supertonic, licence: "OpenRAIL-M",
         licenceURL: URL(string: "https://huggingface.co/FluidInference/supertonic-3-coreml")!,
@@ -216,9 +228,10 @@ public enum VoiceCatalog {
     /// Settings order: the owner's ranking.
     public static let packs: [VoicePack] = [kokoro, pocket, phonon, supertonic]
 
-    /// Every catalog voice in the owner's ranking (Heart, Alba, Juniper, Bella, F1).
+    /// Every catalog voice in the owner's ranking (Heart, Alba, Juniper, Bella, F1, M1).
     public static var rankedVoices: [(pack: VoicePack, voice: LibraryVoice)] {
-        let order: [VoiceID] = ["kokoro:af_heart", "pocket:alba", PhononSpeechEngine.defaultVoice, "kokoro:af_bella", "supertonic:F1"]
+        let order: [VoiceID] = ["kokoro:af_heart", "pocket:alba", PhononSpeechEngine.defaultVoice, "kokoro:af_bella",
+                                "supertonic:F1", "supertonic:M1"]
         let all = packs.flatMap { p in p.voices.map { (pack: p, voice: $0) } }
         return order.compactMap { id in all.first { $0.voice.id == id } }
     }
@@ -230,5 +243,17 @@ public enum VoiceCatalog {
 
     public static func voice(_ id: VoiceID) -> LibraryVoice? {
         packs.lazy.flatMap(\.voices).first { $0.id == id }
+    }
+
+    /// The default Hindi voice (Supertonic F1); M1 is the male choice.
+    public static let defaultHindiVoice: VoiceID = "supertonic:F1"
+    /// Settings → Hindi voice ▶ (spoken with `.hindi`, so Devanagari routes to the Hindi voice).
+    public static let hindiPreviewLine = "नमस्ते, मैं ओमी हूँ। बताइए, क्या करना है?"
+    /// The pack Omi installs by default (Hindi replies).
+    public static var defaultPacks: [VoicePack] { [supertonic] }
+
+    /// Catalog voices that read Hindi (Devanagari), F1 first.
+    public static var hindiVoices: [(pack: VoicePack, voice: LibraryVoice)] {
+        packs.flatMap { p in p.voices.filter { $0.alsoSpeaks.contains("hi-IN") }.map { (pack: p, voice: $0) } }
     }
 }

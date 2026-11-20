@@ -72,29 +72,32 @@ public final class RoutedSpeechEngine: SpeechEngine, @unchecked Sendable {
         return (routes[.phonon]?.availableVoices() ?? []) + downloaded + apple.availableVoices()
     }
 
-    /// The engine kinds a request tries, in order (the requested one first when ready).
-    func plan(for voice: VoiceID) -> [(VoiceEngineKind?, VoiceID)] {
+    /// The engine kinds a request tries, in order (the requested one first when ready). Devanagari text skips
+    /// Phonon (English only) and falls back to Apple's best hi-IN voice.
+    func plan(for voice: VoiceID, text: String = "") -> [(VoiceEngineKind?, VoiceID)] {
         var steps: [(VoiceEngineKind?, VoiceID)] = []
         let kind = VoiceEngineKind.of(voice)
+        let hindi = SpeechText.containsDevanagari(text)
         if let kind {
             if routes[kind] != nil, isReady(kind) { steps.append((kind, voice)) }
-            if kind != .phonon || voice != fallbackVoice, routes[.phonon] != nil, isReady(.phonon) {
+            if !hindi, kind != .phonon || voice != fallbackVoice, routes[.phonon] != nil, isReady(.phonon) {
                 steps.append((.phonon, fallbackVoice))
             }
         } else {
             steps.append((nil, voice))
         }
-        if let appleVoice = bestAppleVoice(), kind != nil { steps.append((nil, appleVoice)) }
+        if let appleVoice = bestAppleVoice(hindi: hindi), kind != nil { steps.append((nil, appleVoice)) }
         return steps
     }
 
-    private func bestAppleVoice() -> VoiceID? {
-        VoicePicker(voices: appleVoices().filter { !$0.isLowFidelity }).voice(for: .english)?.id
-            ?? VoicePicker(voices: appleVoices()).voice(for: .english)?.id
+    private func bestAppleVoice(hindi: Bool = false) -> VoiceID? {
+        let language: SpokenLanguage = hindi ? .hindi : .english
+        return VoicePicker(voices: appleVoices().filter { !$0.isLowFidelity }).voice(for: language)?.id
+            ?? VoicePicker(voices: appleVoices()).voice(for: language)?.id
     }
 
     public func synthesize(_ request: SynthesisRequest) -> AsyncThrowingStream<SpeechAudio, any Error> {
-        let steps = plan(for: request.voice)
+        let steps = plan(for: request.voice, text: request.text)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 var lastError: (any Error)?
@@ -132,8 +135,14 @@ public final class RoutedSpeechEngine: SpeechEngine, @unchecked Sendable {
         }
     }
 
-    /// Makes `kind` the active engine; the previously active one is unloaded (one model in memory at a time).
+    /// Supertonic is the Hindi voice and costs about 10 MB in Omi (its weights live with the Neural Engine
+    /// service), so it stays loaded next to the English voice: a Hindi reply between two English ones reloads nothing.
+    static let companions: Set<VoiceEngineKind> = [.supertonic]
+
+    /// Makes `kind` the active engine; the previously active one is unloaded (one English model in memory at a
+    /// time). Companion engines neither unload others nor get unloaded by a switch.
     private func activate(_ kind: VoiceEngineKind) async {
+        guard !Self.companions.contains(kind) else { return }
         let previous = active.withLock { current -> VoiceEngineKind? in
             defer { current = kind }
             return current == kind ? nil : current
