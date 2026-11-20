@@ -23,7 +23,7 @@ final class VoiceCoordinator {
     private let live = AppleLiveTranscriber()
     private let wakeListener = AppleLiveTranscriber()
     private let bargeListener = AppleLiveTranscriber()
-    private let spotter = PhraseSpotter()
+    private var spotter = PhraseSpotter()
     private let inserter = TextInserter()
     private let confirmations = PanelConfirmations()
     private var runtime: AgentRuntime?
@@ -434,6 +434,9 @@ final class VoiceCoordinator {
 
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
+        EarconPlayerShared.volume = Float(snapshot.earconVolume)
+        spotter.plainOmiEnabled = snapshot.wakePlainEnabled
+        if let runtime { let quiet = snapshot.quietMode; Task { await runtime.setQuietMode(quiet) } }
         if let speech { let c = Self.speechConfiguration(snapshot); Task { await speech.update(configuration: c) } }
         let rate = Float(snapshot.voiceRate)
         Task { @AudioActor [engine] in engine.speechRate = rate }
@@ -934,7 +937,8 @@ enum EarconPlayerShared {
     private static var sound: NSSound? = {
         Bundle.main.url(forResource: "wake", withExtension: "caf", subdirectory: "Earcons").flatMap { NSSound(contentsOf: $0, byReference: true) }
     }()
-    static func play() { sound?.stop(); sound?.play() }
+    static var volume: Float = 0.6
+    static func play() { sound?.stop(); sound?.volume = volume; sound?.play() }
 }
 
 /// Frontmost app, window title and selection, captured before the panel appears (Step 22.1).

@@ -76,6 +76,7 @@ public final class SettingsModel {
     public var onPreviewVoice: (_ id: String, _ hinglish: Bool) -> Void = { _, _ in }
     // Shortcuts
     public var gestureKey = "Control"
+    public var omiKey = "Option"
     public var fasterSingleTap = false
     // Privacy
     public var localOnly = false
@@ -87,6 +88,7 @@ public final class SettingsModel {
     public var extras = SettingsExtras()
     public var onChange: (SettingsModel) -> Void = { _ in }
     public var onAction: (String) -> Void = { _ in }
+    public static let keyChoices = ["Option", "Right Option", "Control", "Right Command", "fn"]
     public init() {}
 }
 
@@ -147,7 +149,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)"
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)"
     }
 
     private var subtitle: String {
@@ -178,7 +180,9 @@ public struct SettingsView: View {
             card {
                 row("Your name", "Omi uses it in greetings") { TextField("Name", text: $model.ownerName).textFieldStyle(.roundedBorder).frame(width: 200) }
                 row("Speak replies", "When you talk to Omi, it answers out loud") { Toggle("", isOn: $model.speakReplies).toggleStyle(.switch) }
-                row("Quiet mode", "Text only; sounds stay on") { Toggle("", isOn: $model.quietMode).toggleStyle(.switch) }
+                row("Gentle reminders", "Omi mentions things you said you'd do, once, when relevant") {
+                    Toggle("", isOn: Binding(get: { !model.quietMode }, set: { model.quietMode = !$0 })).toggleStyle(.switch)
+                }
                 row("Follow-up window", "Keep listening after an answer: \(Int(model.followUpSeconds)) s") { Slider(value: $model.followUpSeconds, in: 0...15, step: 1).frame(width: 200) }
                 row("Open at login", nil) { Toggle("", isOn: $model.launchAtLogin).toggleStyle(.switch) }
             }
@@ -210,10 +214,12 @@ public struct SettingsView: View {
             }
         case .shortcuts:
             card {
-                row("Gesture key", "Option opens Omi · Control dictates (tap again to close)") {
-                    Picker("", selection: $model.gestureKey) { ForEach(["Control", "Right Option", "Right Command", "fn"], id: \.self) { Text($0) } }.frame(width: 200)
+                row("Talk to Omi", "Tap once to open, again to close") {
+                    Picker("", selection: $model.omiKey) { ForEach(SettingsModel.keyChoices, id: \.self) { Text($0) } }.labelsHidden().frame(width: 200)
                 }
-                row("Faster single tap", "Opens instantly; dictation moves to its own shortcut") { Toggle("", isOn: $model.fasterSingleTap).toggleStyle(.switch) }
+                row("Dictation", "Tap once to start, again to insert") {
+                    Picker("", selection: $model.gestureKey) { ForEach(SettingsModel.keyChoices, id: \.self) { Text($0) } }.labelsHidden().frame(width: 200)
+                }
                 row("Stop the current task", nil) { KeyCap("⌘ .") }
                 row("Cancel / close", nil) { KeyCap("esc") }
             }
@@ -222,8 +228,6 @@ public struct SettingsView: View {
             HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }
         case .privacy:
             card {
-                row("Local-only mode", "Nothing leaves this Mac. Bigger tasks are turned off.") { Toggle("", isOn: $model.localOnly).toggleStyle(.switch) }
-                row("Cloud speech fallback", "Only if on-device speech fails; shown in History") { Toggle("", isOn: $model.cloudSpeechFallback).toggleStyle(.switch) }
             }
             statusCard(model.permissions, empty: "")
         case .chrome:

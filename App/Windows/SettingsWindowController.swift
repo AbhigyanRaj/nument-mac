@@ -14,7 +14,7 @@ final class SettingsWindowController {
     var onSettingsChanged: (SettingsSnapshot) -> Void = { _ in }
     var onShow: (SettingsModel) -> Void = { _ in }
 
-    private static let keyNames: [(GestureKey, String)] = [(.control, "Control"), (.rightOption, "Right Option"), (.rightCommand, "Right Command"), (.fn, "fn")]
+    static let keyNames: [(GestureKey, String)] = [(.option, "Option"), (.rightOption, "Right Option"), (.control, "Control"), (.rightCommand, "Right Command"), (.fn, "fn")]
 
     init(store: SettingsStore) {
         self.store = store
@@ -64,6 +64,7 @@ final class SettingsWindowController {
         model.voiceHinglish = s.ttsVoiceHinglish
         model.voiceRate = s.voiceRate
         model.gestureKey = Self.keyNames.first { $0.0 == s.gestureKey }?.1 ?? "Control"
+        model.omiKey = Self.keyNames.first { $0.0 == s.omiKey }?.1 ?? "Option"
         model.fasterSingleTap = s.fasterSingleTap
         model.localOnly = s.privacyLocalOnly
         model.cloudSpeechFallback = s.asrCloudFallback
@@ -104,11 +105,17 @@ final class SettingsWindowController {
             s.ttsVoiceHinglish = m.voiceHinglish
             s.voiceRate = m.voiceRate
             s.gestureKey = Self.keyNames.first { $0.1 == m.gestureKey }?.0 ?? .control
+            s.omiKey = Self.keyNames.first { $0.1 == m.omiKey }?.0 ?? .option
+            // One key can't do both: the one just changed wins, the other goes back to its default.
+            if s.omiKey == s.gestureKey { s.gestureKey = s.omiKey == .control ? .option : .control }
             s.fasterSingleTap = m.fasterSingleTap
             s.privacyLocalOnly = m.localOnly
             s.asrCloudFallback = m.cloudSpeechFallback
         }
-        onSettingsChanged(store.snapshot)
+        let snap = store.snapshot
+        let dictName = Self.keyNames.first { $0.0 == snap.gestureKey }?.1 ?? "Control"
+        if m.gestureKey != dictName { m.gestureKey = dictName }
+        onSettingsChanged(snap)
     }
 
     /// Live permission rows for the Privacy page.

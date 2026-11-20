@@ -81,9 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 voice.settingsSnapshot = { prefsStore.snapshot }
                 voice.onReport = { [weak self] said in self?.reportProblem(note: said) }
-                settingsWindow.onSettingsChanged = { [weak voice] snap in
+                settingsWindow.onSettingsChanged = { [weak self, weak voice] snap in
                     voice?.applySettings(snap)
                     AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
+                    self?.applyGestureKeys(snap)
                 }
                 AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)
                 settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
@@ -116,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if OnboardingWindowController.isComplete { voice.start() }
                 self.voice = voice
+                voice.applySettings(settingsStore.snapshot)
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
@@ -228,8 +230,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: gestures (Control tap = Omi, double tap = dictation)
 
+    /// "Option" accepts either Option key; the others are exact.
+    static func matches(_ key: ModifierKey, _ setting: GestureKey) -> Bool {
+        switch setting {
+        case .option: key == .option || key == .rightOption
+        case .rightOption: key == .rightOption
+        case .control: key == .control
+        case .rightCommand: key == .rightCommand
+        case .fn: key == .function
+        }
+    }
+
+    static func modifier(_ setting: GestureKey) -> [ModifierKey] {
+        switch setting {
+        case .option: [.option, .rightOption]
+        case .rightOption: [.rightOption]
+        case .control: [.control]
+        case .rightCommand: [.rightCommand]
+        case .fn: [.function]
+        }
+    }
+
+    /// Recognizers for exactly the two keys in Settings.
+    func applyGestureKeys(_ s: SettingsSnapshot) {
+        let keys = Self.modifier(s.omiKey) + Self.modifier(s.gestureKey)
+        gestures.update { $0 = keys.map { GestureRecognizer(key: $0, fasterSingleTap: true) } }
+    }
+
     private func startGestures() {
         guard !gesturesRunning else { return }
+        applyGestureKeys(settingsStore.snapshot)
         guard GestureTap.hasPermission, gestures.start() else {
             Log.app.info("input monitoring not granted yet; Control-tap disabled")
             return
@@ -239,12 +269,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let signals = self?.gestures.signals else { return }
             for await signal in signals {
                 guard let self else { return }
+                let keys = self.settingsStore.snapshot
                 switch signal {
-                // Option tap = Omi (tap again to close). Control tap = dictation (tap again to insert). Esc cancels both.
-                case .gesture(.singleTap, key: .option), .gesture(.singleTap, key: .rightOption):
+                // Omi key tap = Omi (tap again to close). Dictation key tap = dictation (tap again to insert). Esc cancels both.
+                case .gesture(.singleTap, let key) where Self.matches(key, keys.omiKey):
                     self.onboarding.markTried()
                     self.voice?.toggleOmi()
-                case .gesture(.singleTap, key: .control):
+                case .gesture(.singleTap, let key) where Self.matches(key, keys.gestureKey):
                     self.onboarding.markTried()
                     self.voice?.toggleDictation()
                 case .gesture: break

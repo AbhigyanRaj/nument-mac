@@ -10,6 +10,7 @@ public enum SettingsKeys {
     public static let appearance = "ui.appearance"
     public static let quietMode = "ui.quietMode"
     public static let launchAtLogin = "app.launchAtLogin"
+    public static let omiKey = "input.omiKey"
     public static let replyStyle = "ui.replyStyle"
     public static let followUpSeconds = "ui.followUpSeconds"
     public static let ttsVoiceEnglish = "voice.ttsVoice.en"
@@ -67,7 +68,7 @@ public enum SettingsKeys {
 
 public enum Appearance: String, CaseIterable, Sendable, Codable { case system, light, dark }
 public enum ReplyStyle: String, CaseIterable, Sendable, Codable { case speakAndShow, showOnly }
-public enum GestureKey: String, CaseIterable, Sendable, Codable { case control, rightOption, rightCommand, fn }
+public enum GestureKey: String, CaseIterable, Sendable, Codable { case control, option, rightOption, rightCommand, fn }
 public enum HindiScript: String, CaseIterable, Sendable, Codable { case roman, devanagari, asTranscribed }
 public enum MeetingsMode: String, CaseIterable, Sendable, Codable { case ask, always, never }
 public enum RemindersBackend: String, CaseIterable, Sendable, Codable { case googleCalendar, appleReminders }
@@ -207,6 +208,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var appearance = Appearance.system
     public var quietMode = false
     public var launchAtLogin = true
+    public var omiKey = GestureKey.option
     public var replyStyle = ReplyStyle.speakAndShow
     public var followUpSeconds = 8
     /// Empty until onboarding picks a voice.
@@ -310,6 +312,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.appearance, \.appearance),
             field(K.quietMode, \.quietMode),
             field(K.launchAtLogin, \.launchAtLogin),
+            field(K.omiKey, \.omiKey),
             field(K.replyStyle, \.replyStyle),
             field(K.followUpSeconds, \.followUpSeconds),
             field(K.ttsVoiceEnglish, \.ttsVoiceEnglish),
