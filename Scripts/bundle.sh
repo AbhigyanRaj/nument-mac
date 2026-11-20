@@ -20,6 +20,8 @@ cp App/LaunchAgents/*.plist "$APP/Contents/Library/LaunchAgents/"
 # App resources (fonts, earcons, lexicons, prompts…) and SwiftPM resource bundles.
 [ -d App/Resources ] && rsync -a --exclude '.keep' App/Resources/ "$APP/Contents/Resources/"
 for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done
+# Chrome extension (loaded unpacked from a stable copy the app makes in Application Support).
+[ -d Extension/chrome/dist ] && ditto Extension/chrome/dist "$APP/Contents/Resources/ChromeExtension"
 # Qwen3-ASR engine (transcribe.cpp), dlopened by OmiASR/QwenGGUF.swift. Built by Scripts/build-qwen-asr.sh.
 QWEN_LIB=build/qwen-asr/lib
 if [ -f "$QWEN_LIB/libtranscribe.dylib" ]; then

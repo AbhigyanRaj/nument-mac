@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
         self.panel = panel
 
+        ChromeSetup.registerNativeHost()
+        ChromeSetup.installExtensionFolder()
         startBridge()
         do {
             let env = try AppEnvironment()
@@ -126,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if OnboardingWindowController.isComplete {
             startGestures()
         } else {
+            configureOnboarding()
             onboarding.onFinished = { [weak self] name in
                 guard let self else { return }
                 if !name.isEmpty { self.settingsStore.update { $0.ownerName = name } }
@@ -142,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] {
-            if demo == "settings" { settingsWindow.show(page: ProcessInfo.processInfo.environment["OMI_SETTINGS_PAGE"].flatMap(SettingsPage.init(rawValue:))) } else if demo == "onboarding" { onboarding.show() } else if demo == "capsule" { capsule.model.level = 0.7; capsule.model.preview = "Shipping the build tonight, QA signed off"; capsule.show() } else { showDemo(demo) }
+            if demo == "settings" { settingsWindow.show(page: ProcessInfo.processInfo.environment["OMI_SETTINGS_PAGE"].flatMap(SettingsPage.init(rawValue:))) } else if demo == "onboarding" { configureOnboarding(); if let raw = ProcessInfo.processInfo.environment["OMI_ONBOARDING_STEP"].flatMap(Int.init), let st = OnboardingModel.Step(rawValue: raw) { onboarding.model.step = st }; onboarding.show() } else if demo == "capsule" { capsule.model.level = 0.7; capsule.model.preview = "Shipping the build tonight, QA signed off"; capsule.show() } else { showDemo(demo) }
         }
     }
 
@@ -293,6 +296,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
         let name = settingsStore.snapshot.ownerName
         return name.isEmpty ? "\(part)." : "\(part), \(name)."
+    }
+
+    /// Voice, Chrome and Voice ID steps of onboarding talk to the running app.
+    private func configureOnboarding() {
+        let m = onboarding.model
+        m.voices = [
+            .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm and natural · recommended"),
+            .init(id: "phonon:Harper", name: "Harper", detail: "Bright and friendly"),
+            .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower voice"),
+        ]
+        let current = settingsStore.snapshot.ttsVoiceEnglish
+        m.chosenVoice = current.isEmpty ? "phonon:Juniper" : current
+        m.previewVoice = { [weak self] id in self?.voice?.previewVoice(id: id, hinglish: false) }
+        m.chooseVoice = { [weak self] id in
+            guard let self else { return }
+            self.settingsStore.update { $0.ttsVoiceEnglish = id }
+            self.voice?.applySettings(self.settingsStore.snapshot)
+        }
+        m.openChromeExtensions = { ChromeSetup.openExtensionsPage() }
+        m.revealExtension = { ChromeSetup.revealExtension() }
+        Task { [weak self] in
+            while let self, !OnboardingWindowController.isComplete {
+                self.onboarding.model.chromeConnected = (self.bridge?.sessions.count ?? 0) > 0
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     // MARK: Lifecycle

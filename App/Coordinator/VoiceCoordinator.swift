@@ -118,8 +118,10 @@ final class VoiceCoordinator {
 
     /// Starts the microphone (idle mode) and, if enabled, wake-phrase spotting.
     private(set) var audioReady = false
+    private var audioStarted = false
 
     func start() {
+        audioStarted = true
         Task { @AudioActor [engine] in
             let ok = (try? engine.start()) != nil
             await MainActor.run { [weak self] in self?.audioReady = ok }
@@ -443,11 +445,28 @@ final class VoiceCoordinator {
 
     /// Settings ▶ button: a short line in the chosen voice ("" = automatic).
     func previewVoice(id: String, hinglish: Bool) {
-        guard let speech else { return }
+        prepareAudio()
+        guard let setup = speechSetup else { return }
         let name = settingsSnapshot().ownerName.split(separator: " ").first.map(String.init) ?? ""
         let line = hinglish ? "Haan \(name), main Omi. Bolo, kya karna hai?" : "Hi \(name), it's Omi. This is how I'll sound."
         stopSpeaking()
-        Task { await speech.stop(fadeMs: 30); _ = await speech.speak(line, language: hinglish ? .hinglish : .english, voice: id.isEmpty ? nil : VoiceID(id)).outcome() }
+        Task {
+            let speech = await setup.value
+            await speech.stop(fadeMs: 30)
+            _ = await speech.speak(line, language: hinglish ? .hinglish : .english, voice: id.isEmpty ? nil : VoiceID(id)).outcome()
+        }
+    }
+
+    /// Audio engine + voice without wake listening (onboarding previews and enrollment, before setup finishes).
+    func prepareAudio() {
+        if !audioStarted {
+            audioStarted = true
+            Task { @AudioActor [engine] in
+                let ok = (try? engine.start()) != nil
+                await MainActor.run { [weak self] in self?.audioReady = ok; if !ok { self?.audioStarted = false } }
+            }
+        }
+        setUpSpeech()
     }
 
     /// Debug (OMI_QWEN_PROBE): load Qwen in the signed app and transcribe a file of 16 kHz Float32 samples.

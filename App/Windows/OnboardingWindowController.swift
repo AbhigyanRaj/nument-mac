@@ -43,7 +43,10 @@ final class OnboardingWindowController {
             w.titleVisibility = .hidden
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: OnboardingView(model: model))
+            let host = NSHostingView(rootView: OnboardingView(model: model))
+            host.sizingOptions = []
+            w.contentView = host
+            w.setContentSize(NSSize(width: 900, height: 600))
             w.center()
             window = w
         }
