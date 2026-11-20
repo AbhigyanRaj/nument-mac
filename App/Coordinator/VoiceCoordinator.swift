@@ -273,6 +273,7 @@ final class VoiceCoordinator {
         openSessionIfNeeded()
         duck()
         Task { await runtime?.prewarm() }
+        if let speech { Task { await speech.refreshVoices() } }   // picks up newly downloaded Premium voices
         startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
         armSilenceTimer(seconds: prefill.isEmpty ? 6 : 2.5)
     }
