@@ -76,7 +76,8 @@ enum Brain {
                                     memory: env.memory, recall: recall, secrets: env.secrets,
                                     whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
                                     timeline: env.timeline, lexicon: lexicon, meetings: meetings,
-                                    watchers: ProactiveStore(env.database))
+                                    watchers: ProactiveStore(env.database),
+                                    computer: ComputerSetup.makeAgent(llm: llm, secrets: env.secrets, bridge: bridge))
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,

@@ -13,6 +13,7 @@ import Testing
             .vision: ("gemini-3.8-flash", "gpt-6.1-sol"), .hard: ("gpt-6.1-sol", "gemini-4-argon"),
             .polish: ("gpt-6-luna", nil), .summarize: ("gpt-6-luna", "gemini-3.8-flash"),
             .extractMemory: ("gpt-6-luna", "gemini-3.8-flash"), .classify: ("gpt-6-luna", nil),
+            .computer: ("gemini-3.5-flash-lite", "gpt-6-luna"), .computerVision: ("gemini-3.5-flash-lite", "gemini-3.8-flash"),
         ]
         for job in Job.allCases {
             let targets = try await router.targets(for: job)

@@ -81,14 +81,15 @@ struct ToolFailure: Error {
 enum CoreTools {
     /// Every pack the model can load (kept in sync with the registry by a test).
     static let loadablePacks = ["system", "apps", "files", "shell", "dev", "spotify", "notes", "gmail", "calendar", "whatsapp",
-                                "chrome", "timeline", "meetings", "shortcuts", "watch"]
+                                "chrome", "timeline", "meetings", "shortcuts", "watch", "computer"]
     static let packGuide = "system (volume, battery, screenshot, dark mode, display), apps (quit, hide, arrange windows), "
         + "files (move, trash), shell (terminal: git, disk space, ports, processes, versions), dev (Claude Code edits a project), "
         + "spotify, notes (Apple Notes), gmail (inbox, send), calendar (agenda, create events), "
         + "watch (remind me at a time, tell me when someone replies or a build finishes), "
         + "whatsapp (unread, read a chat, send, call), chrome (read the page, switch tabs, YouTube, video controls), "
         + "timeline (apps/pages/files used earlier, clipboard history), meetings (recorded meeting notes), "
-        + "shortcuts (run the owner's Apple Shortcuts)."
+        + "shortcuts (run the owner's Apple Shortcuts), "
+        + "computer (do anything on screen in any app: forms, buttons, settings; read the screen)."
 
     static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools]
 

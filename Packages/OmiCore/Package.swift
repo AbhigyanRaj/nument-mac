@@ -12,12 +12,13 @@ func tests(_ name: String, _ deps: [Target.Dependency] = [], exclude: [String] =
 
 let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiVoiceID", "OmiASR",
                "OmiTTS", "OmiLLM", "OmiPrivacy", "OmiMemory", "OmiResolve", "OmiAX", "OmiTools", "OmiBridge",
-               "OmiMCP", "OmiAgent", "OmiUI", "OmiEvalKit"]
+               "OmiMCP", "OmiComputer", "OmiAgent", "OmiUI", "OmiEvalKit"]
 
 let package = Package(
     name: "OmiCore",
     platforms: [.macOS("26.0")],
-    products: modules.map { .library(name: $0, targets: [$0]) } + [.executable(name: "omi-eval", targets: ["OmiEvalCLI"])],
+    products: modules.map { .library(name: $0, targets: [$0]) } + [.executable(name: "omi-eval", targets: ["OmiEvalCLI"]),
+                                                                         .executable(name: "omi-computer-eval", targets: ["OmiComputerEvalCLI"])],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
         .package(url: "https://github.com/jpsim/Yams", from: "5.1.0"),
@@ -54,11 +55,16 @@ let package = Package(
         lib("OmiTools", ["OmiAX", "OmiStore", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiLLM", "OmiInput", "OmiAudio", "OmiMemory", "OmiVAD"]),
         // MCP client (connectors): Streamable HTTP / SSE / stdio transports, OAuth 2.1 with dynamic registration.
         lib("OmiMCP", ["OmiFoundation", "OmiSecrets", "OmiLLM"]),
-        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMCP", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
+        // Computer-use agent: DOM / AX / screenshot perception, planner loop, action engine, skills cache.
+        lib("OmiComputer", ["OmiFoundation", "OmiAX", "OmiLLM", "OmiBridge"]),
+        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMCP", "OmiComputer", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
         lib("OmiEvalKit", ["OmiAgent", "OmiLLM", "OmiTools", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiFoundation",
                            "OmiSecrets", "Yams"]),
         // `omi-eval`: the eval runner (implementation.md Step 30). Real agent + real LLM, dry-run world.
         .executableTarget(name: "OmiEvalCLI", dependencies: ["OmiEvalKit"], path: "Sources/OmiEvalCLI", swiftSettings: v6),
+        // `omi-computer-eval`: computer-use agent on local test pages in a throwaway Chrome (Evals/computer).
+        .executableTarget(name: "OmiComputerEvalCLI", dependencies: ["OmiComputer", "OmiAX", "OmiLLM", "OmiSecrets", "OmiFoundation"],
+                          path: "Sources/OmiComputerEvalCLI", swiftSettings: v6),
     ] + modules.map { tests($0, exclude: $0 == "OmiWake" ? ["Fixtures"] : []) }
 )

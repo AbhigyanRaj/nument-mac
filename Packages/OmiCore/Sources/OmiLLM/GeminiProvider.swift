@@ -37,6 +37,24 @@ public struct GeminiProvider: LLMProvider {
         }
     }
 
+    /// Non-streaming `generateContent` with a caller-built body, for tools the `LLMRequest` shape doesn't cover
+    /// (the computer-use tool). Non-2xx → `LLMError.http` (message scrubbed of the key).
+    public func generateContent(body: JSONValue, model: ModelID) async throws -> JSONValue {
+        let key = try endpoint.apiKey(for: id)
+        let path = "/v1beta/models/\(model.rawValue):generateContent?key=\(Self.queryEscape(key))"
+        var request = ProviderStreaming.jsonRequest(url: try endpoint.url(path), body: body, headers: ["x-goog-api-key": key])
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 60
+        let (head, data): (HTTPResponseHead, Data)
+        do {
+            (head, data) = try await transport.data(request)
+        } catch {
+            throw LLMError.wrap(error)
+        }
+        guard head.isSuccess else { throw LLMError.fromHTTP(status: head.status, headers: head.headers, body: data, now: Date()) }
+        do { return try JSONValue.parse(data) } catch { throw LLMError.decoding("generateContent reply is not JSON") }
+    }
+
     public func listModels() async throws -> [ModelID] {
         var models: [ModelID] = []
         var pageToken: String?
@@ -132,7 +150,7 @@ public struct GeminiProvider: LLMProvider {
                         userParts.append(["text": .string(t)])
                     }
                 case .image(let png, _):
-                    userParts.append(["inlineData": ["mimeType": "image/png", "data": .string(png.base64EncodedString())]])
+                    userParts.append(["inlineData": ["mimeType": .string(ImageMime.sniff(png)), "data": .string(png.base64EncodedString())]])
                 case .toolCall(let id, let name, let args, let signature):
                     let parsed = (try? JSONValue.parse(args)) ?? [:]
                     var p: JSONObject = [

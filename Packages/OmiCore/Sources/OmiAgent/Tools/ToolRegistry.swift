@@ -14,7 +14,7 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
                 + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
-                + ShortcutsPack.all + WatchPack.all)
+                + ShortcutsPack.all + WatchPack.all + ComputerPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -110,6 +110,13 @@ public struct ToolRegistry: Sendable {
         if any(["shortcut", "shortcuts"]) { packs.insert(.shortcuts) }
         if any(["remind", "reminder", "reminders", "yaad dila", "notify", "let me know", "tell me when", "ping me when", "alert me",
                 "bata dena", "batana jab", "watching", "watches"]) { packs.insert(.watch) }
+        // Anything on screen without a dedicated tool: forms, buttons, settings, other apps, multi-app flows.
+        if any(["fill", "form", "forms", "click", "scroll", "navigate", "screen", "on my screen", "go to", "type in", "slack", "notion",
+                "sheet", "sheets", "spreadsheet", "excel", "settings", "system settings", "toggle", "enable", "disable", "turn on",
+                "turn off", "tick", "uncheck", "button", "field", "dropdown", "submit", "sign up", "register", "book",
+                "copy", "paste", "teams", "discord", "telegram", "figma", "finder", "textedit", "keynote", "bhar*", "daba*"]) {
+            packs.insert(.computer)
+        }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):
