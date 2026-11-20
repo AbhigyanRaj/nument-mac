@@ -12,7 +12,7 @@ func tests(_ name: String, _ deps: [Target.Dependency] = [], exclude: [String] =
 
 let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiVoiceID", "OmiASR",
                "OmiTTS", "OmiLLM", "OmiPrivacy", "OmiMemory", "OmiResolve", "OmiAX", "OmiTools", "OmiBridge",
-               "OmiAgent", "OmiUI", "OmiEvalKit"]
+               "OmiMCP", "OmiAgent", "OmiUI", "OmiEvalKit"]
 
 let package = Package(
     name: "OmiCore",
@@ -52,7 +52,9 @@ let package = Package(
         lib("OmiAX", ["OmiFoundation"]),
         lib("OmiBridge", ["OmiFoundation"]),
         lib("OmiTools", ["OmiAX", "OmiStore", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiLLM", "OmiInput", "OmiAudio", "OmiMemory", "OmiVAD"]),
-        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
+        // MCP client (connectors): Streamable HTTP / SSE / stdio transports, OAuth 2.1 with dynamic registration.
+        lib("OmiMCP", ["OmiFoundation", "OmiSecrets", "OmiLLM"]),
+        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMCP", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
         lib("OmiEvalKit", ["OmiAgent", "OmiLLM", "OmiTools", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiFoundation",
                            "OmiSecrets", "Yams"]),

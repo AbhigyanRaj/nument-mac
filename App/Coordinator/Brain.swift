@@ -79,7 +79,7 @@ enum Brain {
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,
-            stores: AgentStores(database: env.database))
+            stores: AgentStores(database: env.database), connectors: MCPConnectorTools(manager: env.connectors))
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "there" : ownerName)
         config.doNotMask.formUnion(["Omi", "Voicely", "omi"])   // Omi is "me", never a hidden person
         return AgentRuntime(configuration: config, dependencies: deps)

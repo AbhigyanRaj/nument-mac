@@ -67,6 +67,11 @@ public actor AgentRuntime {
     private var explicitRemember = false
     private var doNotRemember = false
     private var loadedPacks: Set<ToolPack> = []
+    /// This turn's registry: the static catalog plus the connector packs in play (nil outside a turn).
+    private var turnTools: ToolRegistry?
+    /// Connector packs available this turn (loadable by `tools.load`).
+    private var dynamicPacks: Set<ToolPack> = []
+    private var tools: ToolRegistry { turnTools ?? deps.tools }
     private var notebookCache: String?
     private var currentTurn: Task<Void, Never>?
 
@@ -352,9 +357,11 @@ public actor AgentRuntime {
         }
         let notebook = await coreNotebookText()
         var packs = ToolRegistry.preselect(text: text, frontmostApp: run.input.live.frontmostApp).union(loadedPacks)
+        let connectorPacks = await prepareConnectors(text)
+        packs.formUnion(connectorPacks)
         // Small talk and general questions use the faster `chat` route for the whole turn (same tools, same context).
         // Routing looks at the words only: the front app (Terminal, an editor) adds tools but doesn't make small talk a task.
-        let wordPacks = ToolRegistry.preselect(text: text, frontmostApp: nil).union(loadedPacks)
+        let wordPacks = ToolRegistry.preselect(text: text, frontmostApp: nil).union(loadedPacks).union(connectorPacks)
         let job: Job = ChatRouting.isConversational(text, packs: wordPacks, live: run.input.live) ? .chat : .agent
         let systemPrompt = try deps.prompts.render(.system, ["owner_name": config.ownerName])
         let input = ContextInput(
@@ -370,7 +377,7 @@ public actor AgentRuntime {
             try Task.checkCancellation()
             if let stop = checkTime(run) { return stop }
             let request = LLMRequest(
-                job: job, messages: messages, tools: deps.tools.specs(for: packs), cachePrefixEnd: built.cachePrefixEnd,
+                job: job, messages: messages, tools: tools.specs(for: packs), cachePrefixEnd: built.cachePrefixEnd,
                 maxOutputTokens: config.maxOutputTokens, taskID: run.taskID,
                 maskedExcerpt: run.audit.line + "\n" + run.audit.maskedExcerpt)
             let completion: LLMCompletion
@@ -459,6 +466,35 @@ public actor AgentRuntime {
         return completion
     }
 
+    // MARK: - Connector packs
+
+    /// Builds this turn's registry: connector packs are listed in `tools.load`; only the ones the request mentions
+    /// (or that were loaded earlier in the session) get their tool definitions. Returns the pre-selected packs.
+    private func prepareConnectors(_ text: String) async -> Set<ToolPack> {
+        turnTools = nil
+        dynamicPacks = []
+        guard let provider = deps.connectors else { return [] }
+        let builtIn = Set(deps.tools.packs)
+        let available = await provider.packs().filter { $0.pack != .core && $0.pack != .hidden && !builtIn.contains($0.pack) }
+        guard !available.isEmpty else { return [] }
+        var registry = deps.tools
+        registry.register(CoreTools.makeLoadTools(extra: available.sorted { $0.pack < $1.pack }))
+        turnTools = registry
+        dynamicPacks = Set(available.map(\.pack))
+        var selected: Set<ToolPack> = []
+        for d in available where loadedPacks.contains(d.pack) || ToolRegistry.mentions(text, any: d.keywords) {
+            selected.insert(d.pack)
+            await addConnectorPack(d.pack)
+        }
+        return selected
+    }
+
+    private func addConnectorPack(_ pack: ToolPack) async {
+        guard let provider = deps.connectors, var registry = turnTools else { return }
+        for def in await provider.definitions(for: pack) where def.pack == pack { registry.register(def) }
+        turnTools = registry
+    }
+
     // MARK: - Tool calls
 
     struct PreparedCall: Sendable {
@@ -508,10 +544,11 @@ public actor AgentRuntime {
         for (index, call) in calls.enumerated() {
             if call.name == ControlTool.loadTools {
                 let pack = ToolPack(rawValue: ((try? JSONValue.parse(call.argumentsJSON))?["pack"]?.stringValue ?? ""))
-                if deps.tools.packs.contains(pack) {
+                if dynamicPacks.contains(pack), !tools.packs.contains(pack) { await addConnectorPack(pack) }
+                if tools.packs.contains(pack) {
                     packs.insert(pack)
                     loadedPacks.insert(pack)
-                    let names = deps.tools.all.filter { $0.pack == pack }.map(\.name).joined(separator: ", ")
+                    let names = tools.all.filter { $0.pack == pack }.map(\.name).joined(separator: ", ")
                     parts.append((index, Self.payloadPart(call, ["ok": true, "summary": .string("Loaded: \(names)")])))
                 } else {
                     parts.append((index, Self.errorPart(call, "unknown_pack", "No pack named \(pack.rawValue).")))
@@ -575,7 +612,7 @@ public actor AgentRuntime {
 
     /// Validate → unmask → risk (Step 13.5).
     private func prepare(_ call: LLMCompletion.ToolCall) -> Preparation {
-        guard let def = deps.tools.definition(call.name), def.exposedToModel else {
+        guard let def = tools.definition(call.name), def.exposedToModel else {
             return .invalid(Self.errorPart(call, "unknown_tool", "No tool named \(call.name). Try tools.load or report_unsupported."))
         }
         let rawText = call.argumentsJSON.trimmingCharacters(in: .whitespaces).isEmpty ? "{}" : call.argumentsJSON

@@ -81,12 +81,13 @@ struct ToolFailure: Error {
 enum CoreTools {
     /// Every pack the model can load (kept in sync with the registry by a test).
     static let loadablePacks = ["system", "apps", "files", "shell", "dev", "spotify", "notes", "gmail", "calendar", "whatsapp",
-                                "chrome", "timeline", "meetings"]
+                                "chrome", "timeline", "meetings", "shortcuts"]
     static let packGuide = "system (volume, battery, screenshot, dark mode, display), apps (quit, hide, arrange windows), "
         + "files (move, trash), shell (terminal: git, disk space, ports, processes, versions), dev (Claude Code edits a project), "
         + "spotify, notes (Apple Notes), gmail (inbox, send), calendar (agenda, create events), "
         + "whatsapp (unread, read a chat, send, call), chrome (read the page, switch tabs, YouTube, video controls), "
-        + "timeline (apps/pages/files used earlier, clipboard history), meetings (recorded meeting notes)."
+        + "timeline (apps/pages/files used earlier, clipboard history), meetings (recorded meeting notes), "
+        + "shortcuts (run the owner's Apple Shortcuts)."
 
     static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools]
 
@@ -186,9 +187,16 @@ enum CoreTools {
         ]),
         risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
 
-    static let loadTools = ToolDefinition(
-        name: ControlTool.loadTools,
-        description: "Load another pack of tools (only if the tool you need isn't listed already): " + packGuide,
-        schema: .object([.init("pack", .string(enumValues: loadablePacks))]),
-        risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
+    static let loadTools = makeLoadTools(extra: [])
+
+    /// `tools.load` with connector packs added (Notion, Linear…) after the built-in ones.
+    static func makeLoadTools(extra: [DynamicPack]) -> ToolDefinition {
+        let guide = extra.isEmpty ? packGuide
+            : packGuide + " Connected apps: " + extra.map(\.guide).joined(separator: ", ") + "."
+        return ToolDefinition(
+            name: ControlTool.loadTools,
+            description: "Load another pack of tools (only if the tool you need isn't listed already): " + guide,
+            schema: .object([.init("pack", .string(enumValues: loadablePacks + extra.map(\.pack.rawValue)))]),
+            risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
+    }
 }

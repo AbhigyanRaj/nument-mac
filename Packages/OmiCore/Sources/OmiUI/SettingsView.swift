@@ -5,7 +5,8 @@ import SwiftUI
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case general = "General", voice = "Voice", shortcuts = "Shortcuts"
     case providers = "Providers", routing = "Routing", privacy = "Privacy"
-    case google = "Google", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify", terminal = "Terminal & coding"
+    case google = "Google", connectors = "Connectors", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify"
+    case terminal = "Terminal & coding"
     case memory = "Memory", aboutYou = "About you"
     case history = "History", speed = "Speed & cost"
     case skills = "Skills", about = "About"
@@ -15,7 +16,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general, .voice, .shortcuts: "App"
         case .providers, .routing, .privacy: "Brain"
-        case .google, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
+        case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
         case .history, .speed: "Activity"
         case .skills, .about: "More"
@@ -25,7 +26,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: "gearshape"; case .voice: "waveform"; case .shortcuts: "command"
         case .providers: "cpu"; case .routing: "arrow.triangle.branch"; case .privacy: "lock.shield"
-        case .google: "envelope"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
+        case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
         case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
         case .skills: "sparkles"; case .about: "info.circle"
@@ -179,6 +180,7 @@ public struct SettingsView: View {
         case .routing: "Which model handles which job, and your spending limits."
         case .privacy: "What Omi can see, and what leaves this Mac."
         case .google: "Gmail and Calendar accounts."
+        case .connectors: "Notion, Linear, Jira, GitHub and any other MCP server."
         case .chrome: "Chrome profiles Omi can use."
         case .whatsapp: "How Omi reads and sends WhatsApp messages."
         case .spotify: "Music control and search."
@@ -277,6 +279,8 @@ public struct SettingsView: View {
         case .routing: RoutingPage(x: model.extras)
         case .google:
             GooglePage(x: model.extras)
+        case .connectors:
+            ConnectorsPage(x: model.extras)
         case .whatsapp:
             statusCard(model.pageStatus["whatsapp"] ?? [], empty: "")
             examplesCard(["Any unread on WhatsApp?", "Read Maa's last messages", "Message Rahul: running 10 min late", "Call Papa on WhatsApp"])
@@ -293,6 +297,8 @@ public struct SettingsView: View {
             examplesCard(["Remember that my sister's birthday is 12 March", "What did I promise Rahul?", "Make a note: call the bank"], title: "Memory and notes")
             examplesCard(["What did I copy earlier?", "That flights site from yesterday", "What did we decide in today's meeting?"], title: "Timeline and meetings")
             examplesCard(["What's on my calendar today?", "Any important email?", "Reply to Rahul: sounds good"], title: "Gmail and Calendar (after Settings → Google)")
+            examplesCard(["Run my Log Water shortcut", "What shortcuts do I have?"], title: "Apple Shortcuts")
+            examplesCard(["My open Jira tickets", "Find my Notion page about the launch plan"], title: "Connected apps (after Settings → Connectors)")
         case .about:
             statusCard(model.pageStatus["about"] ?? [], empty: "")
             HStack {

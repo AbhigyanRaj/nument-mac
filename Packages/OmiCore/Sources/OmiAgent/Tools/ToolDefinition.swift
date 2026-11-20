@@ -26,6 +26,8 @@ public struct ToolPack: RawRepresentable, Hashable, Sendable, Codable, Expressib
     public static let notes: ToolPack = "notes"
     public static let gmail: ToolPack = "gmail"
     public static let calendar: ToolPack = "calendar"
+    /// Apple Shortcuts (`shortcuts` CLI).
+    public static let shortcuts: ToolPack = "shortcuts"
     /// Tools the rules engine can run but the model never sees (`system.now`).
     public static let hidden: ToolPack = "hidden"
 }

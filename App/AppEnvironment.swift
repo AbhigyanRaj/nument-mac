@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import OmiFoundation
 import OmiLLM
+import OmiMCP
 import OmiMemory
 import OmiSecrets
 import OmiStore
@@ -23,6 +24,8 @@ final class AppEnvironment {
     let timeline: TimelineStore
     let recorder: ActivityRecorder
     lazy var google = GoogleAccounts(secrets: secrets)
+    /// MCP connectors (Settings → Connectors); the agent loads their tools per turn.
+    lazy var connectors = Connectors.makeManager(secrets: secrets, root: paths.root)
     private(set) var startupNotice: String?
     private var timers: [Timer] = []
 
@@ -115,6 +118,7 @@ final class AppEnvironment {
             self?.google.disconnect(email)
             if let x { Task { await self?.refreshSettingsExtras(x) } }
         }
+        await Connectors.refresh(x, manager: connectors)
         let facts = (try? await memory.allActiveFacts(limit: 500)) ?? []
         let df = DateFormatter(); df.dateFormat = "d MMM"
         x.facts = facts.map { f in
