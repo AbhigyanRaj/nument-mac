@@ -12,15 +12,19 @@ public actor AppleLiveTranscriber {
     }
 
     private let locale: Locale
+    /// DictationTranscriber is faster to first words and better on Roman Hinglish (spike, 20 Nov).
+    private let useDictation: Bool
     private var analyzer: SpeechAnalyzer?
-    private var transcriber: SpeechTranscriber?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var converter: AVAudioConverter?
     private var targetFormat: AVAudioFormat?
     private var resultsTask: Task<Void, Never>?
     private let sourceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)
 
-    public init(locale: Locale = Locale(identifier: "en-IN")) { self.locale = locale }
+    public init(locale: Locale = Locale(identifier: "en-IN"), useDictation: Bool = true) {
+        self.locale = locale
+        self.useDictation = useDictation
+    }
 
     /// True if the on-device model for this locale is installed (or installs it).
     public static func ensureModel(locale: Locale = Locale(identifier: "en-IN")) async -> Bool {
@@ -34,29 +38,42 @@ public actor AppleLiveTranscriber {
     /// Starts a session. `hints` (names, wake words, app/project names) bias recognition.
     public func start(hints: [String] = []) async throws -> AsyncStream<Partial> {
         await stop()
-        let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
-        let a = SpeechAnalyzer(modules: [t])
+        let module: any SpeechModule
+        let results: AsyncThrowingStream<Partial, any Error>
+        if useDictation {
+            let d = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation],
+                                         reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
+            module = d
+            results = AsyncThrowingStream { cont in
+                let task = Task { do { for try await r in d.results { cont.yield(Partial(text: String(r.text.characters), isFinal: r.isFinal)) }; cont.finish() } catch { cont.finish(throwing: error) } }
+                cont.onTermination = { _ in task.cancel() }
+            }
+        } else {
+            let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+            module = t
+            results = AsyncThrowingStream { cont in
+                let task = Task { do { for try await r in t.results { cont.yield(Partial(text: String(r.text.characters), isFinal: r.isFinal)) }; cont.finish() } catch { cont.finish(throwing: error) } }
+                cont.onTermination = { _ in task.cancel() }
+            }
+        }
+        let a = SpeechAnalyzer(modules: [module])
         if !hints.isEmpty {
             let ctx = AnalysisContext()
             ctx.contextualStrings = [.general: Array(hints.prefix(100))]
             try? await a.setContext(ctx)
         }
-        guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]), let src = sourceFormat else {
+        guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]), let src = sourceFormat else {
             throw OmiError(.asrModelLoadFailed, underlying: "no audio format")
         }
         try await a.prepareToAnalyze(in: fmt)
         let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
         try await a.start(inputSequence: stream)
-        analyzer = a; transcriber = t; input = cont; targetFormat = fmt
+        analyzer = a; input = cont; targetFormat = fmt
         converter = AVAudioConverter(from: src, to: fmt)
 
         let (out, outCont) = AsyncStream<Partial>.makeStream()
         resultsTask = Task {
-            do {
-                for try await r in t.results {
-                    outCont.yield(Partial(text: String(r.text.characters), isFinal: r.isFinal))
-                }
-            } catch {}
+            do { for try await p in results { outCont.yield(p) } } catch {}
             outCont.finish()
         }
         return out
@@ -90,7 +107,7 @@ public actor AppleLiveTranscriber {
         input = nil
         try? await analyzer?.finalizeAndFinishThroughEndOfInput()
         await resultsTask?.value
-        analyzer = nil; transcriber = nil; resultsTask = nil
+        analyzer = nil; resultsTask = nil
     }
 
     public func stop() async {
@@ -98,6 +115,6 @@ public actor AppleLiveTranscriber {
         input = nil
         await analyzer?.cancelAndFinishNow()
         resultsTask?.cancel()
-        analyzer = nil; transcriber = nil; resultsTask = nil
+        analyzer = nil; resultsTask = nil
     }
 }

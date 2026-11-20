@@ -142,7 +142,7 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
             }
             switch self {
             case .micUnavailable:
-                return "I can't hear you — no microphone is available. Check Settings → Voice → Microphone."
+                return "I can't hear you, no microphone is available. Check Settings → Voice → Microphone."
             case .audioDeviceLost: return "Audio device changed. Try again."
             case .wakeModelMissing: return "Wake word is off until its model downloads."
             case .asrModelLoadFailed: return "Speech recognition is restarting. Try again in a moment."
@@ -164,7 +164,7 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
             case .chromeNotConnected: return "Chrome isn't connected in that profile. Settings → Chrome."
             case .googleSignInNeeded: return "Sign in to Google again in Settings → Google."
             case .googleAPIBlocked: return "Your college account blocks API access, so I'll use Gmail in Chrome."
-            case .shellRefused: return "I won't run that — it could damage your Mac."
+            case .shellRefused: return "I won't run that, it could damage your Mac."
             case .shellTimeout:
                 return "That command is still running after a minute. Keep it going in the background?"
             case .claudeCodeNotReady: return "Claude Code isn't ready. Run `claude` once in Terminal."

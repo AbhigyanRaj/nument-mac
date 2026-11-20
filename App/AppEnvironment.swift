@@ -90,13 +90,13 @@ final class AppEnvironment {
                           source: "Learned \(df.string(from: f.createdAt))", pinned: f.pinned, tentative: f.tentative)
         }
         x.openLoops = ((try? await memory.openLoops()) ?? []).map { l in
-            l.dueAt.map { "\(l.text) — due \(df.string(from: $0))" } ?? l.text
+            l.dueAt.map { "\(l.text), due \(df.string(from: $0))" } ?? l.text
         }
         let tasks = (try? await TaskRepository(database).recent(limit: 50)) ?? []
         let tf = DateFormatter(); tf.dateFormat = "d MMM, h:mm a"
         x.history = tasks.map { t in
             HistoryRow(id: t.id, title: t.title, when: tf.string(from: t.startedAt),
-                       duration: t.totalMs.map { $0 >= 1000 ? String(format: "%.1f s", Double($0) / 1000) : "\($0) ms" } ?? "—",
+                       duration: t.totalMs.map { $0 >= 1000 ? String(format: "%.1f s", Double($0) / 1000) : "\($0) ms" } ?? "-",
                        status: t.status.rawValue.capitalized, ok: t.status == .done, cost: t.costINR > 0 ? String(format: "₹%.2f", t.costINR) : nil)
         }
         x.onForget = { [weak self, weak x] id in

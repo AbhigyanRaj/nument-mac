@@ -1,0 +1,71 @@
+import Foundation
+import OmiAgent
+import OmiFoundation
+import OmiLLM
+import OmiMemory
+import OmiResolve
+import OmiSecrets
+import OmiStore
+import OmiTools
+
+/// Builds the AgentRuntime from the app's services (implementation.md Step 13 wiring).
+@MainActor
+enum Brain {
+    static let openAIBaseKey = "provider.openai.baseURL"
+    static let geminiBaseKey = "provider.gemini.baseURL"
+
+    /// Dev convenience: if the Keychain has no provider key yet, import it once from the repo's `.env.local`.
+    static func seedProvidersIfNeeded(secrets: any SecretStore) {
+        let defaults: UserDefaults? = OmiIdentifiers.defaults
+        let haveKey = ((try? secrets.get(SecretKey.providerAPIKey("openai"))) ?? nil) != nil
+        guard !haveKey || defaults?.string(forKey: openAIBaseKey) == nil,
+              let url = DotEnv.find(from: Bundle.main.bundleURL), let env = try? DotEnv.load(url) else { return }
+        if let key = env["OMI_GATEWAY_KEY"] {
+            try? secrets.set(SecretKey.providerAPIKey("openai"), key)
+            try? secrets.set(SecretKey.providerAPIKey("gemini"), key)
+        }
+        if let o = env["OMI_OPENAI_BASE"] { defaults?.set(o, forKey: openAIBaseKey) }
+        if let g = env["OMI_GEMINI_BASE"] { defaults?.set(g, forKey: geminiBaseKey) }
+        Log.app.info("provider settings imported from .env.local")
+    }
+
+    static var isConfigured: Bool {
+        OmiIdentifiers.defaults.string(forKey: openAIBaseKey) != nil
+    }
+
+    static func makeLLM(secrets: any SecretStore, database: OmiDatabase) throws -> LLMClient {
+        let defaults: UserDefaults? = OmiIdentifiers.defaults
+        let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
+        var providers: [any LLMProvider] = []
+        let transport = URLSessionTransport()
+        if let s = defaults?.string(forKey: openAIBaseKey), let base = URL(string: s) {
+            providers.append(OpenAIResponsesProvider(
+                endpoint: ProviderEndpoint(baseURL: base, secrets: secrets, secretKey: SecretKey.providerAPIKey("openai")), transport: transport))
+        }
+        if let s = defaults?.string(forKey: geminiBaseKey), let base = URL(string: s) {
+            providers.append(GeminiProvider(
+                endpoint: ProviderEndpoint(baseURL: base, secrets: secrets, secretKey: SecretKey.providerAPIKey("gemini")), transport: transport))
+        }
+        let table = try RoutingTable.load(from: res.appendingPathComponent("models-llm.json"))
+        let prices = try? PriceTable.load(from: res.appendingPathComponent("prices.json"))
+        let ledger = prices.map { CostLedger(prices: $0) }
+        return LLMClient(providers: providers, router: Router(table: table), ledger: ledger)
+    }
+
+    static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler) throws -> AgentRuntime {
+        seedProvidersIfNeeded(secrets: env.secrets)
+        let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
+        let llm = try makeLLM(secrets: env.secrets, database: env.database)
+        let apps = AppTools.installedApps().map { AppCandidate(id: $0.bundleID, name: $0.name) }
+        let appResolver = AppResolver(apps: apps)
+        let rulesData = try Data(contentsOf: res.appendingPathComponent("rules.yaml"))
+        let rules = try RulesEngine(data: rulesData, appLookup: RulesEngine.appLookup(appResolver))
+        let recall = Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
+        let services = ToolServices(apps: { appResolver }, memory: env.memory, recall: recall, secrets: env.secrets)
+        let deps = AgentDependencies(
+            llm: llm, prompts: try PromptLibrary(resources: res),
+            confirmations: confirmations, services: services, rules: rules,
+            stores: AgentStores(database: env.database))
+        return AgentRuntime(configuration: AgentConfiguration(ownerName: ownerName.isEmpty ? "there" : ownerName), dependencies: deps)
+    }
+}

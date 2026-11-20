@@ -1,0 +1,385 @@
+import AppKit
+import OmiAgent
+import OmiASR
+import OmiAudio
+import OmiFoundation
+import OmiInput
+import OmiUI
+import OmiWake
+
+/// The voice loop (implementation.md Steps 6–8, 13, 23):
+/// Option / "Hey Omi" → listen (live words) → end of speech → agent → panel.  Control → dictate → insert.
+@MainActor
+final class VoiceCoordinator {
+    enum Mode: Equatable { case idle, listening, thinking, dictating }
+
+    private(set) var mode: Mode = .idle
+    private let panel: PanelController
+    private let capsule: CapsuleController
+    private let engine = AudioEngine()
+    private lazy var processor = AudioProcessingActor(ring: engine.ring)
+    private let live = AppleLiveTranscriber()
+    private let wakeListener = AppleLiveTranscriber()
+    private let spotter = PhraseSpotter()
+    private let inserter = TextInserter()
+    private let confirmations = PanelConfirmations()
+    private var runtime: AgentRuntime?
+    private var feedTask: Task<Void, Never>?
+    private var levelTask: Task<Void, Never>?
+    private var wakeTask: Task<Void, Never>?
+    private var turnTask: Task<Void, Never>?
+    private var silenceTimer: Task<Void, Never>?
+    private var finalText = ""
+    private var interimText = ""
+    private var dictationTarget: String?
+    private var sessionOpen = false
+    var wakeEnabled = true
+    var hints: [String] = ["Omi", "Hey Omi", "WhatsApp", "Spotify", "Chrome", "nument", "Devin", "Gmail"]
+
+    init(panel: PanelController, capsule: CapsuleController) {
+        self.panel = panel
+        self.capsule = capsule
+        confirmations.panel = panel
+        panel.model.onSubmitText = { [weak self] text in self?.submitTyped(text) }
+    }
+
+    func attach(runtime: AgentRuntime) { self.runtime = runtime }
+    var confirmationsHandler: any ConfirmationHandler { confirmations }
+
+    /// Starts the microphone (idle mode) and, if enabled, wake-phrase spotting.
+    func start() {
+        Task { @AudioActor [engine] in try? engine.start() }
+        if wakeEnabled { startWakeListening() }
+    }
+
+    // MARK: Omi (Option tap / wake phrase)
+
+    func toggleOmi() {
+        switch mode {
+        case .idle: beginListening(prefill: "")
+        case .listening where !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty: endOfTurn()
+        default: cancelAll()
+        }
+    }
+
+    func beginListening(prefill: String) {
+        guard mode == .idle else { return }
+        stopWakeListening()
+        mode = .listening
+        finalText = prefill
+        interimText = ""
+        panel.model.state = .listening(final: prefill, interim: "")
+        panel.show()
+        panel.reposition()
+        openSessionIfNeeded()
+        startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
+        armSilenceTimer(seconds: prefill.isEmpty ? 6 : 2.5)
+    }
+
+    private func onPartial(_ p: AppleLiveTranscriber.Partial, dictation: Bool) {
+        if p.isFinal { finalText = [finalText, p.text].filter { !$0.isEmpty }.joined(separator: " "); interimText = "" }
+        else { interimText = p.text }
+        if dictation {
+            capsule.model.preview = (finalText + " " + interimText).trimmingCharacters(in: .whitespaces)
+        } else {
+            panel.model.state = .listening(final: finalText, interim: interimText)
+            panel.reposition()
+            armSilenceTimer(seconds: 1.2)   // end of turn ≈ 1.2 s after the last words
+        }
+    }
+
+    private func armSilenceTimer(seconds: Double) {
+        silenceTimer?.cancel()
+        silenceTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, self.mode == .listening else { return }
+            let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
+            if said.isEmpty { self.cancelAll() } else { self.endOfTurn() }
+        }
+    }
+
+    private func endOfTurn() {
+        silenceTimer?.cancel()
+        let said = (finalText + " " + interimText).trimmingCharacters(in: .whitespacesAndNewlines)
+        stopFeeding()
+        guard !said.isEmpty else { cancelAll(); return }
+        run(said, source: .voice)
+    }
+
+    func submitTyped(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        stopFeeding()
+        stopWakeListening()
+        openSessionIfNeeded()
+        run(text, source: .typed)
+    }
+
+    private func run(_ said: String, source: InputSource) {
+        guard let runtime else {
+            panel.model.state = .permission(title: "Add your AI provider.", why: "Settings → Providers. Simple commands and dictation still work.")
+            mode = .idle
+            return
+        }
+        mode = .thinking
+        panel.model.state = .thinking(said: said)
+        panel.reposition()
+        let live = LiveContextCapture.capture()
+        turnTask = Task { [weak self] in
+            var spoken = "", display = ""
+            var steps: [StepItem] = []
+            for await e in await runtime.handle(AgentInput(said, source: source, live: live)) {
+                guard let self else { return }
+                switch e {
+                case .spokenDelta(let t): spoken += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
+                case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
+                case .stepStarted(let s):
+                    steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
+                    self.panel.model.state = .working(said: said, steps: steps, footer: "")
+                case .stepProgress(let id, let line):
+                    if let i = steps.firstIndex(where: { $0.id == id }) { steps[i].text = line }
+                    self.panel.model.state = .working(said: said, steps: steps, footer: "")
+                case .stepFinished(let s):
+                    if let i = steps.firstIndex(where: { $0.id == s.id }) {
+                        steps[i].status = s.status == .done ? .done : (s.status == .failed ? .failed : .warning)
+                        if let sum = s.summary { steps[i].text = sum }
+                    }
+                    self.panel.model.state = .working(said: said, steps: steps, footer: "")
+                case .confirmationNeeded: break   // PanelConfirmations shows the card
+                case .askUser(let q, let options):
+                    self.panel.model.state = .choice(question: q, options: options.map { ChoiceOption($0, detail: "") })
+                case .unsupported(_, let closest, let message):
+                    self.panel.model.state = .unsupported(message: message, alternative: closest)
+                case .error(_, let message):
+                    self.panel.model.state = .problem(title: message, detail: "", options: [])
+                case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
+                case .done(let outcome):
+                    let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
+                    if !steps.isEmpty, outcome.status != .failed {
+                        self.panel.model.state = .done(summary: outSpoken.isEmpty ? "Done." : outSpoken, steps: steps, undoLabel: nil, cost: nil)
+                    } else if !outSpoken.isEmpty {
+                        self.panel.model.state = .answer(said: said, reply: outSpoken, details: outDisplay.isEmpty ? nil : outDisplay)
+                    }
+                default: break
+                }
+                self.panel.reposition()
+            }
+            self?.mode = .idle
+            self?.scheduleAutoClose()
+        }
+    }
+
+    /// Follow-up window, then tuck away and resume wake listening.
+    private func scheduleAutoClose() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, self.mode == .idle else { return }
+            if case .confirm = self.panel.model.state { return }
+            self.panel.hide()
+            self.startWakeListening()
+            try? await Task.sleep(for: .seconds(120))
+            if self.mode == .idle, !self.panel.isVisible, self.sessionOpen {
+                self.sessionOpen = false
+                _ = await self.runtime?.endSession()
+            }
+        }
+    }
+
+    /// Starts a memory session once per conversation.
+    private func openSessionIfNeeded() {
+        guard !sessionOpen, let runtime else { return }
+        sessionOpen = true
+        Task { _ = await runtime.startSession(trigger: .tap) }
+    }
+
+    func cancelAll() {
+        silenceTimer?.cancel()
+        turnTask?.cancel()
+        Task { await runtime?.cancel() }
+        stopFeeding()
+        confirmations.cancelPending()
+        panel.hide()
+        capsule.hide()
+        mode = .idle
+        startWakeListening()
+    }
+
+    // MARK: Dictation (Control tap → talk → Control tap to insert)
+
+    func toggleDictation() {
+        if mode == .dictating { finishDictation() } else if mode == .idle { beginDictation() }
+    }
+
+    private func beginDictation() {
+        stopWakeListening()
+        mode = .dictating
+        finalText = ""; interimText = ""
+        dictationTarget = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        capsule.model.phase = .listening
+        capsule.model.preview = ""
+        capsule.show()
+        startFeeding { [weak self] p in self?.onPartial(p, dictation: true) }
+    }
+
+    private func finishDictation() {
+        capsule.model.phase = .finishing
+        Task { [weak self] in
+            guard let self else { return }
+            await self.live.finish()
+            self.feedTask?.cancel()
+            self.levelTask?.cancel()
+            let raw = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
+            let code = DictationStyle.forApp(bundleID: self.dictationTarget) == .code
+            let text = DictationCleanup.clean(raw, codeMode: code)
+            self.mode = .idle
+            guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }
+            do {
+                try await self.inserter.insert(text, bundleID: self.dictationTarget)
+                self.capsule.model.phase = .inserted
+            } catch {
+                self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Omi")
+            }
+            self.capsule.hide(after: 0.6)
+            self.startWakeListening()
+        }
+    }
+
+    // MARK: Audio feeding
+
+    private func startFeeding(_ onPartial: @escaping @MainActor (AppleLiveTranscriber.Partial) -> Void) {
+        stopFeeding()
+        let processor = self.processor, live = self.live, hints = self.hints
+        feedTask = Task {
+            guard let partials = try? await live.start(hints: hints) else { return }
+            let consumer = Task { @MainActor in for await p in partials { onPartial(p) } }
+            let start = engine.ring.preRollIndex(milliseconds: 300, before: engine.ring.endIndex)
+            for await frame in await processor.frames(size: 1_600, from: start) {
+                if Task.isCancelled { break }
+                await live.feed(frame.samples)
+            }
+            consumer.cancel()
+        }
+        levelTask = Task { [weak self] in
+            for await l in await processor.levels() {
+                guard let self else { return }
+                let v = min(1, Double(l.smoothed) * 8)
+                self.panel.model.level = v
+                self.capsule.model.level = v
+            }
+        }
+    }
+
+    private func stopFeeding() {
+        feedTask?.cancel(); feedTask = nil
+        levelTask?.cancel(); levelTask = nil
+        Task { [live] in await live.stop() }
+    }
+
+    // MARK: Wake phrase (v1: spotting over on-device live transcription)
+
+    func startWakeListening() {
+        guard wakeEnabled, wakeTask == nil, mode == .idle else { return }
+        let processor = self.processor, wl = self.wakeListener, spotter = self.spotter
+        wakeTask = Task { [weak self] in
+            guard let partials = try? await wl.start(hints: ["Omi", "Hey Omi"]) else { return }
+            let feeder = Task { for await f in await processor.frames(size: 1_600) { await wl.feed(f.samples) } }
+            for await p in partials {
+                if let hit = spotter.spot(p.text) {
+                    feeder.cancel()
+                    await wl.stop()
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.wakeTask = nil
+                        EarconPlayerShared.play()
+                        self.beginListening(prefill: hit.remainder)
+                    }
+                    return
+                }
+            }
+            feeder.cancel()
+        }
+    }
+
+    func stopWakeListening() {
+        wakeTask?.cancel()
+        wakeTask = nil
+        Task { [wakeListener] in await wakeListener.stop() }
+    }
+
+    /// Owner preference: no em dashes anywhere on screen or in speech.
+    static func noDash(_ s: String) -> String {
+        s.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: " – ", with: ", ")
+            .replacingOccurrences(of: "—", with: ", ").replacingOccurrences(of: "–", with: "-")
+    }
+
+    static func label(_ tool: String) -> String {
+        let map = ["system.set_volume": "Changing volume", "apps.open": "Opening the app", "files.find": "Searching files",
+                   "shell.run": "Running a command", "spotify.control": "Controlling Spotify", "gmail.inbox_summary": "Reading your inbox",
+                   "calendar.agenda": "Checking your calendar", "memory.search": "Remembering", "dev.claude_code": "Claude Code is working"]
+        return map[tool] ?? tool.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: ": ")
+    }
+}
+
+
+/// Bridges agent confirmations to the panel's confirm card (Send ⏎ / Cancel / Edit).
+@MainActor
+final class PanelConfirmations: ConfirmationHandler, @unchecked Sendable {
+    weak var panel: PanelController?
+    private var pending: CheckedContinuation<ConfirmationDecision, Never>?
+
+    nonisolated func confirm(_ preview: ActionPreview) async -> ConfirmationDecision {
+        await withCheckedContinuation { cont in
+            Task { @MainActor in
+                self.pending?.resume(returning: .rejected)
+                self.pending = cont
+                guard let panel = self.panel else { cont.resume(returning: .rejected); self.pending = nil; return }
+                let body = preview.fields.first { $0.label.lowercased().contains("message") || $0.label.lowercased().contains("body") }?.value ?? ""
+                let fields = preview.fields.filter { $0.value != body }.map { ($0.label, $0.value) }
+                panel.model.state = .confirm(ConfirmInfo(badge: "\(preview.title) · needs OK", question: preview.spokenPrompt,
+                                                         fields: fields, bodyText: body.isEmpty ? preview.warnings.joined(separator: "\n") : body,
+                                                         primary: "Go ahead", critical: preview.requiresStrongAuth))
+                panel.model.onPrimary = { [weak self] in self?.resolve(.approved(edited: nil, by: .key)) }
+                panel.model.onCancel = { [weak self] in self?.resolve(.rejected) }
+                panel.show()
+                panel.reposition()
+            }
+        }
+    }
+
+    func resolve(_ d: ConfirmationDecision) { pending?.resume(returning: d); pending = nil }
+    func cancelPending() { resolve(.rejected) }
+}
+
+/// Plays the wake "ting" from the bundled earcons.
+@MainActor
+enum EarconPlayerShared {
+    private static var sound: NSSound? = {
+        Bundle.main.url(forResource: "wake", withExtension: "caf", subdirectory: "Earcons").flatMap { NSSound(contentsOf: $0, byReference: true) }
+    }()
+    static func play() { sound?.stop(); sound?.play() }
+}
+
+/// Frontmost app, window title and selection, captured before the panel appears (Step 22.1).
+@MainActor
+enum LiveContextCapture {
+    static func capture() -> LiveContext {
+        var ctx = LiveContext()
+        let app = NSWorkspace.shared.frontmostApplication
+        ctx.frontmostApp = app?.localizedName
+        if let pid = app?.processIdentifier, AXIsProcessTrusted() {
+            let ax = AXUIElementCreateApplication(pid)
+            var win: CFTypeRef?
+            if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &win) == .success, let w = win {
+                var t: CFTypeRef?
+                AXUIElementCopyAttributeValue(unsafeDowncast(w, to: AXUIElement.self), kAXTitleAttribute as CFString, &t)
+                ctx.windowTitle = t as? String
+            }
+            var focused: CFTypeRef?
+            if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success, let f = focused {
+                var sel: CFTypeRef?
+                AXUIElementCopyAttributeValue(unsafeDowncast(f, to: AXUIElement.self), kAXSelectedTextAttribute as CFString, &sel)
+                if let s = sel as? String, !s.isEmpty { ctx.selection = String(s.prefix(2_000)) }
+            }
+        }
+        return ctx
+    }
+}

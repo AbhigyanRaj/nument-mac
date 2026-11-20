@@ -90,3 +90,11 @@ public struct AppPaths: Sendable, Equatable {
     public var debug: URL { root.appendingPathComponent("debug", isDirectory: true) }
     public var skills: URL { root.appendingPathComponent("skills", isDirectory: true) }
 }
+
+public extension OmiIdentifiers {
+    /// Omi's defaults. Inside Omi.app the standard domain *is* `com.voicely.omi` (a suite with the app's own
+    /// bundle ID doesn't work); in tools/tests we use the named suite.
+    static var defaults: UserDefaults {
+        Bundle.main.bundleIdentifier == defaultsSuite ? .standard : (UserDefaults(suiteName: defaultsSuite) ?? .standard)
+    }
+}

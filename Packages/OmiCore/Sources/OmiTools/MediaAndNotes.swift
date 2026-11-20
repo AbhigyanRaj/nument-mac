@@ -24,7 +24,7 @@ public enum SpotifyTools {
         let r = await AppleScriptRunner.shared.run("""
             tell application "Spotify"
                 if player state is stopped then return ""
-                return (name of current track) & " — " & (artist of current track) & "|" & (player state as string)
+                return (name of current track) & ", " & (artist of current track) & "|" & (player state as string)
             end tell
             """)
         guard case .success(let s) = r, !s.isEmpty else { return .ok("Nothing's playing.") }

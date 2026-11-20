@@ -14,7 +14,7 @@ final class OnboardingWindowController {
     var onFinished: (String) -> Void = { _ in }
 
     static var isComplete: Bool {
-        UserDefaults(suiteName: OmiIdentifiers.defaultsSuite)?.bool(forKey: "onboarding.completed") ?? false
+        OmiIdentifiers.defaults.bool(forKey: "onboarding.completed")
     }
 
     init() {
@@ -29,7 +29,7 @@ final class OnboardingWindowController {
             Self.openPane("Privacy_Accessibility")
         }
         model.finish = { [weak self] name in
-            UserDefaults(suiteName: OmiIdentifiers.defaultsSuite)?.set(true, forKey: "onboarding.completed")
+            OmiIdentifiers.defaults.set(true, forKey: "onboarding.completed")
             self?.close()
             self?.onFinished(name)
         }

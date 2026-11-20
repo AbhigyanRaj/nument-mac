@@ -90,12 +90,12 @@ public struct OnboardingView: View {
                 lead("Say what you want done. Omi does it, right here on your Mac.")
                 promise("Runs on your Mac", "Your voice is processed on this Mac and never saved.")
                 promise("Asks before anything risky", "Sending, deleting and paying always wait for your OK.")
-                promise("Remembers you", "People, plans and preferences — stored only on this Mac.")
+                promise("Remembers you", "People, plans and preferences, stored only on this Mac.")
                 Button("Get started") { model.next() }.buttonStyle(InkButtonStyle()).padding(.top, 8)
             }
         case .microphone:
             VStack(alignment: .leading, spacing: 16) {
-                lead("Omi listens only when you call it — “Hey Omi”, “Omi”, or a tap on Option.")
+                lead("Omi listens only when you call it, “Hey Omi”, “Omi”, or a tap on Option.")
                 permission("Microphone", "To hear you. Audio stays on this Mac.", allowed: model.micAllowed, action: "Allow", model.requestMic)
                 nav(canContinue: model.micAllowed)
             }

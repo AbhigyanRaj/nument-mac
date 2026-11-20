@@ -57,8 +57,8 @@ public final class SettingsExtras {
     public var speed: [SpeedRow] = []
     public var spendToday = "₹0"
     public var spendMonth = "₹0"
-    public var ramIdle = "—"
-    public var cacheHit = "—"
+    public var ramIdle = "-"
+    public var cacheHit = "-"
     public var routing: [RoutingRow] = []
     public var availableModels: [String] = []
     public var dailyCap = 50.0
@@ -96,7 +96,7 @@ struct MemoryPage: View {
             let shown = x.facts.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
             let groups = Dictionary(grouping: shown, by: \.category).sorted { $0.key < $1.key }
             if groups.isEmpty {
-                SettingsCard { Text("Nothing yet. Omi learns as you talk — or say “remember that…”.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14) }
+                SettingsCard { Text("Nothing yet. Omi learns as you talk, or say “remember that…”.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14) }
             }
             ForEach(groups, id: \.key) { cat, rows in
                 SettingsCard {
@@ -169,7 +169,7 @@ struct SpeedPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                metric(x.speed.first { $0.stage == "speech end → first audio" }.map { "\($0.p50) ms" } ?? "—", "Typical response")
+                metric(x.speed.first { $0.stage == "speech end → first audio" }.map { "\($0.p50) ms" } ?? "-", "Typical response")
                 metric(x.ramIdle, "Memory while idle")
                 metric(x.cacheHit, "Prompt cache hits")
                 metric(x.spendMonth, "Spent this month")

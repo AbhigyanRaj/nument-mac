@@ -440,7 +440,7 @@ public final class SettingsStore {
         defaults: UserDefaults? = nil, schemaVersion: Int = SettingsSnapshot.currentSchemaVersion,
         renames: [SettingsKeyRename] = SettingsMigrations.renames
     ) {
-        let store = defaults ?? UserDefaults(suiteName: OmiIdentifiers.defaultsSuite) ?? .standard
+        let store = defaults ?? OmiIdentifiers.defaults
         self.defaults = store
         Self.migrate(store, to: schemaVersion, renames: renames)
         snapshot = Self.read(store)

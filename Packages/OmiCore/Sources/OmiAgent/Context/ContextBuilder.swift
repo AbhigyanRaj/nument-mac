@@ -186,7 +186,7 @@ public struct ContextBuilder: Sendable {
         var parts = ["\(f.string(from: input.now)) (\(input.timeZone.identifier))"]
         if let app = input.live.frontmostApp {
             var s = "Frontmost: \(app)"
-            if let title = windowTitle, !title.isEmpty { s += " — \"\(Minimizer.truncate(title, max: 80))\"" }
+            if let title = windowTitle, !title.isEmpty { s += ", \"\(Minimizer.truncate(title, max: 80))\"" }
             parts.append(s)
         }
         if let voice = input.live.voiceID { parts.append("Voice: \(voice)") }

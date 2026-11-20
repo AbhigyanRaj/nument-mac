@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var onboarding = OnboardingWindowController()
     private var gesturesRunning = false
     private var env: AppEnvironment?
+    private var voice: VoiceCoordinator?
     private lazy var capsule = CapsuleController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,6 +43,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             env.start(settings: settingsStore.snapshot)
             settingsWindow.onShow = { [weak env] model in Task { await env?.refreshSettingsExtras(model.extras) } }
             self.env = env
+            if let panel = self.panel {
+                let voice = VoiceCoordinator(panel: panel, capsule: capsule)
+                voice.wakeEnabled = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
+                do {
+                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler)
+                    voice.attach(runtime: runtime)
+                } catch {
+                    Log.app.error("agent runtime failed to start")
+                }
+                if OnboardingWindowController.isComplete { voice.start() }
+                self.voice = voice
+                if let ask = ProcessInfo.processInfo.environment["OMI_ASK"] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel.show(); voice.submitTyped(ask) }
+                }
+            }
         } catch {
             Log.app.error("environment failed to start")
         }
@@ -53,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 if !name.isEmpty { self.settingsStore.update { $0.ownerName = name } }
                 self.startGestures()
+                self.voice?.start()
             }
             onboarding.show()
             // Start the tap as soon as Input Monitoring is granted, so "Try it" works inside onboarding.
@@ -86,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func talk() { showListening() }
+    @objc private func talk() { voice?.toggleOmi() }
     @objc private func openSettings() { settingsWindow.show() }
 
     /// Writes accessibility maps of the owner's main apps (values truncated to 20 chars) for building tools (Step 2.9).
@@ -126,12 +143,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Option tap = Omi (tap again to close). Control tap = dictation (tap again to insert). Esc cancels both.
                 case .gesture(.singleTap, key: .option), .gesture(.singleTap, key: .rightOption):
                     self.onboarding.markTried()
-                    if self.panel?.isVisible == true { self.panel?.hide() } else { self.showListening() }
+                    self.voice?.toggleOmi()
                 case .gesture(.singleTap, key: .control):
                     self.onboarding.markTried()
-                    if self.capsule.isVisible { self.finishDictation() } else { self.startDictation() }
+                    self.voice?.toggleDictation()
                 case .gesture: break
-                case .escape: self.panel?.hide(); self.capsule.hide()
+                case .escape: self.voice?.cancelAll()
                 case .stop: break
                 }
             }
@@ -170,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fields: [("To", "Rahul Mehta"), ("Subject", "Re: Q4 invoices")], bodyText: "Hi Rahul, attaching last week’s four invoices (10–16 Nov). Let me know if finance needs anything else before Monday.", attachment: "4 invoices · 1.2 MB"))
         case "done": panel.model.state = .done(summary: "Sent to Rahul, with 4 invoices attached.", steps: [StepItem("Found 4 invoices", .done, ms: "120 ms"), StepItem("Sent, and checked it’s in Sent", .done, ms: "210 ms")], undoLabel: "Undo · 9 s", cost: "₹0.04")
         case "choice": panel.model.state = .choice(question: "Which Rahul?", options: [ChoiceOption("Rahul Mehta", detail: "WhatsApp · chatted yesterday"), ChoiceOption("Rahul (Office)", detail: "Work email")])
-        default: panel.model.state = .idle(greeting: greeting(), recent: [RecentItem(glyph: "✉︎", text: "Emailed Q4 invoices to Rahul", time: "11:48"), RecentItem(glyph: "⌘", text: "Started dev mode for nument", time: "10:02")], suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"], openLoops: ["Rahul — invoices, due Monday"])
+        default: panel.model.state = .idle(greeting: greeting(), recent: [RecentItem(glyph: "✉︎", text: "Emailed Q4 invoices to Rahul", time: "11:48"), RecentItem(glyph: "⌘", text: "Started dev mode for nument", time: "10:02")], suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"], openLoops: ["Rahul, invoices, due Monday"])
         }
         panel.show()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { panel.reposition() }
