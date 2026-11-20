@@ -125,13 +125,28 @@ final class VoiceCoordinator {
             let player = await SpeechPlayer(engine: engine)
             let debugMute = ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1"
             if debugMute { Task { @AudioActor in player.volume = 0 } }
-            let tts = AppleSpeechEngine()
+            let tts = RoutedSpeechEngine()
             let queue = SpeechQueue(engine: tts, output: await SpeechPlayerOutput(player: player),
-                                    configuration: SpeechQueueConfiguration(settings: settings))
+                                    configuration: Self.speechConfiguration(settings))
             self?.speech = queue
             if debugMute { Task { for await e in queue.events { print("TTS", e); fflush(stdout) } } }
-            if let v = await queue.voice(for: .english) { await tts.prewarm(voice: v.id) }
+            let voice = Self.speechConfiguration(settings).englishVoice ?? PhononSpeechEngine.defaultVoice
+            await tts.prewarm(voice: voice)
         }
+    }
+
+    /// Settings → queue config. Phonon Juniper is the default for English and Roman Hinglish when installed.
+    static func speechConfiguration(_ s: SettingsSnapshot) -> SpeechQueueConfiguration {
+        var c = SpeechQueueConfiguration(settings: s)
+        // Robotic legacy Apple voices (Eloquence/MacinTalk) picked before the voice library existed: use the default.
+        let robotic = { (v: VoiceID?) in v.map { $0.rawValue.lowercased().contains("eloquence") || $0.rawValue.contains("com.apple.speech.synthesis.voice.") } ?? false }
+        if robotic(c.englishVoice) { c.englishVoice = nil }
+        if robotic(c.hinglishVoice) { c.hinglishVoice = nil }
+        if PhononSpeechEngine.isInstalled {
+            if c.englishVoice == nil { c.englishVoice = PhononSpeechEngine.defaultVoice }
+            if c.hinglishVoice == nil { c.hinglishVoice = PhononSpeechEngine.defaultVoice }
+        }
+        return c
     }
 
     /// Rough language mirror for the voice: Roman Hinglish markers or Devanagari in what the owner said.
@@ -340,7 +355,7 @@ final class VoiceCoordinator {
 
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
-        if let speech { Task { await speech.update(settings: snapshot) } }
+        if let speech { let c = Self.speechConfiguration(snapshot); Task { await speech.update(configuration: c) } }
         let wake = snapshot.wakeHeyEnabled || snapshot.wakePlainEnabled
         if wake != wakeEnabled {
             wakeEnabled = wake

@@ -1,5 +1,5 @@
 {
-  "originHash" : "b7e1a8a02c8880ab20a9dcb031d572989c0d527a37888524d1d704c49d476226",
+  "originHash" : "8e5f3c8d5a05b1e54ab9aacdfb37b69f9e629d190f10611eb7f31d4f40ad4d00",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -35,6 +35,15 @@
       "state" : {
         "revision" : "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
         "version" : "1.1.1"
+      }
+    },
+    {
+      "identity" : "xn-ptts",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gradium-ai/xn-ptts.git",
+      "state" : {
+        "revision" : "5f9522b3e245846d312caaeb460d3dcae5d1a991",
+        "version" : "0.7.1"
       }
     },
     {

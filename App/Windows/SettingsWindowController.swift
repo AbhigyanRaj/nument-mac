@@ -70,17 +70,19 @@ final class SettingsWindowController {
 
     /// Installed voices, best first (re-read on every open so new downloads show up).
     func refreshVoices() {
-        let picker = VoicePicker(voices: AppleSpeechEngine.installedVoices())
-        func choices(_ list: [VoiceInfo]) -> [VoiceChoice] {
-            list.map { v in
-                let region = Locale(identifier: "en").localizedString(forRegionCode: v.language.split(separator: "-").last.map(String.init) ?? "") ?? v.language
-                return VoiceChoice(id: v.id.rawValue, name: v.name, detail: "\(v.quality.label) · \(region)")
+        // Phonon voices first (natural, instant), then Apple's better voices; robotic legacy ones are hidden.
+        let phonon = PhononSpeechEngine().availableVoices()
+        let apple = VoicePicker(voices: AppleSpeechEngine.installedVoices().filter { !$0.isLowFidelity && !$0.isNovelty })
+        func choice(_ v: VoiceInfo) -> VoiceChoice {
+            if v.id.rawValue.hasPrefix("phonon:") {
+                return VoiceChoice(id: v.id.rawValue, name: v.name, detail: v.id == PhononSpeechEngine.defaultVoice ? "Natural · default" : "Natural")
             }
+            let region = Locale(identifier: "en").localizedString(forRegionCode: v.language.split(separator: "-").last.map(String.init) ?? "") ?? v.language
+            return VoiceChoice(id: v.id.rawValue, name: v.name, detail: "Apple \(v.quality.label) · \(region)")
         }
-        let english = picker.ranked(for: .english), hinglish = picker.ranked(for: .hinglish)
-        model.englishVoices = choices(english)
-        model.hinglishVoices = choices(hinglish)
-        model.hasNaturalVoice = english.contains { $0.quality >= .enhanced }
+        model.englishVoices = (phonon + apple.ranked(for: .english)).map(choice)
+        model.hinglishVoices = (phonon + apple.ranked(for: .hinglish)).map(choice)
+        model.hasNaturalVoice = !phonon.isEmpty || apple.ranked(for: .english).contains { $0.quality >= .enhanced }
     }
 
     private func save(_ m: SettingsModel) {

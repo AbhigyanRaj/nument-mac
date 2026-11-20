@@ -23,6 +23,8 @@ let package = Package(
         .package(url: "https://github.com/jpsim/Yams", from: "5.1.0"),
         .package(url: "https://github.com/apple/swift-collections", from: "1.1.0"),
         .package(url: "https://github.com/apple/swift-algorithms", from: "1.2.0"),
+        // Phonon TTS (MIT/Apache-2.0): Core ML on the Neural Engine, prebuilt core pinned by checksum.
+        .package(url: "https://github.com/gradium-ai/xn-ptts.git", exact: "0.7.1"),
     ],
     targets: [
         lib("OmiFoundation"),
@@ -36,7 +38,7 @@ let package = Package(
         // transcribe.cpp C API (vendored header + dlopen shim; the dylib comes from Scripts/build-qwen-asr.sh).
         .target(name: "CTranscribe"),
         lib("OmiASR", ["OmiAudio", "OmiLLM", "CTranscribe"]),
-        lib("OmiTTS", ["OmiFoundation", "OmiAudio"]),
+        lib("OmiTTS", ["OmiFoundation", "OmiAudio", .product(name: "ptts", package: "xn-ptts")]),
         lib("OmiPrivacy", ["OmiFoundation", "OmiStore"]),
         lib("OmiMemory", ["OmiStore", "OmiLLM", "OmiPrivacy"]),
         lib("OmiResolve", ["OmiStore", .product(name: "Algorithms", package: "swift-algorithms")]),
