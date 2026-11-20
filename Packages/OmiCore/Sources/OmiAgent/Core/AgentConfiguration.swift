@@ -109,16 +109,16 @@ enum AgentCopy {
         pick(l, "That one needs Touch ID, so I didn't do it.", "Iske liye Touch ID chahiye, toh nahi kiya.")
     }
     static func loop(_ l: TurnLanguage) -> String {
-        pick(l, "I'm going in circles. Want me to try another way?", "Main ghoom raha hoon. Kuch aur try karoon?")
+        pick(l, "I'm going in circles. Want me to try another way?", "Baat ghoom ke wahin aa rahi hai. Kuch aur try karein?")
     }
     static func stepLimit(_ l: TurnLanguage) -> String {
-        pick(l, "This is taking too many steps, so I paused. Keep going?", "Bahut steps ho gaye, toh ruk gaya. Aage karoon?")
+        pick(l, "This is taking too many steps, so I paused. Keep going?", "Bahut steps ho gaye, isliye roka hai. Aage badhein?")
     }
     static func costLimit(_ l: TurnLanguage) -> String {
-        pick(l, "This is getting expensive, so I paused. Keep going?", "Yeh mehenga ho raha hai, toh ruk gaya. Aage karoon?")
+        pick(l, "This is getting expensive, so I paused. Keep going?", "Yeh mehenga ho raha hai, isliye roka hai. Aage badhein?")
     }
     static func timeLimit(_ l: TurnLanguage) -> String {
-        pick(l, "This took too long, so I stopped. Try again?", "Bahut time lag gaya, toh rok diya. Phir se try karoon?")
+        pick(l, "This took too long, so I stopped. Try again?", "Bahut time lag gaya, isliye roka. Phir se try karein?")
     }
     static func nothingToUndo(_ l: TurnLanguage) -> String { pick(l, "Nothing to undo.", "Undo karne ko kuch nahi hai.") }
     static func undoFailed(_ l: TurnLanguage) -> String {
@@ -129,7 +129,7 @@ enum AgentCopy {
         switch l {
         case .english: return "I can't \(f) yet." + (closest.map { " I can \($0.trimmingCharacters(in: CharacterSet(charactersIn: " ."))) instead." } ?? "")
         case .hinglish, .hindi:
-            return "Yeh abhi nahi kar sakta: \(f)." + (closest.map { " Uski jagah \($0) kar sakta hoon." } ?? "")
+            return "Yeh abhi nahi ho paayega: \(f)." + (closest.map { " Uski jagah \($0) ho sakta hai." } ?? "")
         }
     }
     static func nudge(_ text: String, _ l: TurnLanguage) -> String {
