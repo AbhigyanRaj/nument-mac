@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bridge: BridgeServer?
     private var panel: PanelController?
     private let gestures = GestureTap()
+    private lazy var settingsStore = SettingsStore()
+    private lazy var settingsWindow = SettingsWindowController(store: settingsStore)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -27,11 +29,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"],
                                   openLoops: [])
         panel.model.onCancel = { [weak panel] in panel?.hide() }
+        panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
         self.panel = panel
 
         startBridge()
         startGestures()
-        if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] { showDemo(demo) }
+        if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] {
+            if demo == "settings" { settingsWindow.show() } else { showDemo(demo) }
+        }
     }
 
     // MARK: menu bar
@@ -40,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
             menu.addItem(withTitle: "Talk to Omi  (tap ⌃)", action: #selector(talk), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem?.menu = menu
@@ -51,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func talk() { showListening() }
+    @objc private func openSettings() { settingsWindow.show() }
 
     // MARK: gestures (Control tap = Omi, double tap = dictation)
 
@@ -103,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func greeting() -> String {
         let h = Calendar.current.component(.hour, from: Date())
         let part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
-        let name = UserDefaults(suiteName: "com.voicely.omi")?.string(forKey: "owner.name") ?? ""
+        let name = settingsStore.snapshot.ownerName
         return name.isEmpty ? "\(part)." : "\(part), \(name)."
     }
 
