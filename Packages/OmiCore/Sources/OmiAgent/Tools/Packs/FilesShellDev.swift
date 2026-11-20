@@ -17,7 +17,9 @@ enum FilesPack {
     }
 
     static let find = ToolDefinition(
-        name: "files.find", description: "Find files with Spotlight by name or content, optionally by kind and date.",
+        name: "files.find",
+        description: "Find files with Spotlight by name or content, optionally by kind and date. Every word must match, so use "
+            + "one or two distinctive words ('invoice', 'resume'); if nothing comes back, retry with fewer words before giving up.",
         schema: .object([
             .init("query", .string(description: "Words in the file name or content")),
             .init("kind", .string(enumValues: ["pdf", "image", "document", "folder", "app", "video", "audio"]), required: false),
@@ -35,7 +37,7 @@ enum FilesPack {
     }
 
     static let move = ToolDefinition(
-        name: "files.move", description: "Move files into a folder (created if needed). Undo moves them back.",
+        name: "files.move", description: "Move files or folders into a folder (created if needed). Undo moves them back.",
         schema: .object([
             .init("paths", .array(items: .string(), minItems: 1)), .init("to_folder", .string(description: "Absolute path")),
         ]),
@@ -61,7 +63,7 @@ enum FilesPack {
     }
 
     static let trash = ToolDefinition(
-        name: "files.trash", description: "Move files to the Trash (asks first; can be put back).",
+        name: "files.trash", description: "Move files or folders to the Trash (asks first; can be put back).",
         schema: .object([.init("paths", .array(items: .string(), minItems: 1))]), risk: .risky, timeout: .seconds(30),
         pack: .files,
         dynamicRisk: { args in
@@ -97,7 +99,8 @@ enum ShellPack {
             + "anything that changes things asks first.",
         schema: .object([
             .init("command", .string()),
-            .init("cwd", .string(description: "Working directory"), required: false),
+            .init("cwd", .string(description: "Working directory: an absolute path or one of the owner's project names, e.g. 'voicely-omi'"),
+                  required: false),
             .init("timeout_seconds", .integer(minimum: 1, maximum: 600), required: false),
         ]),
         risk: .safe, timeout: .seconds(620), pack: .shell, sideEffects: true, outputClass: .c1, untrustedOutput: true,
@@ -110,7 +113,8 @@ enum ShellPack {
         let command = try ToolKit.required(args, "command")
         if CommandRisk.classify(command) == .refused { return .fail(OmiError.Code.shellRefused.userMessage()) }
         let seconds = args.int("timeout_seconds") ?? 60
-        let out = await ctx.services.shell.run(command, cwd: args.string("cwd"), timeout: .seconds(seconds))
+        let cwd = await ProjectDiscovery.directory(args.string("cwd"), ctx)
+        let out = await ctx.services.shell.run(command, cwd: cwd, timeout: .seconds(seconds))
         let data: BridgeJSON = [
             "exit_code": .number(Double(out.exitCode)), "stdout": .string(String(out.stdout.suffix(4_000))),
             "stderr": .string(String(out.stderr.suffix(1_000))), "timed_out": .bool(out.timedOut),
@@ -124,6 +128,47 @@ enum ShellPack {
 }
 
 /// Claude Code hand-off (Step 17.6).
+/// The owner's code projects: folders with a repo or package manifest under the usual roots (Desktop, Developer, …).
+public enum ProjectDiscovery {
+    static let roots = ["Desktop", "Developer", "Projects", "projects", "code", "Code", "src", "dev", "repos", "GitHub",
+                        "Documents/GitHub", "Documents/Projects"]
+    static let markers = [".git", "Package.swift", "package.json", "pyproject.toml", "Cargo.toml", "go.mod"]
+
+    public static func scan(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ProjectCandidate] {
+        let fm = FileManager.default
+        var out: [ProjectCandidate] = []
+        for root in roots {
+            let dir = home.appendingPathComponent(root)
+            let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+            for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                if markers.contains(where: { fm.fileExists(atPath: item.appendingPathComponent($0).path) }) {
+                    out.append(ProjectCandidate(id: item.path, name: item.lastPathComponent, path: item.path))
+                }
+            }
+        }
+        return out
+    }
+
+    private static let cache = Mutex<(at: Date, resolver: ProjectResolver)?>(nil)
+
+    /// Scanned lazily on first use, rescanned after 10 minutes (the default `ToolServices.projects`).
+    public static let cached: @Sendable () async -> ProjectResolver? = {
+        if let hit = cache.withLock({ $0 }), Date().timeIntervalSince(hit.at) < 600 { return hit.resolver }
+        let resolver = ProjectResolver(projects: scan())
+        cache.withLock { $0 = (Date(), resolver) }
+        return resolver
+    }
+
+    /// An absolute path stays; a project name ("omi", "nument backend") becomes its folder.
+    static func directory(_ raw: String?, _ ctx: ToolContext) async -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
+        let expanded = (raw as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return expanded }
+        if let resolver = await ctx.services.projects?(), case .pick(let s) = resolver.resolve(raw) { return s.candidate.path }
+        return raw
+    }
+}
+
 enum DevPack {
     static let all: [ToolDefinition] = [claudeCode]
 

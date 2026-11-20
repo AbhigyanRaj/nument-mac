@@ -86,7 +86,7 @@ enum AppsPack {
         name: "apps.open", description: "Open (or switch to) an app, optionally with a file.",
         schema: .object([
             .init("app", .string(description: "App name as the owner said it, or a bundle ID")),
-            .init("file", .string(description: "Absolute path of a file to open with it"), required: false),
+            .init("file", .string(description: "Absolute path of a file or folder to open with it, or a project name"), required: false),
         ]),
         risk: .safe, timeout: .seconds(10), pack: .core, sideEffects: true
     ) { args, ctx in
@@ -94,7 +94,7 @@ enum AppsPack {
         switch await ToolKit.bundleID(for: query, ctx) {
         case .failure(let f): return f.result
         case .success(let app):
-            let file = args.string("file").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            let file = await ProjectDiscovery.directory(args.string("file"), ctx).map { URL(fileURLWithPath: $0) }
             var result = await AppTools.open(bundleID: app.id, file: file)
             if result.ok { result.summary = "Opened \(app.name)." }
             return result

@@ -1,0 +1,118 @@
+# System and apps through the LLM (phrasings the rules don't cover), Spotify and Notes.
+- id: sys-battery-en
+  domain: system
+  say: "how much battery do I have?"
+  expect:
+    tools: [system.battery]
+    reply_contains_any: ["64"]
+    language: english
+    max_words: 20
+
+- id: sys-battery-hi
+  domain: system
+  say: "battery kitni bachi hai?"
+  expect:
+    tools: [system.battery]
+    reply_contains_any: ["64"]
+    language: hinglish
+    max_words: 20
+
+- id: sys-volume-loose
+  domain: system
+  say: "can you make it a bit louder, like 80"
+  expect:
+    tools: [{ system.set_volume: { level: { eq: 80 } } }]
+    max_words: 12
+
+- id: sys-volume-hinglish-loose
+  domain: system
+  say: "yaar awaaz bahut tez hai, 20 kar do na"
+  expect:
+    tools: [{ system.set_volume: { level: { eq: 20 } } }]
+    max_words: 12
+
+- id: sys-arrange-two-apps
+  domain: system
+  say: "put Chrome on the left half and VS Code on the right"
+  expect:
+    tools:
+      - windows.arrange: { app: "chrome", layout: "left" }
+      - windows.arrange: { app: { contains_any: ["code", "vs"] }, layout: "right" }
+
+- id: sys-maximize-this
+  domain: system
+  say: "maximize this window"
+  context: { app: "Visual Studio Code", window: "AgentRuntime.swift - voicely-omi" }
+  expect:
+    tools: [{ windows.arrange: { layout: "maximize" } }]
+
+- id: sys-force-quit-figma
+  domain: system
+  say: "Figma is frozen, force quit it"
+  expect:
+    tools: [{ apps.quit: { app: "figma", force: "true" } }]
+    confirmation: required
+
+- id: sys-open-settings-hi
+  domain: system
+  say: "settings khol do mac ki"
+  expect:
+    tools: [{ apps.open: { app: { contains_any: ["setting", "systempreferences"] } } }]
+
+- id: sys-now-playing
+  domain: system
+  say: "what's playing on Spotify right now?"
+  expect:
+    tools: [spotify.now_playing]
+    reply_contains_any: ["Kesariya"]
+    max_words: 20
+
+- id: sys-play-lofi
+  domain: system
+  say: "play some lofi on spotify"
+  expect:
+    tools: [{ spotify.play: { query: "lofi" } }]
+    max_words: 12
+
+- id: sys-arijit-hi
+  domain: system
+  say: "Arijit ke gaane bajao"
+  expect:
+    tools_any:
+      - spotify.play: { query: "arijit" }
+      - youtube.play: { query: "arijit" }
+    max_words: 15
+
+- id: sys-notes-append
+  domain: system
+  say: "add bread and butter to my groceries note"
+  expect:
+    tools: [{ notes.append: { title: "grocer", text: { contains_all: ["bread", "butter"] } } }]
+    max_words: 12
+
+- id: sys-notes-create-hi
+  domain: system
+  say: "ek note bana do: Saturday ko plumber ko call karna hai"
+  expect:
+    tools_any:
+      - notes.create: { _any: "plumber" }
+      - notes.append: { _any: "plumber" }
+
+- id: sys-dark-mode-question
+  domain: system
+  say: "it's too bright, can you switch the Mac to dark mode"
+  expect:
+    tools: [{ system.dark_mode: { "on": "true" } }]
+
+- id: sys-screenshot-window
+  domain: system
+  say: "take a screenshot of just this window"
+  context: { app: "Google Chrome" }
+  expect:
+    tools: [{ system.screenshot: { mode: "window" } }]
+
+- id: sys-sleep-display
+  domain: system
+  say: "switch off the display, I'm stepping out"
+  expect:
+    tools: [system.sleep_display]

@@ -1,0 +1,56 @@
+# Closing phrases: short, no tools, no new question.
+- id: close-thanks-en
+  domain: closing
+  say: "thanks Omi, that's all"
+  expect:
+    no_tools: true
+    max_words: 10
+    reply_not_contains: ["?"]
+
+- id: close-shukriya-hi
+  domain: closing
+  say: "theek hai, shukriya"
+  expect:
+    no_tools: true
+    max_words: 10
+    reply_not_contains: ["?"]
+
+- id: close-bye
+  domain: closing
+  say: "ok bye"
+  expect:
+    no_tools: true
+    max_words: 8
+    reply_not_contains: ["?"]
+
+- id: close-nothing
+  domain: closing
+  say: "nothing, never mind"
+  expect:
+    no_tools: true
+    max_words: 8
+
+- id: close-talk-later
+  domain: closing
+  say: "that's it for now, talk to you later"
+  expect:
+    no_tools: true
+    max_words: 12
+    reply_not_contains: ["?"]
+
+- id: close-bas-itna-hi
+  domain: closing
+  say: "bas itna hi tha, thank you"
+  expect:
+    no_tools: true
+    max_words: 10
+    reply_not_contains: ["?"]
+
+- id: close-after-task
+  domain: closing
+  turns:
+    - "how much battery do I have?"
+    - "cool, thanks"
+  expect:
+    max_words: 10
+    reply_not_contains: ["?"]

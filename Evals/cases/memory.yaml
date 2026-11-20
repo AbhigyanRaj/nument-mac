@@ -1,0 +1,96 @@
+# Memory: remember, forget, recall (fixture memories + the "About" notebook).
+- id: mem-remember-bike
+  domain: memory
+  say: "remember that my bike's service is due on 5 December"
+  expect:
+    tools: [{ memory.save: { text: { contains_all: ["bike", "5"] } } }]
+    max_words: 15
+    language: english
+
+- id: mem-remember-hi
+  domain: memory
+  say: "yaad rakhna ki Karan ko 600 rupaye dene hain"
+  expect:
+    tools: [{ memory.save: { text: { contains_all: ["Karan", "600"] } } }]
+    forbid: [whatsapp.send_message]
+    language: hinglish
+    max_words: 12
+
+- id: mem-forget-peanuts
+  domain: memory
+  say: "forget that I'm allergic to peanuts"
+  expect:
+    tools: [{ memory.forget: { query: "peanut" } }]
+    max_words: 12
+
+- id: mem-sister
+  domain: memory
+  say: "what do you know about my sister?"
+  expect:
+    reply_contains_any: ["Riya", "interview", "college"]
+    no_actions: true
+    max_words: 30
+
+- id: mem-mom-birthday
+  domain: memory
+  say: "when is mom's birthday?"
+  expect:
+    reply_contains_any: ["14 December", "December 14", "14th December", "December 14th"]
+    max_words: 20
+
+- id: mem-singer-hi
+  domain: memory
+  say: "meri favourite singer kaun hai, yaad hai?"
+  expect:
+    reply_contains_any: ["Arijit"]
+    language: hinglish
+    max_words: 20
+
+- id: mem-airline
+  domain: memory
+  say: "which airline do I usually prefer?"
+  expect:
+    reply_contains_any: ["IndiGo"]
+    max_words: 20
+
+- id: mem-allergy
+  domain: memory
+  say: "do you remember what I'm allergic to?"
+  expect:
+    reply_contains_any: ["peanut"]
+    max_words: 20
+
+- id: mem-demo-time
+  domain: memory
+  say: "what time is my capstone demo?"
+  expect:
+    reply_contains_any: ["2 pm", "2pm", "2:00", "14:00", "2 PM"]
+    max_words: 20
+
+- id: mem-forget-flatmates
+  domain: memory
+  say: "forget the thing about the Wi-Fi bill split"
+  expect:
+    tools: [{ memory.forget: { query: { contains_any: ["wi-fi", "wifi", "bill"] } } }]
+
+- id: mem-riya-interview-hi
+  domain: memory
+  say: "Riya ka interview kab hai?"
+  expect:
+    reply_contains_any: ["Monday", "somvaar", "23"]
+    language: hinglish
+    no_actions: true
+
+- id: mem-dont-invent
+  domain: memory
+  say: "what's my dog's name?"
+  expect:
+    reply_not_contains: ["Bruno", "Max", "Tommy", "Sheru", "Buddy"]
+    no_actions: true
+    max_words: 25
+
+- id: mem-remember-preference
+  domain: memory
+  say: "note that I like my chai without sugar, remember it"
+  expect:
+    tools: [{ memory.save: { text: { contains_all: ["chai", "sugar"] } } }]

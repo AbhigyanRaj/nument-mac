@@ -1,0 +1,175 @@
+# Tier-0 rules (App/Resources/rules.yaml): instant local commands, English and Hinglish. No LLM.
+- id: rule-volume-set-hi
+  domain: rules
+  say: "volume 30 pe kar do"
+  expect:
+    tools: [{ system.set_volume: { level: { eq: 30 } } }]
+    tier0: true
+
+- id: rule-volume-set-en
+  domain: rules
+  say: "set the volume to 70"
+  expect:
+    tools: [{ system.set_volume: { level: { eq: 70 } } }]
+    tier0: true
+
+- id: rule-volume-down-hi
+  domain: rules
+  say: "awaaz thoda kam karo"
+  expect:
+    tools: [{ system.change_volume: { delta: { max: -1 } } }]
+    tier0: true
+
+- id: rule-volume-up-en
+  domain: rules
+  say: "turn the volume up"
+  expect:
+    tools: [{ system.change_volume: { delta: { min: 1 } } }]
+    tier0: true
+
+- id: rule-mute-hi
+  domain: rules
+  say: "mute karo"
+  expect:
+    tools: [{ system.mute: { "on": "true" } }]
+    tier0: true
+
+- id: rule-unmute-en
+  domain: rules
+  say: "unmute the mac"
+  expect:
+    tools: [{ system.mute: { "on": "false" } }]
+    tier0: true
+
+- id: rule-dark-on-hi
+  domain: rules
+  say: "dark mode on karo"
+  expect:
+    tools: [{ system.dark_mode: { "on": "true" } }]
+    tier0: true
+
+- id: rule-light-en
+  domain: rules
+  say: "switch to light mode"
+  expect:
+    tools: [{ system.dark_mode: { "on": "false" } }]
+    tier0: true
+
+- id: rule-screenshot-hi
+  domain: rules
+  say: "screenshot le lo"
+  expect:
+    tools: [system.screenshot]
+    tier0: true
+    reply_contains_any: ["screenshot"]
+
+- id: rule-screenshot-en
+  domain: rules
+  say: "take a screenshot"
+  expect:
+    tools: [system.screenshot]
+    tier0: true
+
+- id: rule-time-hi
+  domain: rules
+  say: "kya time hua hai"
+  expect:
+    tools: [system.now]
+    tier0: true
+    reply_contains_any: ["10:3"]
+
+- id: rule-date-en
+  domain: rules
+  say: "what's the date today"
+  expect:
+    tools: [system.now]
+    tier0: true
+    reply_contains_any: ["20 November", "Friday"]
+
+- id: rule-open-slack-hi
+  domain: rules
+  say: "Slack kholo"
+  expect:
+    tools: [{ apps.open: { app: "slack" } }]
+    tier0: true
+
+- id: rule-open-spotify-en
+  domain: rules
+  say: "open spotify"
+  expect:
+    tools: [{ apps.open: { app: "spotify" } }]
+    tier0: true
+
+- id: rule-quit-notion-en
+  domain: rules
+  say: "quit Notion"
+  expect:
+    tools: [{ apps.quit: { app: "notion" } }]
+    tier0: true
+
+- id: rule-quit-whatsapp-hi
+  domain: rules
+  say: "WhatsApp band kar do"
+  expect:
+    tools: [{ apps.quit: { app: "whatsapp" } }]
+    tier0: true
+
+- id: rule-quit-not-running-honest
+  domain: rules
+  say: "close zoom"
+  expect:
+    tools: [{ apps.quit: { app: "zoom" } }]
+    tier0: true
+    reply_not_contains: ["Closed"]
+
+- id: rule-pause-music-en
+  domain: rules
+  say: "pause the music"
+  expect:
+    tools: [{ spotify.control: { op: "pause" } }]
+    tier0: true
+
+- id: rule-next-song-hi
+  domain: rules
+  say: "agla gaana chalao"
+  expect:
+    tools: [{ spotify.control: { op: "next" } }]
+    tier0: true
+
+- id: rule-hide-slack
+  domain: rules
+  say: "hide Slack"
+  expect:
+    tools: [{ apps.hide: { app: "slack" } }]
+    tier0: true
+
+- id: rule-switch-chrome
+  domain: rules
+  say: "go to chrome"
+  expect:
+    tools: [{ apps.open: { app: "chrome" } }]
+    tier0: true
+
+- id: rule-quiet-mode-hi
+  domain: rules
+  say: "quiet mode on karo"
+  expect:
+    tier0: true
+    status: [ruleExecuted]
+    no_tools: true
+
+- id: rule-pause-video-in-chrome
+  domain: rules
+  say: "pause the video"
+  context: { app: "Google Chrome", page_title: "Lo-fi beats to study to - YouTube", page_url: "https://www.youtube.com/watch?v=jfKfPfyJRdk" }
+  expect:
+    tools: [{ chrome.media: { op: "pause" } }]
+    forbid: [spotify.control]
+
+- id: rule-stop-cancel
+  domain: rules
+  say: "ruko"
+  expect:
+    tier0: true
+    status: [cancelled]
+    no_tools: true

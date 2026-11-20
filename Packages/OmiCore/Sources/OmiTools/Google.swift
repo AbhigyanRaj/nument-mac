@@ -149,7 +149,13 @@ public struct GmailClient: Sendable {
     let account: String
     public init(auth: GoogleAuth, account: String) { self.auth = auth; self.account = account }
 
-    public struct Message: Sendable, Equatable { public var id, threadID, from, subject, snippet, date: String; public var unread: Bool }
+    public struct Message: Sendable, Equatable {
+        public var id, threadID, from, subject, snippet, date: String; public var unread: Bool
+        public init(id: String, threadID: String, from: String, subject: String, snippet: String, date: String, unread: Bool) {
+            self.id = id; self.threadID = threadID; self.from = from; self.subject = subject; self.snippet = snippet
+            self.date = date; self.unread = unread
+        }
+    }
 
     func get(_ path: String, query: [URLQueryItem] = []) async throws -> JSONValue {
         var c = URLComponents(string: "https://gmail.googleapis.com/gmail/v1/users/me/\(path)")!
@@ -221,7 +227,12 @@ public struct CalendarClient: Sendable {
     let account: String
     public init(auth: GoogleAuth, account: String) { self.auth = auth; self.account = account }
 
-    public struct Event: Sendable, Equatable { public var id, title: String; public var start, end: Date?; public var allDay: Bool; public var meetLink: String? }
+    public struct Event: Sendable, Equatable {
+        public var id, title: String; public var start, end: Date?; public var allDay: Bool; public var meetLink: String?
+        public init(id: String, title: String, start: Date?, end: Date?, allDay: Bool = false, meetLink: String? = nil) {
+            self.id = id; self.title = title; self.start = start; self.end = end; self.allDay = allDay; self.meetLink = meetLink
+        }
+    }
 
     public func agenda(from: Date, to: Date, calendar: String = "primary") async throws -> [Event] {
         let iso = ISO8601DateFormatter()

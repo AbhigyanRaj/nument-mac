@@ -63,9 +63,19 @@ public struct PreviewText: Sendable, Equatable {
     }
 }
 
+/// What a precheck decided before the confirmation card.
+public enum PrecheckResult: Sendable {
+    /// Go ahead (arguments may be normalized, e.g. "maa" → "Mom ❤️", so the card shows the real target).
+    case proceed(ToolArguments)
+    /// Don't ask the owner; return this to the model (unknown or ambiguous recipient).
+    case fail(ToolResult)
+}
+
 /// One tool the agent can call: spec for the model + executor + policy (Step 13 / Appendix A).
 public struct ToolDefinition: Sendable {
     public typealias Executor = @Sendable (ToolArguments, ToolContext) async throws -> ToolResult
+    /// Read-only check that runs before the confirmation card (never changes anything outside Omi).
+    public typealias Precheck = @Sendable (ToolArguments, ToolContext) async -> PrecheckResult
 
     public let name: String
     public let description: String
@@ -84,13 +94,14 @@ public struct ToolDefinition: Sendable {
     public let untrustedOutput: Bool
     public let dynamicRisk: (@Sendable (ToolArguments) -> DynamicRisk?)?
     public let preview: (@Sendable (ToolArguments) -> PreviewText)?
+    public let precheck: Precheck?
     public let execute: Executor
 
     public init(
         name: String, description: String, schema: JSONSchema, risk: OmiLLM.RiskLevel, timeout: Duration = .seconds(20),
         pack: ToolPack, sideEffects: Bool? = nil, sendsContent: Bool = false, outputClass: DataClass = .c0,
         untrustedOutput: Bool = false, dynamicRisk: (@Sendable (ToolArguments) -> DynamicRisk?)? = nil,
-        preview: (@Sendable (ToolArguments) -> PreviewText)? = nil, execute: @escaping Executor
+        preview: (@Sendable (ToolArguments) -> PreviewText)? = nil, precheck: Precheck? = nil, execute: @escaping Executor
     ) {
         self.name = name
         self.description = description
@@ -104,6 +115,7 @@ public struct ToolDefinition: Sendable {
         self.untrustedOutput = untrustedOutput
         self.dynamicRisk = dynamicRisk
         self.preview = preview
+        self.precheck = precheck
         self.execute = execute
     }
 
@@ -199,7 +211,7 @@ public struct ToolServices: Sendable {
     public var meetings: MeetingStore?
 
     public init(
-        apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = nil,
+        apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
         people: PersonResolutionService? = nil, gmail: (@Sendable () async -> (any MailService)?)? = nil,
         calendar: (@Sendable () async -> (any CalendarService)?)? = nil, shell: any ShellExecuting = LoginShellExecutor(),
         claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,

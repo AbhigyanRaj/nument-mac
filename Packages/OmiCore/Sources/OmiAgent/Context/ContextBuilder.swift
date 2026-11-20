@@ -54,14 +54,21 @@ public enum TurnLanguage: String, Sendable, Equatable, Codable {
     public static func detect(_ text: String) -> TurnLanguage {
         if text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }
         let words = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
-        let markers: Set<String> = [
-            "karo", "kar", "kardo", "hai", "hain", "kya", "ko", "ka", "ki", "se", "mujhe", "mera", "meri", "bhej", "bhejo",
-            "kholo", "batao", "nahi", "haan", "aaj", "kal", "abhi", "yaar", "thoda", "wala", "wali", "kaise", "kaun", "kitna",
-            "chahiye", "dena", "dekho", "chalao", "lagao", "usko", "isko", "yeh", "woh", "bhi", "toh",
-        ]
-        return words.intersection(markers).count >= 2 || (words.count <= 3 && !words.intersection(markers).isEmpty)
-            ? .hinglish : .english
+        let hits = words.intersection(hinglishMarkers).count
+        return hits >= 2 || (words.count <= 4 && hits >= 1) ? .hinglish : .english
     }
+
+    /// Roman-script Hindi function words and common verbs (never English words: no "do", "to", "me", "the").
+    static let hinglishMarkers: Set<String> = [
+        "karo", "kar", "kardo", "karna", "karni", "karke", "hai", "hain", "tha", "thi", "hoon", "hu", "hun", "kya", "kyun", "ko", "ka",
+        "ki", "ke", "se", "mein", "pe", "par", "mujhe", "mera", "meri", "mere", "bhej", "bhejo", "bheja", "bhejna", "bhejdo",
+        "kholo", "khol", "batao", "bata", "nahi", "nahin", "haan", "aaj", "kal", "abhi", "yaar", "thoda", "thodi", "wala", "wali",
+        "wale", "kaise", "kaun", "kitna", "kitni", "kitne", "chahiye", "dena", "dedo", "dekho", "dekh", "chalao", "chala", "lagao",
+        "laga", "usko", "isko", "yeh", "woh", "bhi", "toh", "bolo", "bol", "kuch", "sab", "saare", "itna", "bas", "accha",
+        "achha", "theek", "kam", "zyada", "jaldi", "padho", "suno", "sunao", "dhoondo", "dhundo", "rakhi", "rakha", "rakhna",
+        "gaya", "gayi", "hua", "hui", "raha", "rahi", "aaya", "aayi", "bajao", "bachi", "bacha", "baje", "kab", "kahan", "apna",
+        "apni", "unka", "unki", "humne", "maine", "tum", "aap", "ekdum", "mast", "bahut",
+    ]
 
     var label: String {
         switch self {

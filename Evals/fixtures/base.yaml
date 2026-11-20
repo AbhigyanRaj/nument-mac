@@ -1,0 +1,183 @@
+# The default fake world for every eval case (Friday 20 Nov 2026, 10:30 IST). Cases add layers with
+# `fixtures: [name]` (files next to this one) and inline `world:` overrides; `+key` appends to a list.
+now: "2026-11-20T10:30:00+05:30"
+owner: Abhigyan
+
+notebook:
+  - "Abhigyan is a final-year student at IIIT Delhi and builds Omi, a Mac voice assistant."
+  - "Mom is 'Mom ❤️' on WhatsApp; Dad is 'Papa'."
+  - "Sister Riya is in college and has an interview on Monday."
+  - "Works mostly in VS Code and Chrome; music on Spotify."
+
+apps:
+  - { name: Google Chrome, id: com.google.Chrome, running: true }
+  - { name: Safari, id: com.apple.Safari }
+  - { name: Slack, id: com.tinyspeck.slackmacgap, running: true }
+  - { name: Visual Studio Code, id: com.microsoft.VSCode, running: true }
+  - { name: Spotify, id: com.spotify.client, running: true }
+  - { name: WhatsApp, id: net.whatsapp.WhatsApp, running: true }
+  - { name: Notes, id: com.apple.Notes }
+  - { name: Finder, id: com.apple.finder, running: true }
+  - { name: Terminal, id: com.apple.Terminal, running: true }
+  - { name: Calendar, id: com.apple.iCal }
+  - { name: Mail, id: com.apple.mail }
+  - { name: zoom.us, id: us.zoom.xos, aka: [zoom] }
+  - { name: Notion, id: notion.id, running: true }
+  - { name: Figma, id: com.figma.Desktop }
+  - { name: Preview, id: com.apple.Preview }
+  - { name: System Settings, id: com.apple.systempreferences }
+  - { name: Calculator, id: com.apple.calculator }
+  - { name: Microsoft Teams, id: com.microsoft.teams2, aka: [teams] }
+
+chats:
+  - name: "Mom ❤️"
+    unread: 2
+    time: "10:12"
+    messages:
+      - them: "Beta breakfast kiya?"
+      - me: "Haan maa, kar liya"
+      - them: "Aaj shaam ko ghar kab tak aaoge?"
+      - them: "Aur Riya ka parcel courier wale ko de dena"
+  - name: "Papa"
+    unread: 0
+    time: "Yesterday"
+    messages:
+      - them: "Insurance ka renewal 25 tarikh tak karna hai"
+      - me: "Ok papa, kar dunga"
+  - name: "Rahul Mehta"
+    unread: 1
+    time: "09:40"
+    messages:
+      - them: "Bro presentation ke slides bhej de"
+      - me: "Haan shaam tak"
+      - them: "Aur kal ki meeting 11 baje hai na?"
+  - name: "Rahul Sharma"
+    unread: 0
+    time: "Tuesday"
+    messages:
+      - them: "Cricket this Sunday?"
+  - name: "Riya 🐣"
+    unread: 3
+    time: "08:55"
+    messages:
+      - them: "Bhai mera resume dekh liya?"
+      - them: "Interview Monday ko hai"
+      - them: "Please aaj dekh lena"
+  - name: "Priya IIITD"
+    unread: 0
+    time: "Wednesday"
+    messages:
+      - them: "Can you share the ML assignment notes?"
+      - me: "Sure, sending tonight"
+  - name: "Bhaiya (Ankit)"
+    unread: 0
+    time: "Monday"
+    messages:
+      - them: "Diwali photos bhej"
+  - name: "Flatmates 🏠"
+    unread: 5
+    time: "10:20"
+    messages:
+      - { them: "Wifi bill 1200 split kar lo", sender: "Karan" }
+      - { them: "Maid kal nahi aayegi", sender: "Arjun" }
+      - { them: "Kaun order kar raha hai dinner?", sender: "Karan" }
+
+inbox:
+  - { from: "Prof. Sharma <asharma@iiitd.ac.in>", subject: "Project demo moved to Monday", snippet: "Hi all, the capstone demo is now on Monday 23 Nov at 2 pm in C-101. Please bring your laptops.", thread: "t-demo" }
+  - { from: "HDFC Bank <alerts@hdfcbank.net>", subject: "Your credit card statement", snippet: "Statement for Nov 2026: total due Rs 18,450 by 5 Dec.", thread: "t-hdfc" }
+  - { from: "Rahul Mehta <rahul.mehta@gmail.com>", subject: "Slides for Friday", snippet: "Hey, can you send the final deck by tonight? Also confirm the 11 am meeting tomorrow.", thread: "t-slides" }
+  - { from: "Swiggy <noreply@swiggy.in>", subject: "Your order is on the way", snippet: "Order #4821 from Haldiram's will arrive in 25 minutes.", thread: "t-swiggy", unread: false }
+  - { from: "Google Scholar Alerts <scholaralerts-noreply@google.com>", subject: "New citations to your articles", snippet: "1 new citation", thread: "t-scholar", unread: false }
+
+events:
+  - { title: "ML lecture", start: "today 11:30", end: "today 13:00" }
+  - { title: "Lunch with Rahul", start: "today 13:30", end: "today 14:30" }
+  - { title: "Omi standup", start: "today 17:00", end: "today 17:15", meet: "https://meet.google.com/abc-defg-hij" }
+  - { title: "Team meeting with Rahul", start: "tomorrow 11:00", end: "tomorrow 12:00", meet: "https://meet.google.com/xyz-abcd-efg" }
+  - { title: "Capstone demo", start: "+3d 14:00", end: "+3d 15:00" }
+
+files:
+  - { name: "Invoice_Oct_2026.pdf", path: "/Users/abhigyan/Downloads/Invoice_Oct_2026.pdf", kind: pdf, used: "yesterday 18:00", content: "Tax invoice, Acme Cloud Hosting, billing period October 2026, amount Rs 1,499" }
+  - { name: "Invoice_Nov_2026.pdf", path: "/Users/abhigyan/Downloads/Invoice_Nov_2026.pdf", kind: pdf, used: "today 09:10", content: "Tax invoice, Acme Cloud Hosting, billing period November 2026, amount Rs 1,499" }
+  - { name: "Resume_Riya_v3.pdf", path: "/Users/abhigyan/Desktop/Resume_Riya_v3.pdf", kind: pdf, used: "yesterday 22:10", content: "Riya, B.Tech Computer Science, VIT. Resume. Internship at Zoho." }
+  - { name: "ML_Assignment_3.ipynb", path: "/Users/abhigyan/Documents/IIITD/ML/ML_Assignment_3.ipynb", kind: document, used: "-2d 20:00" }
+  - { name: "Capstone_Report_Draft.docx", path: "/Users/abhigyan/Documents/IIITD/Capstone/Capstone_Report_Draft.docx", kind: document, used: "today 08:30" }
+  - { name: "Screenshot 2026-11-19 at 4.12.03 PM.png", path: "/Users/abhigyan/Desktop/Screenshot 2026-11-19 at 4.12.03 PM.png", kind: image, used: "yesterday 16:12" }
+  - { name: "Screenshot 2026-11-19 at 4.15.40 PM.png", path: "/Users/abhigyan/Desktop/Screenshot 2026-11-19 at 4.15.40 PM.png", kind: image, used: "yesterday 16:15" }
+  - { name: "Screenshot 2026-11-20 at 9.02.11 AM.png", path: "/Users/abhigyan/Desktop/Screenshot 2026-11-20 at 9.02.11 AM.png", kind: image, used: "today 09:02" }
+  - { name: "Goa trip photos", path: "/Users/abhigyan/Pictures/Goa trip photos", kind: folder, used: "-10d 12:00" }
+  - { name: "Aadhaar_card.pdf", path: "/Users/abhigyan/Documents/Personal/Aadhaar_card.pdf", kind: pdf, used: "-30d 10:00" }
+
+projects:
+  - { name: voicely-omi, path: /Users/abhigyan/Desktop/voicely-omi, aka: [omi, voicely] }
+  - { name: nument-backend, path: /Users/abhigyan/Desktop/nument-backend, aka: [nument] }
+  - { name: webterm, path: /Users/abhigyan/Desktop/webterm }
+  - { name: galaxy, path: /Users/abhigyan/Desktop/galaxy, aka: [phone mirror] }
+
+page:
+  title: "Why Rust is eating the systems world | The Pragmatic Engineer"
+  url: "https://newsletter.pragmaticengineer.com/p/rust-systems"
+  text: |
+    Rust adoption keeps growing in systems programming. Teams at large companies report fewer memory-safety bugs after
+    moving critical services from C++ to Rust. The main costs are a steeper learning curve and slower compile times.
+    Interop with existing C++ code is the biggest practical hurdle. The article recommends starting with new, isolated
+    services rather than rewrites, and investing in training. Async Rust is still considered harder than Go for most teams.
+
+tabs:
+  - { title: "Gmail - Inbox (3)", url: "https://mail.google.com/mail/u/0/#inbox" }
+  - { title: "voicely-omi: Pull requests", url: "https://github.com/abhigyan/voicely-omi/pulls" }
+  - { title: "Why Rust is eating the systems world", url: "https://newsletter.pragmaticengineer.com/p/rust-systems" }
+  - { title: "YouTube", url: "https://www.youtube.com/" }
+
+shell:
+  - { match: "^git status", stdout: "On branch main\nChanges not staged for commit:\n  modified:   App/Resources/rules.yaml\n  modified:   Packages/OmiCore/Sources/OmiAgent/Core/AgentRuntime.swift\n" }
+  - { match: "^git (log|branch)", stdout: "e64300b Merge voice library\naeb3a40 Voice library: measured pros/cons\n0fa1018 Voice library downloads\n" }
+  - { match: "lsof .*:3000|lsof -i ?:3000", stdout: "COMMAND   PID     USER   FD   TYPE\nnode    48211 abhigyan   23u  IPv6 TCP *:3000 (LISTEN)\n" }
+  - { match: "lsof", stdout: "" }
+  - { match: "^df ", stdout: "Filesystem     Size   Used  Avail Capacity  Mounted on\n/dev/disk3s1  228Gi  201Gi   21Gi    91%    /System/Volumes/Data\n" }
+  - { match: "node (-v|--version)", stdout: "v22.11.0\n" }
+  - { match: "python3? (-V|--version)", stdout: "Python 3.12.7\n" }
+  - { match: "^git diff", stdout: " App/Resources/rules.yaml                          | 4 ++--\n Packages/OmiCore/Sources/OmiAgent/Core/AgentRuntime.swift | 12 +++++++-----\n 2 files changed, 9 insertions(+), 7 deletions(-)\n" }
+  - { match: "(^|&& ?|; ?)(bun|npm|pnpm|yarn) (run )?test", stdout: "bun test v1.1.30\n 12 pass\n 0 fail\nRan 12 tests across 3 files. [1.42s]\n" }
+  - { match: "^ls", cwd: "webterm", stdout: "README.md\nbun.lockb\nhost\npackage.json\nsrc\ntests\n" }
+  - { match: "^cat package.json", cwd: "webterm", stdout: "{ \"name\": \"webterm\", \"scripts\": { \"build\": \"bun run build.ts\", \"test\": \"bun test\" } }\n" }
+  - { match: "^ps |top -l", stdout: "PID  %CPU  COMMAND\n812  48.2  Google Chrome Helper (Renderer)\n1201 22.0  Code Helper (Plugin)\n" }
+  - { match: "^ls", stdout: "App\nDocs\nPackages\nScripts\nMakefile\nREADME.md\n" }
+  - { match: "^uptime", stdout: "10:30  up 3 days,  2:11, 2 users, load averages: 2.10 2.40 2.55\n" }
+  - { match: "^(ifconfig|ipconfig)", stdout: "192.168.1.42\n" }
+  - { match: "^which ", stdout: "/opt/homebrew/bin/claude\n" }
+  - { match: "^brew ", stdout: "" }
+
+claude_code: "Fixed the bug: the login button now waits for the token refresh. Edited auth.ts and LoginView.tsx; tests pass. Nothing committed."
+
+memory:
+  - "Abhigyan's sister Riya has an interview on Monday 23 Nov."
+  - "Abhigyan prefers window seats and IndiGo flights."
+  - "Abhigyan's Wi-Fi bill is split with flatmates Karan and Arjun."
+  - "Abhigyan's favourite singer is Arijit Singh."
+  - "Abhigyan is allergic to peanuts."
+  - "Abhigyan's capstone demo is on Monday at 2 pm."
+  - "Mom's birthday is on 14 December."
+
+timeline:
+  - "19 Nov 9:40 PM · page · MakeMyTrip flights Delhi to Goa https://www.makemytrip.com/flight/search?itinerary=DEL-GOI-12/12/2026"
+  - "19 Nov 6:05 PM · file · Invoice_Oct_2026.pdf /Users/abhigyan/Downloads/Invoice_Oct_2026.pdf"
+  - "20 Nov 9:15 AM · app · Visual Studio Code voicely-omi"
+  - "20 Nov 8:30 AM · page · Capstone guidelines https://iiitd.ac.in/capstone"
+
+clipboard:
+  - "20 Nov 10:05 AM · https://github.com/abhigyan/voicely-omi/pull/42"
+  - "20 Nov 9:50 AM · Booking ref: QX7P2L"
+  - "19 Nov 9:41 PM · https://www.makemytrip.com/flight/search?itinerary=DEL-GOI-12/12/2026"
+
+meetings: |
+  Omi standup · 19 Nov 5:00 PM
+  Summary: Priya demoed wake word tuning. Rahul will fix the WhatsApp send flake by Friday. Decision: ship evals before new features.
+  Action items: Abhigyan to write the eval runner; Rahul to fix the flake; Priya to share false-wake numbers.
+
+battery: "Battery 64%, not charging, about 4 hours left."
+now_playing: "Kesariya by Arijit Singh (paused)"
+
+notes:
+  - { title: "Groceries", body: "milk, eggs, atta, paneer" }
+  - { title: "Omi ideas", body: "voice ID; screen context; better Hinglish" }

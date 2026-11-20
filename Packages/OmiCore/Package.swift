@@ -17,7 +17,7 @@ let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio"
 let package = Package(
     name: "OmiCore",
     platforms: [.macOS("26.0")],
-    products: modules.map { .library(name: $0, targets: [$0]) },
+    products: modules.map { .library(name: $0, targets: [$0]) } + [.executable(name: "omi-eval", targets: ["OmiEvalCLI"])],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
         .package(url: "https://github.com/jpsim/Yams", from: "5.1.0"),
@@ -54,6 +54,9 @@ let package = Package(
         lib("OmiTools", ["OmiAX", "OmiStore", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiLLM", "OmiInput", "OmiAudio", "OmiMemory", "OmiVAD"]),
         lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
-        lib("OmiEvalKit", ["OmiAgent", "Yams"]),
+        lib("OmiEvalKit", ["OmiAgent", "OmiLLM", "OmiTools", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiFoundation",
+                           "OmiSecrets", "Yams"]),
+        // `omi-eval`: the eval runner (implementation.md Step 30). Real agent + real LLM, dry-run world.
+        .executableTarget(name: "OmiEvalCLI", dependencies: ["OmiEvalKit"], path: "Sources/OmiEvalCLI", swiftSettings: v6),
     ] + modules.map { tests($0) }
 )

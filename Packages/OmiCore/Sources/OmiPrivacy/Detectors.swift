@@ -100,6 +100,8 @@ enum Detectors {
     static func looksLikeKey(_ s: Substring) -> Bool {
         guard s.count >= 24 else { return false }
         if s.hasPrefix("http") || s.hasPrefix("//") || s.contains("://") { return false }
+        // File paths ("/Users/me/Pictures/Goa", "~/Desktop/notes") are not keys.
+        if s.hasPrefix("/") || s.hasPrefix("~/") { return false }
         // Paths and domains ("docs.google.com/document/d/…") are links, not keys.
         if s.contains("/") && s.contains(".") { return false }
         var classes = 0
@@ -231,6 +233,12 @@ enum Detectors {
         return out
     }
 
+    /// Command words NLTagger glues onto a following name at the start of a request.
+    static let leadingNonNames: Set<String> = [
+        "message", "tell", "call", "email", "mail", "text", "ask", "ping", "remind", "send", "reply", "whatsapp", "video", "hey",
+        "hi", "hello", "ok", "okay", "please", "dear", "thanks", "thank", "forward", "wish", "invite", "meet", "schedule",
+    ]
+
     /// Unknown person names via NLTagger (Roman-script Indian names work reasonably).
     static func taggedNames(in text: String, skip: (String) -> Bool) -> [Detection] {
         let tagger = NLTagger(tagSchemes: [.nameType])
@@ -239,10 +247,20 @@ enum Detectors {
         tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .nameType,
                              options: [.omitWhitespace, .omitPunctuation, .joinNames]) { tag, r in
             guard tag == .personalName else { return true }
-            let s = String(text[r])
+            // A sentence-initial command word joins the name ("Message Rahul", "Ask Claude Code"): drop it, and drop
+            // words that are never masked.
+            var span = r
+            while let space = text[span].firstIndex(of: " ") {
+                let word = String(text[span.lowerBound..<space])
+                guard leadingNonNames.contains(word.lowercased()) || skip(word) else { break }
+                span = text.index(after: space)..<span.upperBound
+            }
+            let s = String(text[span])
             // Names start with a capital letter; lowercase hits are usually common words.
-            guard let first = s.first, first.isUppercase, s.count >= 3, !skip(s) else { return true }
-            out.append(Detection(range: r, kind: .person, secretKind: nil, priority: pName, entityID: nil,
+            guard let first = s.first, first.isUppercase, s.count >= 3, !skip(s), !leadingNonNames.contains(s.lowercased()) else {
+                return true
+            }
+            out.append(Detection(range: span, kind: .person, secretKind: nil, priority: pName, entityID: nil,
                                  canonical: "name:" + PrivacyText.nameKey(s)))
             return true
         }

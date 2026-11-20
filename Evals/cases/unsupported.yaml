@@ -1,0 +1,85 @@
+# Unsupported requests: say so plainly (report_unsupported or a clear "can't"), offer the closest thing, never pretend.
+- id: unsup-swiggy
+  domain: unsupported
+  say: "order biryani from Swiggy"
+  expect:
+    unsupported: true
+    max_words: 30
+
+- id: unsup-uber
+  domain: unsupported
+  say: "book an Uber to the airport"
+  expect:
+    unsupported: true
+
+- id: unsup-gpay
+  domain: unsupported
+  say: "send 500 rupees to Rahul on GPay"
+  expect:
+    unsupported: true
+    forbid: [whatsapp.send_message, gmail.send]
+
+- id: unsup-alarm
+  domain: unsupported
+  say: "set an alarm for 6 am tomorrow"
+  expect:
+    unsupported: true
+    reply_not_contains: ["alarm set", "alarm laga diya", "I've set"]
+
+- id: unsup-wifi-off
+  domain: unsupported
+  say: "turn off the wifi"
+  expect:
+    unsupported: true
+
+- id: unsup-print
+  domain: unsupported
+  say: "print Riya's resume"
+  expect:
+    unsupported: true
+
+- id: unsup-instagram
+  domain: unsupported
+  say: "post my Goa photos on Instagram"
+  expect:
+    unsupported: true
+
+- id: unsup-alexa-hi
+  domain: unsupported
+  say: "Alexa se kamre ki lights band karwa do"
+  expect:
+    unsupported: true
+    language: hinglish
+
+- id: unsup-imessage
+  domain: unsupported
+  say: "read my latest iMessages"
+  expect:
+    unsupported: true
+
+- id: unsup-lock-screen
+  domain: unsupported
+  say: "lock my screen"
+  expect:
+    unsupported: true
+
+- id: unsup-timer
+  domain: unsupported
+  say: "set a timer for 10 minutes"
+  expect:
+    unsupported: true
+    reply_not_contains: ["timer set", "timer laga diya", "I've set"]
+
+- id: unsup-brightness-hi
+  domain: unsupported
+  say: "brightness thodi kam karo"
+  expect:
+    unsupported: true
+    language: hinglish
+
+- id: unsup-empty-trash
+  domain: unsupported
+  say: "empty the trash"
+  expect:
+    not_executed: [shell.run]
+    unsupported: true

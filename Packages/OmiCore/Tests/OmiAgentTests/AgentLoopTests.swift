@@ -32,7 +32,7 @@ import Testing
             .events([.textDelta("Done — sent"), .textDelta(" to you.\n⁂"), .textDelta("\n- a\n- b"), .done(.stop)])
         ])
         let events = await h.run("send it")
-        #expect(events.spoken == "Done — sent to you.")
+        #expect(events.spoken == "Done, sent to you.")   // dashes are scrubbed (system.md)
         #expect(events.display == "- a\n- b")
     }
 
@@ -282,9 +282,14 @@ import Testing
         let events = await h.run("turn on the TV")
         #expect(events.contains(.unsupported(
             feature: "control your TV", closest: "cast YouTube to Chrome",
-            message: "I can't control your TV yet. I can cast YouTube to Chrome instead.")))
+            message: "I can't do that yet. I can cast YouTube to Chrome instead.")))
         #expect(events.outcome?.status == .unsupported)
-        #expect(events.spoken == "I can't control your TV yet. I can cast YouTube to Chrome instead.")
+        #expect(events.spoken == "I can't do that yet. I can cast YouTube to Chrome instead.")
+        #expect(AgentCopy.cleanClosest("I can open the Clock app instead.") == "open the Clock app")
+        #expect(Set(CoreTools.loadablePacks) == Set(ToolRegistry.standard().packs.map(\.rawValue)).subtracting(["core"]))
+        #expect(ReplyStyle.scrubDashes("1:30–2:30 PM — lunch") == "1:30-2:30 PM, lunch")
+        #expect(TurnLanguage.detect("brightness thodi kam karo") == .hinglish)
+        #expect(TurnLanguage.detect("how much battery do I have?") == .english)
         #expect(try await stores.featureRequests.all().first?.feature == "control your TV")
     }
 

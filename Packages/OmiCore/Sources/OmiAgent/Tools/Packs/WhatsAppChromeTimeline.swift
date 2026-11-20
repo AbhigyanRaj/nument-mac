@@ -41,6 +41,18 @@ enum WhatsAppPack {
         }
     }
 
+    /// Resolves `to` against the chat list before the confirmation card, so the card names the real chat and an
+    /// unknown or ambiguous name goes back to the model (to ask) instead of to the owner as "Rahul ko bhej doon?".
+    static let resolveRecipient: ToolDefinition.Precheck = { args, ctx in
+        guard let name = args.string("to"), let wa = await ctx.services.whatsapp?(), let chats = try? await wa.chats() else {
+            return .proceed(args)
+        }
+        switch resolve(name, in: chats, lexicon: ctx.services.lexicon) {
+        case .success(let target): return .proceed(target == name ? args : args.applying(["to": target]))
+        case .failure(let error): return .fail(.fail(AgentRuntime.describe(error)))
+        }
+    }
+
     static let unread = ToolDefinition(
         name: "whatsapp.unread_summary", description: "Chats with unread WhatsApp messages (from the chat list previews; does not mark anything read).",
         schema: .object([]), risk: .safe, timeout: .seconds(15), pack: .whatsapp, outputClass: .c2, untrustedOutput: true
@@ -66,13 +78,17 @@ enum WhatsAppPack {
     }
 
     static let send = ToolDefinition(
-        name: "whatsapp.send_message", description: "Send a WhatsApp message to a person or group (the owner confirms first).",
-        schema: .object([.init("to", .string(description: "Name as the owner said it")), .init("text", .string())]),
+        name: "whatsapp.send_message",
+        description: "Send a WhatsApp message to a person or group (the owner confirms first). Default for 'tell / message / bol do' "
+            + "to a person unless the owner says email. Unknown or ambiguous names come back as an error: then ask.",
+        schema: .object([.init("to", .string(description: "Name as the owner said it ('maa', 'Priya', 'Flatmates')")),
+                         .init("text", .string(description: "The message, in the owner's voice and language"))]),
         risk: .risky, timeout: .seconds(30), pack: .whatsapp, sendsContent: true, outputClass: .c2,
         preview: { args in
             let to = args.string("to") ?? "them"
             return PreviewText(title: "WhatsApp \(to)", spoken: "Send this to \(to)?", spokenHinglish: "\(to) ko bhej doon?", editableField: "text")
-        }
+        },
+        precheck: resolveRecipient
     ) { args, ctx in
         guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
         let target = try resolve(try ToolKit.required(args, "to"), in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
@@ -80,7 +96,8 @@ enum WhatsAppPack {
     }
 
     static let call = ToolDefinition(
-        name: "whatsapp.call", description: "Start a WhatsApp voice or video call (the owner confirms first).",
+        name: "whatsapp.call",
+        description: "Start a WhatsApp call (the owner confirms first). Voice unless the owner says video.",
         schema: .object([.init("to", .string()), .init("video", .boolean(), required: false)]),
         risk: .risky, timeout: .seconds(20), pack: .whatsapp,
         preview: { args in
@@ -88,7 +105,8 @@ enum WhatsAppPack {
             let video = args.bool("video") == true
             return PreviewText(title: video ? "Video call" : "Voice call", spoken: "\(video ? "Video call" : "Call") \(to)?",
                                spokenHinglish: "\(to) ko \(video ? "video call" : "call") karoon?")
-        }
+        },
+        precheck: resolveRecipient
     ) { args, ctx in
         guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
         let target = try resolve(try ToolKit.required(args, "to"), in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
@@ -130,8 +148,10 @@ enum ChromePack {
     }
 
     static let switchTab = ToolDefinition(
-        name: "chrome.switch_tab", description: "Switch to the Chrome tab whose title or URL matches.",
-        schema: .object([.init("query", .string())]), risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
+        name: "chrome.switch_tab",
+        description: "Switch to an already open Chrome tab whose title or URL contains the query (use this, not a new search, "
+            + "for 'go to / switch to my X tab').",
+        schema: .object([.init("query", .string(description: "One or two words from the tab's title or URL, e.g. 'gmail', 'pull requests'"))]), risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
     ) { args, ctx in
         guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
         return await chrome.activate(matching: try ToolKit.required(args, "query"))
@@ -146,7 +166,7 @@ enum ChromePack {
     }
 
     static let media = ToolDefinition(
-        name: "chrome.media", description: "Pause, play or change volume of the video in the current Chrome tab.",
+        name: "chrome.media", description: "Pause, play or change volume of the video in the current Chrome tab (YouTube etc.).",
         schema: .object([.init("op", .string(enumValues: ["play", "pause", "toggle", "volume", "seek"])), .init("value", .number(), required: false)]),
         risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
     ) { args, ctx in
