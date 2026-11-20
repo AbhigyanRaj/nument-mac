@@ -40,7 +40,7 @@ let package = Package(
         lib("OmiResolve", ["OmiStore", .product(name: "Algorithms", package: "swift-algorithms")]),
         lib("OmiAX", ["OmiFoundation"]),
         lib("OmiBridge", ["OmiFoundation"]),
-        lib("OmiTools", ["OmiAX", "OmiStore", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiLLM", "OmiInput"]),
+        lib("OmiTools", ["OmiAX", "OmiStore", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiLLM", "OmiInput", "OmiAudio", "OmiMemory", "OmiVAD"]),
         lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMemory", "OmiPrivacy", "OmiResolve", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
         lib("OmiEvalKit", ["OmiAgent", "Yams"]),

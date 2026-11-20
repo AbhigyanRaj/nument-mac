@@ -1,6 +1,7 @@
 // Service worker: keeps a native-messaging port to Omi (via omi-native-host), routes commands,
 // forwards tab events for the activity timeline. Incognito tabs are never read or reported.
 import { PROTOCOL_VERSION, type Envelope, type ErrorCode } from "./shared/protocol";
+import { meetWatcher } from "./content/meet";
 
 const HOST = "com.voicely.omi";
 const EXT_VERSION = chrome.runtime.getManifest().version;
@@ -114,6 +115,29 @@ function emit(kind: "tab.activated" | "tab.updated", tab: chrome.tabs.Tab) {
 }
 chrome.tabs.onActivated.addListener(async ({ tabId }) => { try { emit("tab.activated", await chrome.tabs.get(tabId)); } catch { /* closed */ } });
 chrome.tabs.onUpdated.addListener((_id, info, tab) => { if (info.status === "complete" || info.title) emit("tab.updated", tab); });
+
+// Google Meet (Step 25): inject the call/speaker watcher into meet.google.com tabs and forward its reports as
+// `meet.call` / `meet.speaker` events (only when Omi subscribed to them; never incognito).
+const MEET = "https://meet.google.com/";
+const meetTabs = new Set<number>();
+async function watchMeet(tab: chrome.tabs.Tab) {
+  if (tab.id == null || tab.incognito || !tab.url?.startsWith(MEET)) return;
+  try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: meetWatcher }); } catch { /* tab gone */ }
+}
+chrome.tabs.onUpdated.addListener((_id, info, tab) => { if (info.status === "complete") void watchMeet(tab); });
+chrome.runtime.onMessage.addListener((msg: any, sender) => {
+  const m = msg?.omiMeet;
+  const tab = sender.tab;
+  if (!m || !tab?.id || tab.incognito || !sender.url?.startsWith(MEET)) return;
+  if (m.kind !== "meet.call" && m.kind !== "meet.speaker") return;
+  if (m.kind === "meet.call") { if (m.data?.state === "started") meetTabs.add(tab.id); else meetTabs.delete(tab.id); }
+  if (!subscribed.has(m.kind)) return;
+  send({ v: 1, id: uid(), type: "event", kind: m.kind, data: { ...m.data, tabId: tab.id } });
+});
+chrome.tabs.onRemoved.addListener(tabId => {
+  if (!meetTabs.delete(tabId) || !subscribed.has("meet.call")) return;
+  send({ v: 1, id: uid(), type: "event", kind: "meet.call", data: { state: "ended", code: "", tabId, at: Date.now() } });
+});
 
 chrome.alarms.create("omi-keepalive", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(() => void connect());
