@@ -71,7 +71,7 @@ private let busy = LLMError.http(status: 503, message: "busy", retryAfter: nil)
         #expect(h.gemini.callCount == 1)
         #expect(h.clock.slept == [.milliseconds(250), .seconds(1)])
         let geminiRequest = try #require(h.gemini.calls.withLock { $0.first })
-        #expect(geminiRequest.1.reasoningEffort == .low, "fallback uses its own route effort")
+        #expect(geminiRequest.1.reasoningEffort == ReasoningEffort.none, "fallback uses its own route effort")
         if case .open = await h.client.router.state(of: .openAI) {} else { Issue.record("circuit should be open") }
         // Next request skips OpenAI entirely.
         let h2Events = try await collect(h.client.stream(request))

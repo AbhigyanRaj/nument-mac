@@ -323,6 +323,13 @@ public struct LLMCompletion: Sendable, Equatable {
         public let name: String
         public let argumentsJSON: String
         public let signature: String?
+
+        public init(id: String, name: String, argumentsJSON: String, signature: String? = nil) {
+            self.id = id
+            self.name = name
+            self.argumentsJSON = argumentsJSON
+            self.signature = signature
+        }
     }
 
     public var provider: ProviderID?

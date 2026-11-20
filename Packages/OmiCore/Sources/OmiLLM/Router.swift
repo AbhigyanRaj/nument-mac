@@ -9,6 +9,8 @@ public struct RoutingTable: Codable, Sendable, Equatable {
         public var efforts: [ReasoningEffort]
         public var firstTokenTimeoutMs: Int
         public var vision: Bool
+        /// Free-text remark (availability, quirks).
+        public var note: String?
 
         public init(provider: ProviderID, efforts: [ReasoningEffort], firstTokenTimeoutMs: Int, vision: Bool = false) {
             self.provider = provider

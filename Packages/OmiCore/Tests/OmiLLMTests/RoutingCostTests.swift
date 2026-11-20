@@ -10,7 +10,7 @@ import Testing
         let router = Router(table: table, clock: ManualClock())
         let expected: [Job: (String, String?)] = [
             .agent: ("gpt-6-luna", "gemini-3.8-flash"), .chat: ("gpt-6-luna", "gemini-3.8-flash"),
-            .vision: ("gpt-6.1-terra", "gemini-3.8-flash"), .hard: ("gpt-6.1-sol", "gemini-4-argon"),
+            .vision: ("gemini-3.8-flash", "gpt-6.1-sol"), .hard: ("gpt-6.1-sol", "gemini-4-argon"),
             .polish: ("gpt-6-luna", nil), .summarize: ("gpt-6-luna", "gemini-3.8-flash"),
             .extractMemory: ("gpt-6-luna", "gemini-3.8-flash"), .classify: ("gpt-6-luna", nil),
         ]
