@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "comment": "Spoken confirmation words (Appendix H, Step 13.7). Matched on whole words after lowercasing; multi-word phrases must appear in order. Edit triggers win over yes/no ('nahi, thoda formal karo' is an edit); no wins over yes ('ok wait' is a no).",
+  "yes": ["yes", "yeah", "yep", "yup", "yes please", "sure", "ok", "okay", "go ahead", "do it", "send it", "send", "call", "haan", "haanji", "haan ji", "ha", "han", "haa", "bilkul", "theek hai", "thik hai", "theek h", "kar do", "kardo", "bhej do", "bhejdo", "chalo", "done", "confirm", "approved"],
+  "no": ["no", "nope", "nah", "cancel", "stop", "don't", "dont", "do not", "wait", "hold on", "nahi", "nahin", "nai", "mat karo", "mat bhejo", "mat", "ruko", "ruk jao", "rehne do", "chhodo", "chodo", "abhi nahi", "not now"],
+  "edit": ["change it to", "change it", "make it", "add", "remove", "replace", "instead", "thoda", "badal do", "badlo", "aur formal", "chhota karo", "lamba karo", "rewrite", "edit"]
+}

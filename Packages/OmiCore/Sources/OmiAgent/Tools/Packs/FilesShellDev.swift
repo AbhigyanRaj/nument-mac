@@ -1,0 +1,272 @@
+import Foundation
+import OmiFoundation
+import OmiLLM
+import OmiResolve
+import OmiTools
+import Synchronization
+
+/// Files (Step 16.4). `files.find` is core.
+enum FilesPack {
+    static let all: [ToolDefinition] = [find, move, trash]
+
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    static func outsideHome(_ path: String) -> Bool {
+        let p = (path as NSString).expandingTildeInPath
+        return !(p == home || p.hasPrefix(home + "/"))
+    }
+
+    static let find = ToolDefinition(
+        name: "files.find", description: "Find files with Spotlight by name or content, optionally by kind and date.",
+        schema: .object([
+            .init("query", .string(description: "Words in the file name or content")),
+            .init("kind", .string(enumValues: ["pdf", "image", "document", "folder", "app", "video", "audio"]), required: false),
+            .init("modified_after", .string(description: "ISO date, e.g. 2026-11-19"), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(5), pack: .core, outputClass: .c2
+    ) { args, _ in
+        let query = try ToolKit.required(args, "query")
+        let after = ToolKit.date(args.string("modified_after"))
+        let found = await FileTools.find(query: query, kind: args.string("kind"), after: after, limit: 15)
+        let data = BridgeJSON.array(found.map { f -> BridgeJSON in
+            ["name": .string(f.name), "path": .string(f.path), "last_used": ToolKit.iso(f.lastUsed)]
+        })
+        return .ok(found.isEmpty ? "No files found." : "Found \(found.count) file\(found.count == 1 ? "" : "s").", data: data)
+    }
+
+    static let move = ToolDefinition(
+        name: "files.move", description: "Move files into a folder (created if needed). Undo moves them back.",
+        schema: .object([
+            .init("paths", .array(items: .string(), minItems: 1)), .init("to_folder", .string(description: "Absolute path")),
+        ]),
+        risk: .reversible, timeout: .seconds(30), pack: .files,
+        dynamicRisk: { args in
+            let paths = args.strings("paths")
+            if paths.count > 5 { return DynamicRisk(.risky, reason: "Moves \(paths.count) files") }
+            if (paths + [args.string("to_folder") ?? ""]).contains(where: { !$0.isEmpty && outsideHome($0) }) {
+                return DynamicRisk(.risky, reason: "Outside your home folder")
+            }
+            return nil
+        },
+        preview: { args in
+            let n = args.strings("paths").count
+            return PreviewText(
+                title: "Move \(n) file\(n == 1 ? "" : "s")", spoken: "Move \(n == 1 ? "it" : "these \(n) files")?",
+                spokenHinglish: "Move kar doon?")
+        }
+    ) { args, _ in
+        let paths = args.strings("paths").map { ($0 as NSString).expandingTildeInPath }
+        let folder = (try ToolKit.required(args, "to_folder") as NSString).expandingTildeInPath
+        return FileTools.move(paths, to: folder)
+    }
+
+    static let trash = ToolDefinition(
+        name: "files.trash", description: "Move files to the Trash (asks first; can be put back).",
+        schema: .object([.init("paths", .array(items: .string(), minItems: 1))]), risk: .risky, timeout: .seconds(30),
+        pack: .files,
+        dynamicRisk: { args in
+            let n = args.strings("paths").count
+            return n > 5 ? DynamicRisk(.critical, reason: "Deletes \(n) files") : nil
+        },
+        preview: { args in
+            let n = args.strings("paths").count
+            return PreviewText(
+                title: "Move \(n) item\(n == 1 ? "" : "s") to Trash", spoken: "Move \(n == 1 ? "it" : "these \(n)") to the Trash?",
+                spokenHinglish: "Trash mein daal doon?")
+        }
+    ) { args, _ in
+        FileTools.trash(args.strings("paths").map { ($0 as NSString).expandingTildeInPath })
+    }
+}
+
+/// `shell.run` (Step 17.2): risk comes from the command classifier.
+enum ShellPack {
+    static let all: [ToolDefinition] = [run]
+
+    static func risk(for command: String) -> DynamicRisk? {
+        switch CommandRisk.classify(command) {
+        case .readOnly: return nil
+        case .write: return DynamicRisk(.risky, reason: "Changes files or settings")
+        case .critical: return DynamicRisk(.critical, reason: "Needs admin rights or rewrites history")
+        case .refused: return .refuse(OmiError.Code.shellRefused.userMessage())
+        }
+    }
+
+    static let run = ToolDefinition(
+        name: "shell.run", description: "Run a terminal command (zsh, the owner's PATH). Read-only commands run directly; "
+            + "anything that changes things asks first.",
+        schema: .object([
+            .init("command", .string()),
+            .init("cwd", .string(description: "Working directory"), required: false),
+            .init("timeout_seconds", .integer(minimum: 1, maximum: 600), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(620), pack: .shell, sideEffects: true, outputClass: .c1, untrustedOutput: true,
+        dynamicRisk: { args in args.string("command").flatMap(risk(for:)) },
+        preview: { args in
+            PreviewText(title: "Run command", spoken: "Run this command?", spokenHinglish: "Yeh command chala doon?",
+                        editableField: "command")
+        }
+    ) { args, ctx in
+        let command = try ToolKit.required(args, "command")
+        if CommandRisk.classify(command) == .refused { return .fail(OmiError.Code.shellRefused.userMessage()) }
+        let seconds = args.int("timeout_seconds") ?? 60
+        let out = await ctx.services.shell.run(command, cwd: args.string("cwd"), timeout: .seconds(seconds))
+        let data: BridgeJSON = [
+            "exit_code": .number(Double(out.exitCode)), "stdout": .string(String(out.stdout.suffix(4_000))),
+            "stderr": .string(String(out.stderr.suffix(1_000))), "timed_out": .bool(out.timedOut),
+        ]
+        if out.timedOut { return ToolResult.result(ok: false, summary: OmiError.Code.shellTimeout.userMessage(), data: data,
+                                            verification: .failed("timed out"), undo: nil) }
+        if out.exitCode == 0 { return .ok("Exit code 0.", data: data) }
+        return ToolResult.result(ok: false, summary: "Exit code \(out.exitCode).", data: data,
+                          verification: .failed("exit \(out.exitCode)"), undo: nil)
+    }
+}
+
+/// Claude Code hand-off (Step 17.6).
+enum DevPack {
+    static let all: [ToolDefinition] = [claudeCode]
+
+    static let claudeCode = ToolDefinition(
+        name: "dev.claude_code",
+        description: "Hand a coding task in one of the owner's projects to Claude Code (edits files; never commits).",
+        schema: .object([
+            .init("project", .string(description: "Project name as the owner said it, or an absolute path")),
+            .init("task", .string(description: "What to change, in the owner's words plus any context")),
+        ]),
+        risk: .risky, timeout: .seconds(1_800), pack: .dev, outputClass: .c1, untrustedOutput: true,
+        preview: { args in
+            PreviewText(
+                title: "Claude Code in \(args.string("project") ?? "project")",
+                spoken: "Hand this to Claude Code in \(args.string("project") ?? "the project")?",
+                spokenHinglish: "Claude Code ko de doon?", editableField: "task")
+        }
+    ) { args, ctx in
+        let project = try ToolKit.required(args, "project")
+        let task = try ToolKit.required(args, "task")
+        var path: String?
+        let expanded = (project as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/"), FileManager.default.fileExists(atPath: expanded) {
+            path = expanded
+        } else if let resolver = await ctx.services.projects?() {
+            switch resolver.resolve(project) {
+            case .pick(let s): path = s.candidate.path
+            case .ask(let choices, let question):
+                return .fail(question, data: .array(choices.map { .string($0.candidate.name) }))
+            case .notFound(let message): return .fail(message)
+            }
+        }
+        guard let path else { return .fail("I don't know where \(project) is. Which folder?") }
+        guard let runner = ctx.services.claudeCode else { return .fail(OmiError.Code.claudeCodeNotReady.userMessage()) }
+        let branchOut = await ctx.services.shell.run("git rev-parse --abbrev-ref HEAD", cwd: path, timeout: .seconds(5))
+        let branch = branchOut.exitCode == 0 ? branchOut.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : "unknown"
+        let values = ["owner_name": ctx.ownerName, "request": task, "path": path, "branch": branch, "context": "none given"]
+        let prompt = (try? ctx.prompts?.render(.claudeTask, values))
+            ?? "Task: \(task)\nRepository: \(path)\nMake the smallest change. Do not commit or push."
+        var steps: [String] = []
+        for try await event in runner.run(prompt: prompt, directory: path) {
+            switch event {
+            case .step(let s):
+                steps.append(s)
+                ctx.progress(s)
+            case .finished(let summary, let isError, let cost, _):
+                let data: BridgeJSON = [
+                    "summary": .string(String(summary.suffix(2_000))), "steps": .array(steps.suffix(20).map { .string($0) }),
+                    "cost_usd": cost.map { .number($0) } ?? .null, "branch": .string(branch),
+                ]
+                return isError
+                    ? ToolResult.result(ok: false, summary: "Claude Code stopped with an error.", data: data,
+                                 verification: .failed("claude error"), undo: nil)
+                    : .ok("Claude Code finished.", data: data, verified: false)
+            case .started, .text: continue
+            }
+        }
+        return ToolResult.result(ok: false, summary: "Claude Code ended without a result.", data: .null,
+                          verification: .failed("no result"), undo: nil)
+    }
+}
+
+/// Runs `claude -p … --output-format stream-json` in the project folder and streams parsed events.
+public struct ProcessClaudeCodeRunner: ClaudeCodeRunner {
+    let executable: String?
+
+    public init(executable: String? = nil) {
+        self.executable = executable
+    }
+
+    final class ProcessBox: @unchecked Sendable {
+        let process = Process()
+    }
+
+    final class LineBuffer: Sendable {
+        private let pending = Mutex(Data())
+        func append(_ data: Data) -> [String] {
+            pending.withLock { buf in
+                buf.append(data)
+                var lines: [String] = []
+                while let nl = buf.firstIndex(of: 0x0A) {
+                    lines.append(String(decoding: buf[buf.startIndex..<nl], as: UTF8.self))
+                    buf.removeSubrange(buf.startIndex...nl)
+                }
+                return lines
+            }
+        }
+        func flush() -> [String] {
+            pending.withLock { buf in
+                defer { buf.removeAll() }
+                return buf.isEmpty ? [] : [String(decoding: buf, as: UTF8.self)]
+            }
+        }
+    }
+
+    static func locate(_ env: [String: String]) -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+            + ["\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"]
+        return dirs.map { ($0 as NSString).appendingPathComponent("claude") }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    public func run(prompt: String, directory: String) -> AsyncThrowingStream<ClaudeCodeEvent, any Error> {
+        let executable = executable
+        return AsyncThrowingStream { continuation in
+            let env = LoginEnvironment.shared.value
+            guard let exe = executable ?? Self.locate(env) else {
+                continuation.finish(throwing: ToolError.notFound("claude"))
+                return
+            }
+            let box = ProcessBox()
+            let p = box.process
+            p.executableURL = URL(fileURLWithPath: exe)
+            p.arguments = ClaudeCodeStream.arguments(task: prompt)
+            p.currentDirectoryURL = URL(fileURLWithPath: directory)
+            p.environment = env
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            p.standardInput = FileHandle.nullDevice
+            let lines = LineBuffer()
+            out.fileHandleForReading.readabilityHandler = { handle in
+                for line in lines.append(handle.availableData) {
+                    for event in ClaudeCodeStream.parse(line) { continuation.yield(event) }
+                }
+            }
+            p.terminationHandler = { _ in
+                out.fileHandleForReading.readabilityHandler = nil
+                let rest = out.fileHandleForReading.readDataToEndOfFile()
+                for line in lines.append(rest) + lines.flush() {
+                    for event in ClaudeCodeStream.parse(line) { continuation.yield(event) }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                if box.process.isRunning { box.process.terminate() }
+            }
+            do {
+                try p.run()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+    }
+}

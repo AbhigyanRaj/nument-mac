@@ -1,0 +1,84 @@
+import Foundation
+import OmiLLM
+
+/// All tools the agent knows, grouped in packs (Step 13.4).
+public struct ToolRegistry: Sendable {
+    private var tools: [String: ToolDefinition] = [:]
+
+    public init(_ definitions: [ToolDefinition] = []) {
+        for d in definitions { tools[d.name] = d }
+    }
+
+    /// The v1 catalog (Appendix A subset): core, system, apps, files, shell, dev, spotify, notes, gmail, calendar.
+    public static func standard() -> ToolRegistry {
+        ToolRegistry(
+            CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
+                + NotesPack.all + GmailPack.all + CalendarPack.all)
+    }
+
+    /// Adds or replaces a tool (tests and evals swap executors this way).
+    public mutating func register(_ definition: ToolDefinition) {
+        tools[definition.name] = definition
+    }
+
+    public mutating func remove(_ name: String) {
+        tools[name] = nil
+    }
+
+    public func definition(_ name: String) -> ToolDefinition? { tools[name] }
+
+    public var all: [ToolDefinition] { tools.values.sorted { $0.name < $1.name } }
+
+    public var packs: [ToolPack] { Array(Set(tools.values.map(\.pack)).subtracting([.hidden])).sorted() }
+
+    /// Specs for the model: the given packs (core always), sorted by pack then name so the prefix stays byte-stable.
+    public func specs(for packs: Set<ToolPack>) -> [ToolSpec] {
+        let wanted = packs.union([.core])
+        return tools.values
+            .filter { $0.exposedToModel && wanted.contains($0.pack) }
+            .sorted { ($0.pack == .core ? "" : $0.pack.rawValue, $0.name) < ($1.pack == .core ? "" : $1.pack.rawValue, $1.name) }
+            .map(\.spec)
+    }
+
+    /// Local, instant pack pre-selection from the request and the frontmost app (Step 13.4).
+    public static func preselect(text: String, frontmostApp: String? = nil) -> Set<ToolPack> {
+        let lower = text.lowercased()
+        let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        func any(_ list: [String]) -> Bool {
+            list.contains { k in k.contains(" ") ? lower.contains(k) : words.contains(k) }
+        }
+        var packs: Set<ToolPack> = [.core]
+        if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread"]) { packs.insert(.gmail) }
+        if any(["meeting", "meetings", "calendar", "event", "schedule", "free", "agenda", "kal", "tomorrow", "today",
+                "remind", "invite", "busy"]) { packs.insert(.calendar) }
+        if any(["volume", "awaaz", "mute", "unmute", "battery", "screenshot", "dark", "light mode", "display", "brightness",
+                "sound"]) { packs.insert(.system) }
+        if any(["quit", "close", "hide", "window", "windows", "arrange", "left", "right", "maximize", "side by side"]) {
+            packs.insert(.apps)
+        }
+        if any(["file", "files", "folder", "move", "trash", "delete", "pdf", "downloads", "desktop", "documents"]) {
+            packs.insert(.files)
+        }
+        if any(["terminal", "command", "run", "shell", "git", "npm", "bun", "port", "server", "install", "process"]) {
+            packs.insert(.shell)
+        }
+        if any(["code", "bug", "fix", "refactor", "test", "tests", "repo", "project", "claude", "implement", "feature"]) {
+            packs.insert(.dev)
+            packs.insert(.shell)
+        }
+        if any(["spotify", "song", "songs", "music", "play", "playlist", "gaana", "gana", "track", "pause", "next",
+                "lofi", "lo-fi", "bajao"]) { packs.insert(.spotify) }
+        if any(["note", "notes", "jot", "write down", "likh"]) { packs.insert(.notes) }
+        switch frontmostApp?.lowercased() {
+        case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
+            || app.contains("iterm") || app.contains("ghostty"):
+            packs.formUnion([.shell, .dev])
+        case .some(let app) where app.contains("spotify"): packs.insert(.spotify)
+        case .some(let app) where app.contains("notes"): packs.insert(.notes)
+        case .some(let app) where app.contains("mail"): packs.insert(.gmail)
+        case .some(let app) where app.contains("finder"): packs.insert(.files)
+        default: break
+        }
+        return packs
+    }
+}

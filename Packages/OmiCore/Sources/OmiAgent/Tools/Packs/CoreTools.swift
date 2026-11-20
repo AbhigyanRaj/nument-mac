@@ -1,0 +1,185 @@
+import Foundation
+import OmiLLM
+import OmiMemory
+import OmiPrivacy
+import OmiResolve
+import OmiTools
+
+/// Names of tools the runtime handles itself.
+public enum ControlTool {
+    public static let askUser = "ask_user"
+    public static let reportUnsupported = "report_unsupported"
+    public static let loadTools = "tools.load"
+    public static let memorySave = "memory.save"
+
+    static let all: Set<String> = [askUser, reportUnsupported, loadTools]
+}
+
+/// Shared executor helpers.
+enum ToolKit {
+    static func handledByRuntime(_ args: ToolArguments, _ ctx: ToolContext) async throws -> ToolResult {
+        .fail("Handled by Omi itself.")
+    }
+
+    static func required(_ args: ToolArguments, _ key: String) throws -> String {
+        guard let v = args.string(key) else { throw ToolError.badArguments("missing \(key)") }
+        return v
+    }
+
+    /// Resolves an app name ("vs code", "slack") or bundle ID to a bundle ID.
+    static func bundleID(for query: String, _ ctx: ToolContext) async -> Result<(id: String, name: String), ToolFailure> {
+        if let resolver = await ctx.services.apps?() {
+            switch resolver.resolve(query) {
+            case .pick(let s): return .success((s.candidate.id, s.candidate.name))
+            case .ask(let choices, let question):
+                return .failure(ToolFailure(question, data: .array(choices.map { .string($0.candidate.name) })))
+            case .notFound(let message):
+                if query.contains(".") && !query.contains(" ") { return .success((query, query)) }
+                return .failure(ToolFailure(message))
+            }
+        }
+        if query.contains(".") && !query.contains(" ") { return .success((query, query)) }
+        return .failure(ToolFailure("I can't look up apps right now."))
+    }
+
+    static func date(_ text: String?, timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current) -> Date? {
+        guard let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        if let d = iso.date(from: text) { return d }
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: text) { return d }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            f.dateFormat = format
+            if let d = f.date(from: text) { return d }
+        }
+        return nil
+    }
+
+    static func iso(_ date: Date?) -> BridgeJSON {
+        guard let date else { return .null }
+        let f = ISO8601DateFormatter()
+        f.timeZone = TimeZone(identifier: "Asia/Kolkata")
+        return .string(f.string(from: date))
+    }
+}
+
+/// A short failure message (and optional data) for the model.
+struct ToolFailure: Error {
+    let message: String
+    let data: BridgeJSON
+    init(_ message: String, data: BridgeJSON = .null) {
+        self.message = message
+        self.data = data
+    }
+    var result: ToolResult { .fail(message, data: data) }
+}
+
+/// Always-present tools (Step 13.4 core).
+enum CoreTools {
+    static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools]
+
+    static let memorySearch = ToolDefinition(
+        name: "memory.search",
+        description: "Search what Omi remembers about the owner, their people, projects, plans and past conversations.",
+        schema: .object([
+            .init("query", .string(description: "What to look for")),
+            .init("kinds", .array(items: .string(enumValues: ["fact", "episode", "open_loop"])), required: false),
+        ]),
+        risk: .safe, pack: .core, outputClass: .c2
+    ) { args, ctx in
+        let query = try ToolKit.required(args, "query")
+        let kinds = Set(args.strings("kinds"))
+        if let recall = ctx.services.recall {
+            let items = try await recall.recall(RecallQuery(text: query, tokenBudget: 1_200, limit: 10))
+                .filter { kinds.isEmpty || kinds.contains($0.kind == .openLoop ? "open_loop" : $0.kind.rawValue) }
+            let data = BridgeJSON.array(items.map { item -> BridgeJSON in
+                ["kind": .string(item.kind.rawValue), "id": .string(item.id), "text": .string(item.text),
+                 "date": ToolKit.iso(item.date), "tentative": .bool(item.tentative)]
+            })
+            return .ok(items.isEmpty ? "Nothing found in memory." : "Found \(items.count) memories.", data: data)
+        }
+        guard let store = ctx.services.memory else { return .fail("Memory isn't available yet.") }
+        let facts = try await store.searchFacts(query, limit: 10)
+        let data = BridgeJSON.array(facts.map { pair -> BridgeJSON in
+            let f = pair.0
+            return ["kind": "fact", "id": .string(String(f.id)), "text": .string(f.text), "tentative": .bool(f.tentative)]
+        })
+        return .ok(facts.isEmpty ? "Nothing found in memory." : "Found \(facts.count) memories.", data: data)
+    }
+
+    static let memorySave = ToolDefinition(
+        name: ControlTool.memorySave,
+        description: "Remember something the owner asked you to remember. Use a short standalone sentence.",
+        schema: .object([
+            .init("text", .string(description: "The fact, as a standalone sentence")),
+            .init("kind", .string(enumValues: FactType.allCases.map(\.rawValue)), required: false),
+            .init("sensitivity", .string(enumValues: ["normal", "personal", "sensitive"]), required: false),
+        ]),
+        risk: .reversible, pack: .core, outputClass: .c2
+    ) { args, ctx in
+        let text = try ToolKit.required(args, "text")
+        if SecretScanner.containsSecret(text) { return .fail("That looks like a secret, so I won't store it.") }
+        guard let store = ctx.services.memory else { return .fail("Memory isn't available yet.") }
+        let type = args.string("kind").flatMap(FactType.init(rawValue:)) ?? .other
+        let sensitivity = args.string("sensitivity").flatMap(FactSensitivity.init(rawValue:)) ?? .normal
+        let draft = FactDraft(
+            subject: nil, predicate: "noted", object: nil, text: text, type: type, sensitivity: sensitivity,
+            confidence: 1.0, importance: 0.7)
+        let id = try await store.insertFact(draft, tentative: false)
+        let stored = try await store.fact(id) != nil
+        return ToolResult.result(
+            ok: true, summary: "Got it.", data: ["id": .number(Double(id))],
+            verification: stored ? .verified : .unverified("not found after saving"), undo: nil)
+    }
+
+    static let memoryForget = ToolDefinition(
+        name: "memory.forget",
+        description: "Forget a memory: give its id from memory.search, or describe it.",
+        schema: .object([.init("query", .string(description: "Memory id or a description of it"))]),
+        risk: .reversible, pack: .core, outputClass: .c2
+    ) { args, ctx in
+        let query = try ToolKit.required(args, "query")
+        guard let store = ctx.services.memory else { return .fail("Memory isn't available yet.") }
+        let target: Fact?
+        if let id = Int64(query) {
+            target = try await store.fact(id)
+        } else {
+            target = try await store.searchFacts(query, limit: 1).first?.0
+        }
+        guard let target else { return .fail("I couldn't find that memory.") }
+        try await store.forget(target.id)
+        return .ok("Forgotten.", data: ["id": .number(Double(target.id)), "text": .string(target.text)])
+    }
+
+    static let askUser = ToolDefinition(
+        name: ControlTool.askUser,
+        description: "Ask the owner one short question with 2–3 concrete options when WHO or WHICH is unclear.",
+        schema: .object([
+            .init("question", .string(description: "One short question")),
+            .init("options", .array(items: .string(), minItems: 2, maxItems: 3)),
+        ]),
+        risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
+
+    static let reportUnsupported = ToolDefinition(
+        name: ControlTool.reportUnsupported,
+        description: "Say honestly that Omi can't do something yet, with the closest thing it can do.",
+        schema: .object([
+            .init("feature", .string(description: "What the owner wanted, in a few words")),
+            .init("closest", .string(description: "The closest thing Omi can do instead"), required: false),
+        ]),
+        risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
+
+    static let loadTools = ToolDefinition(
+        name: ControlTool.loadTools,
+        description: "Load another pack of tools: system (volume, battery, screenshot, dark mode), apps (quit, hide, windows), "
+            + "files (move, trash), shell, dev (Claude Code), spotify, notes, gmail, calendar.",
+        schema: .object([
+            .init(
+                "pack",
+                .string(enumValues: ["system", "apps", "files", "shell", "dev", "spotify", "notes", "gmail", "calendar"]))
+        ]),
+        risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
+}
