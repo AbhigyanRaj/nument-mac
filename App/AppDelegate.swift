@@ -65,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 voice.settingsSnapshot = { prefsStore.snapshot }
+                settingsWindow.onSettingsChanged = { [weak voice] snap in voice?.applySettings(snap) }
+                settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
                 voice.polishSettings = { (prefsStore.snapshot.dictationPolish, prefsStore.snapshot.dictationHindiScript) }
                 do {
                     if let bridge = self.bridge {
@@ -124,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] {
-            if demo == "settings" { settingsWindow.show() } else if demo == "onboarding" { onboarding.show() } else if demo == "capsule" { capsule.model.level = 0.7; capsule.model.preview = "Shipping the build tonight, QA signed off"; capsule.show() } else { showDemo(demo) }
+            if demo == "settings" { settingsWindow.show(page: ProcessInfo.processInfo.environment["OMI_SETTINGS_PAGE"].flatMap(SettingsPage.init(rawValue:))) } else if demo == "onboarding" { onboarding.show() } else if demo == "capsule" { capsule.model.level = 0.7; capsule.model.preview = "Shipping the build tonight, QA signed off"; capsule.show() } else { showDemo(demo) }
         }
     }
 

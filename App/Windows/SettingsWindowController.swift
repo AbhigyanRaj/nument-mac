@@ -1,6 +1,7 @@
 import AppKit
 import OmiFoundation
 import OmiInput
+import OmiTTS
 import OmiUI
 import SwiftUI
 
@@ -19,6 +20,11 @@ final class SettingsWindowController {
         self.store = store
         load()
         model.onChange = { [weak self] m in self?.save(m) }
+        model.onAction = { action in
+            if action == "openVoices", let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") {
+                NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     func show(page: SettingsPage? = nil) {
@@ -35,6 +41,7 @@ final class SettingsWindowController {
             window = w
         }
         refreshStatus()
+        refreshVoices()
         onShow(model)
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
@@ -52,10 +59,28 @@ final class SettingsWindowController {
         model.voiceID = s.voiceIDEnabled
         model.bargeIn = s.bargeIn
         model.earconVolume = s.earconVolume
+        model.voiceEnglish = s.ttsVoiceEnglish
+        model.voiceHinglish = s.ttsVoiceHinglish
+        model.voiceRate = s.voiceRate
         model.gestureKey = Self.keyNames.first { $0.0 == s.gestureKey }?.1 ?? "Control"
         model.fasterSingleTap = s.fasterSingleTap
         model.localOnly = s.privacyLocalOnly
         model.cloudSpeechFallback = s.asrCloudFallback
+    }
+
+    /// Installed voices, best first (re-read on every open so new downloads show up).
+    func refreshVoices() {
+        let picker = VoicePicker(voices: AppleSpeechEngine.installedVoices())
+        func choices(_ list: [VoiceInfo]) -> [VoiceChoice] {
+            list.map { v in
+                let region = Locale(identifier: "en").localizedString(forRegionCode: v.language.split(separator: "-").last.map(String.init) ?? "") ?? v.language
+                return VoiceChoice(id: v.id.rawValue, name: v.name, detail: "\(v.quality.label) · \(region)")
+            }
+        }
+        let english = picker.ranked(for: .english), hinglish = picker.ranked(for: .hinglish)
+        model.englishVoices = choices(english)
+        model.hinglishVoices = choices(hinglish)
+        model.hasNaturalVoice = english.contains { $0.quality >= .enhanced }
     }
 
     private func save(_ m: SettingsModel) {
@@ -71,6 +96,9 @@ final class SettingsWindowController {
             s.voiceIDEnabled = m.voiceID
             s.bargeIn = m.bargeIn
             s.earconVolume = m.earconVolume
+            s.ttsVoiceEnglish = m.voiceEnglish
+            s.ttsVoiceHinglish = m.voiceHinglish
+            s.voiceRate = m.voiceRate
             s.gestureKey = Self.keyNames.first { $0.1 == m.gestureKey }?.0 ?? .control
             s.fasterSingleTap = m.fasterSingleTap
             s.privacyLocalOnly = m.localOnly

@@ -337,6 +337,25 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Settings changed: voices, speed, wake word apply right away.
+    func applySettings(_ snapshot: SettingsSnapshot) {
+        if let speech { Task { await speech.update(settings: snapshot) } }
+        let wake = snapshot.wakeHeyEnabled || snapshot.wakePlainEnabled
+        if wake != wakeEnabled {
+            wakeEnabled = wake
+            if wake { startWakeListening() } else { stopWakeListening() }
+        }
+    }
+
+    /// Settings ▶ button: a short line in the chosen voice ("" = automatic).
+    func previewVoice(id: String, hinglish: Bool) {
+        guard let speech else { return }
+        let name = settingsSnapshot().ownerName.split(separator: " ").first.map(String.init) ?? ""
+        let line = hinglish ? "Haan \(name), main Omi. Bolo, kya karna hai?" : "Hi \(name), it's Omi. This is how I'll sound."
+        stopSpeaking()
+        Task { await speech.stop(fadeMs: 30); _ = await speech.speak(line, language: hinglish ? .hinglish : .english, voice: id.isEmpty ? nil : VoiceID(id)).outcome() }
+    }
+
     /// Debug (OMI_QWEN_PROBE): load Qwen in the signed app and transcribe a file of 16 kHz Float32 samples.
     func probeASR(rawFile: String) {
         guard let qwen else { print("QWEN no model"); fflush(stdout); return }
@@ -465,6 +484,7 @@ final class VoiceCoordinator {
             try? await Task.sleep(for: .milliseconds(250))   // let the speaker tail die out
             guard let self, self.mode == .idle, self.panel.isVisible else { return }
             if case .confirm = self.panel.model.state { return }
+            guard self.settingsSnapshot().followUpSeconds > 0 else { self.scheduleAutoClose(); return }
             self.beginFollowUp()
         }
     }
@@ -479,7 +499,7 @@ final class VoiceCoordinator {
         panel.model.followUp = true       // the answer stays on screen with a "listening" footer
         Task { await runtime?.prewarm() }
         startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
-        armSilenceTimer(seconds: 6)
+        armSilenceTimer(seconds: Double(max(3, settingsSnapshot().followUpSeconds)))
     }
 
     /// Closes the conversation: panel away, wake word back on, memory session ends after a quiet spell.

@@ -42,6 +42,14 @@ public struct ConnectionRow: Identifiable, Sendable, Equatable {
     }
 }
 
+/// An installed voice for the Settings pickers.
+public struct VoiceChoice: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let detail: String
+    public init(id: String, name: String, detail: String) { self.id = id; self.name = name; self.detail = detail }
+}
+
 @MainActor @Observable
 public final class SettingsModel {
     public var page: SettingsPage = .general
@@ -58,6 +66,14 @@ public final class SettingsModel {
     public var voiceID = true
     public var bargeIn = true
     public var earconVolume = 0.6
+    // How Omi sounds ("" = automatic: best installed voice)
+    public var voiceEnglish = ""
+    public var voiceHinglish = ""
+    public var voiceRate = 1.05
+    public var englishVoices: [VoiceChoice] = []
+    public var hinglishVoices: [VoiceChoice] = []
+    public var hasNaturalVoice = true
+    public var onPreviewVoice: (_ id: String, _ hinglish: Bool) -> Void = { _, _ in }
     // Shortcuts
     public var gestureKey = "Control"
     public var fasterSingleTap = false
@@ -106,6 +122,19 @@ public struct SettingsView: View {
         .frame(minWidth: 900, minHeight: 620)
     }
 
+    private func voicePicker(_ selection: Binding<String>, _ voices: [VoiceChoice], hinglish: Bool) -> some View {
+        HStack(spacing: 8) {
+            Picker("", selection: selection) {
+                Text("Automatic (best installed)").tag("")
+                ForEach(voices) { v in Text("\(v.name)  ·  \(v.detail)").tag(v.id) }
+            }
+            .labelsHidden()
+            .frame(width: 260, alignment: .trailing)
+            Button { model.onPreviewVoice(selection.wrappedValue, hinglish) } label: { Image(systemName: "play.fill") }
+                .buttonStyle(SoftButtonStyle()).help("Preview")
+        }
+    }
+
     private var groups: [(String, [SettingsPage])] {
         var order: [String] = []
         var map: [String: [SettingsPage]] = [:]
@@ -118,7 +147,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)"
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)"
     }
 
     private var subtitle: String {
@@ -161,6 +190,23 @@ public struct SettingsView: View {
                 row("Only my voice", "Others can't wake Omi or hear personal things") { Toggle("", isOn: $model.voiceID).toggleStyle(.switch) }
                 row("Interrupt by talking", "Omi stops when you start speaking") { Toggle("", isOn: $model.bargeIn).toggleStyle(.switch) }
                 row("Sound volume", nil) { Slider(value: $model.earconVolume, in: 0...1).frame(width: 200) }
+            }
+            Text("How Omi sounds").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            card {
+                row("English voice", "Used when you talk in English") {
+                    voicePicker($model.voiceEnglish, model.englishVoices, hinglish: false)
+                }
+                row("Hinglish voice", "Used when you talk in Hinglish or Hindi") {
+                    voicePicker($model.voiceHinglish, model.hinglishVoices, hinglish: true)
+                }
+                row("Speaking speed", String(format: "%.2f×", model.voiceRate)) {
+                    Slider(value: $model.voiceRate, in: 0.8...1.4, step: 0.05).frame(width: 200)
+                }
+                if !model.hasNaturalVoice {
+                    row("Get a more natural voice", "Free from Apple, about 2 minutes: download “Ava (Premium)” and “Isha (Enhanced)”") {
+                        Button("Open voice downloads") { model.onAction("openVoices") }.buttonStyle(SoftButtonStyle())
+                    }
+                }
             }
         case .shortcuts:
             card {
