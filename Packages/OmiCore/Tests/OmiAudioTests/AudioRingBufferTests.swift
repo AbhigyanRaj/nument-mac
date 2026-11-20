@@ -15,9 +15,9 @@ import Testing
         return (result, Array(out.prefix(result.count)))
     }
 
-    @Test func defaultCapacityIs30SecondsAt16k() {
+    @Test func defaultCapacityIs120SecondsAt16k() {
         let ring = AudioRingBuffer()
-        #expect(ring.capacity == 480_000)
+        #expect(ring.capacity == 1_920_000)
         #expect(ring.endIndex == 0)
         #expect(ring.startIndex == 0)
     }
