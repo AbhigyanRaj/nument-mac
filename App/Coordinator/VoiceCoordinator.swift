@@ -40,6 +40,8 @@ final class VoiceCoordinator {
     var polisher: DictationPolisher?
     /// Spoken replies (Step 10). Voice turns speak + show; typed turns only show.
     private var speech: SpeechQueue?
+    /// Resolves once the voice is set up (first request right after launch waits for it instead of staying silent).
+    private var speechSetup: Task<SpeechQueue, Never>?
     /// Final words (Step 8.3): Qwen3-ASR on the captured audio; Apple's live text is the preview and fallback.
     private let qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
     private var captureStart: Int64 = 0
@@ -115,16 +117,29 @@ final class VoiceCoordinator {
     }
 
     /// Starts the microphone (idle mode) and, if enabled, wake-phrase spotting.
+    private(set) var audioReady = false
+
     func start() {
-        Task { @AudioActor [engine] in try? engine.start() }
+        Task { @AudioActor [engine] in
+            let ok = (try? engine.start()) != nil
+            await MainActor.run { [weak self] in self?.audioReady = ok }
+            if !ok { Log.audio.error("audio engine failed to start") }
+        }
+        // Watchdog: macOS's audio service can stall (e.g. right after sleep or a device change). Say so plainly.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, !self.audioReady else { return }
+            Log.audio.error("audio engine start is taking too long")
+            self.showNotice("Your Mac's audio isn't responding yet. Omi will start listening as soon as it does.")
+        }
         setUpSpeech()
         if wakeEnabled { startWakeListening() }
     }
 
     private func setUpSpeech() {
-        guard speech == nil else { return }
+        guard speech == nil, speechSetup == nil else { return }
         let engine = self.engine, settings = settingsSnapshot()
-        Task { [weak self] in
+        speechSetup = Task { [weak self] in
             let player = await SpeechPlayer(engine: engine)
             let debugMute = ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1"
             if debugMute { Task { @AudioActor in player.volume = 0 } }
@@ -136,7 +151,8 @@ final class VoiceCoordinator {
             self?.speech = queue
             if debugMute { Task { for await e in queue.events { print("TTS", e); fflush(stdout) } } }
             let voice = Self.speechConfiguration(settings).englishVoice ?? PhononSpeechEngine.defaultVoice
-            await tts.prewarm(voice: voice)
+            Task { await tts.prewarm(voice: voice) }
+            return queue
         }
     }
 
@@ -476,12 +492,13 @@ final class VoiceCoordinator {
         replyWords = []
         turnIsVoice = source == .voice
         var voiceOut: AsyncStream<String>.Continuation?
-        if source == .voice, replyStyle() == .speakAndShow, let speech {
+        if source == .voice, replyStyle() == .speakAndShow, let setup = speechSetup {
             let (stream, cont) = AsyncStream.makeStream(of: String.self)
             voiceOut = cont
             isSpeaking = true
             let language = Self.spokenLanguage(for: said)
             speakTask = Task { [weak self] in
+                let speech = await setup.value
                 _ = await speech.speak(stream, language: language).outcome()
                 self?.isSpeaking = false
                 self?.bargeTask?.cancel()

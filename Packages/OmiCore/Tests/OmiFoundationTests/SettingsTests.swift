@@ -39,7 +39,7 @@ final class TestDefaults {
         #expect(Set(keys).count == keys.count)
         #expect(keys.contains("ff.speculativeLLM"))
         #expect(keys.contains("wake.plain.sensitivity"))
-        #expect(keys.count == 43 + FeatureFlag.allCases.count)
+        #expect(keys.count == 44 + FeatureFlag.allCases.count)
     }
 
     @Test func roundTripThroughDefaults() throws {
