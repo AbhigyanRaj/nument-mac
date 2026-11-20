@@ -157,7 +157,7 @@ import Testing
         var s = SettingsSnapshot()
         s.voiceRate = 1.1
         s.ttsVoiceEnglish = "com.apple.voice.compact.en-IN.Rishi"
-        let c = SpeechQueueConfiguration(settings: s)
+        let c = SpeechQueueConfiguration(settings: s, ready: { _ in false })
         #expect(c.rate == 1.1)
         #expect(c.englishVoice == "com.apple.voice.compact.en-IN.Rishi")
         #expect(c.hinglishVoice == nil)

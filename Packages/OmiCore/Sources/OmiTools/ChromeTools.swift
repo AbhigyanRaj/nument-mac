@@ -11,16 +11,43 @@ public struct ChromeProfile: Sendable, Equatable {
 }
 
 public enum ChromeProfiles {
+    public static var localStateURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Google/Chrome/Local State")
+    }
+
     /// Reads Chrome's Local State (names + emails). Local only.
     public static func list() -> [ChromeProfile] {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Google/Chrome/Local State")
-        guard let data = try? Data(contentsOf: url),
-              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+        guard let data = try? Data(contentsOf: localStateURL) else { return [] }
+        return parse(localState: data)
+    }
+
+    /// Profiles in a Local State file (`profile.info_cache`: directory → name, user_name), in Chrome's own
+    /// order ("Default", "Profile 1", "Profile 2", … "Profile 10").
+    public static func parse(localState data: Data) -> [ChromeProfile] {
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: data),
               case .object(let cache)? = json["profile"]?["info_cache"] else { return [] }
         return cache.map { dir, v in
-            ChromeProfile(directory: dir, name: v["name"]?.stringValue ?? dir, email: v["user_name"]?.stringValue ?? "")
-        }.sorted { $0.directory < $1.directory }
+            let name = v["name"]?.stringValue ?? ""
+            return ChromeProfile(directory: dir, name: name.isEmpty ? dir : name, email: v["user_name"]?.stringValue ?? "")
+        }.sorted { order($0.directory) < order($1.directory) }
+    }
+
+    private static func order(_ dir: String) -> (Int, String) {
+        if dir == "Default" { return (0, "") }
+        if dir.hasPrefix("Profile "), let n = Int(dir.dropFirst(8)) { return (n + 1, "") }
+        return (Int.max, dir)
+    }
+
+    /// Directories of the profiles whose extension is connected, given the bridge sessions' emails. Emails match
+    /// case-insensitively; a session without an email (profile not signed in) counts for the only profile
+    /// without an email, if there is exactly one.
+    public static func connected(_ profiles: [ChromeProfile], sessionEmails: [String]) -> Set<String> {
+        let emails = Set(sessionEmails.map { $0.lowercased() }.filter { !$0.isEmpty })
+        var out = Set(profiles.filter { !$0.email.isEmpty && emails.contains($0.email.lowercased()) }.map(\.directory))
+        let anonymous = profiles.filter { $0.email.isEmpty }
+        if sessionEmails.contains(where: \.isEmpty), anonymous.count == 1 { out.insert(anonymous[0].directory) }
+        return out
     }
 
     /// Opens a URL in a specific profile (works even if that profile has no open window).

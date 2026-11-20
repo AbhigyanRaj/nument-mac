@@ -18,6 +18,7 @@ final class OnboardingWindowController {
     }
 
     init() {
+        ChromeSetup.wire(model.chrome)
         model.requestMic = { [weak self] in
             AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self?.refresh() } }
         }
@@ -70,6 +71,7 @@ final class OnboardingWindowController {
         model.micAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         model.inputMonitoringAllowed = GestureTap.hasPermission
         model.accessibilityAllowed = AXIsProcessTrusted()
+        if model.step == .chrome { ChromeSetup.refresh(model.chrome) }
     }
 
     static func openPane(_ anchor: String) {

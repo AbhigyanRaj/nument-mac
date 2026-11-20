@@ -71,6 +71,7 @@ public final class SettingsModel {
     public var voiceHinglish = ""
     public var voiceRate = 1.05
     public var englishVoices: [VoiceChoice] = []
+    /// Voices that read Hindi (Supertonic F1/M1 when installed, Apple hi-IN). `voiceHinglish` holds the pick.
     public var hinglishVoices: [VoiceChoice] = []
     public var hasNaturalVoice = true
     public var onPreviewVoice: (_ id: String, _ hinglish: Bool) -> Void = { _, _ in }
@@ -99,6 +100,8 @@ public final class SettingsModel {
     // Status rows
     public var providers: [ConnectionRow] = []
     public var chromeProfiles: [ConnectionRow] = []
+    /// Settings → Chrome: every Chrome profile with its connection status and a per-profile Set up.
+    public var chrome = ChromeSetupModel()
     public var permissions: [ConnectionRow] = []
     public var extras = SettingsExtras()
     public var onChange: (SettingsModel) -> Void = { _ in }
@@ -220,7 +223,7 @@ public struct SettingsView: View {
                 row("English voice", "Used when you talk in English") {
                     voicePicker($model.voiceEnglish, model.englishVoices, hinglish: false)
                 }
-                row("Hinglish voice", "Used when you talk in Hinglish or Hindi") {
+                row("Hindi voice", "Used when you talk in Hindi or Hinglish; Omi answers in Hindi") {
                     voicePicker($model.voiceHinglish, model.hinglishVoices, hinglish: true)
                 }
                 row("Speaking speed", String(format: "%.2f×", model.voiceRate)) {
@@ -264,8 +267,9 @@ public struct SettingsView: View {
                 .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
             statusCard(model.permissions, empty: "")
         case .chrome:
-            statusCard(model.chromeProfiles, empty: "No Chrome profile connected yet. Load the Omi extension in Chrome (Developer mode → Load unpacked).")
-            HStack { Spacer(); Button("Set up a profile") { model.onAction("chrome.connect") }.buttonStyle(SoftButtonStyle()) }
+            ChromeProfilesList(model: model.chrome)
+            Text("Do it once in each profile you want Omi to use. No Web Store needed.")
+                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
             examplesCard(["Summarize this page", "Switch to my Gmail tab", "Play lo-fi on YouTube", "Open my college mail in the iiitd profile"])
         case .memory: MemoryPage(x: model.extras)
         case .history: HistoryPage(x: model.extras)

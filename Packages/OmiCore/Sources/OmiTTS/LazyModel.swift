@@ -132,7 +132,7 @@ enum SentenceSplitter {
         let chars = Array(text)
         for (i, c) in chars.enumerated() {
             current.append(c)
-            let enders: Set<Character> = [".", "!", "?", "…", ";", ":"]
+            let enders: Set<Character> = [".", "!", "?", "…", ";", ":", "।", "॥"]
             let next = i + 1 < chars.count ? chars[i + 1] : " "
             if enders.contains(c), next == " " || next == "\n" {
                 let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)

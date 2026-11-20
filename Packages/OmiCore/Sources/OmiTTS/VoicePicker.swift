@@ -69,7 +69,13 @@ public struct VoicePicker: Sendable {
                 return $0.name < $1.name
             }
         case .hindi:
-            return usable.filter { $0.language == "hi-IN" }.sorted {
+            // Natural library voices that read Hindi (Supertonic F1, M1) before Apple's hi-IN voices.
+            return usable.filter(\.speaksHindi).sorted {
+                let (la, lb) = (VoiceEngineKind.of($0.id) != nil, VoiceEngineKind.of($1.id) != nil)
+                if la != lb { return la }
+                if la, $0.id == VoiceCatalog.defaultHindiVoice || $1.id == VoiceCatalog.defaultHindiVoice {
+                    return $0.id == VoiceCatalog.defaultHindiVoice
+                }
                 let (a, b) = (Self.score($0), Self.score($1))
                 if a != b { return a > b }
                 return $0.name < $1.name
@@ -83,11 +89,12 @@ public struct VoicePicker: Sendable {
     }
 
     /// The voice for one utterance: the owner's choice when installed, else the best automatic pick.
-    /// Devanagari text always gets a hi-IN voice (an en-IN voice can't read it).
+    /// Devanagari text always gets a voice that reads Hindi: the chosen Hindi voice, else Supertonic F1 when
+    /// installed, else Apple's best hi-IN voice (an English voice can't read it).
     public func voice(for language: SpokenLanguage, text: String = "", preferred: VoiceID? = nil) -> VoiceInfo? {
         let effective: SpokenLanguage = SpeechText.containsDevanagari(text) ? .hindi : language
         if let preferred, let chosen = usable.first(where: { $0.id == preferred }) {
-            let fits = effective != .hindi || chosen.language == "hi-IN"
+            let fits = effective != .hindi || chosen.speaksHindi
             if fits { return chosen }
         }
         // The chosen voice is gone (library pack deleted, paused or not downloaded yet): Juniper, not a random pick.

@@ -41,9 +41,7 @@ public class LibraryVoiceEngine<Model: Sendable>: @unchecked Sendable {
 
     public func availableVoices() -> [VoiceInfo] {
         guard library.isReady(pack.id) else { return [] }
-        return pack.voices.map {
-            VoiceInfo(id: $0.id, name: $0.name, language: "en-US", quality: .premium, gender: $0.gender)
-        }
+        return pack.voices.map(\.info)
     }
 
     /// Runs `body` with the loaded model inside the crash guard and streams what it yields.
@@ -201,28 +199,38 @@ public final class SupertonicSpeechEngine: LibraryVoiceEngine<SupertonicSpeechEn
             load: { dir in
                 let m = Supertonic3Manager(directory: dir)
                 try await m.initialize()
+                // One missing style (a pack installed before M1 was added) must not take the others down.
                 var styles: [String: Supertonic3VoiceStyle] = [:]
+                var lastError: (any Error)?
                 for v in voices {
                     guard let voice = Supertonic3Voice(name: v) else { continue }
-                    styles[v] = try await Supertonic3ResourceDownloader.loadVoiceStyle(voice, directory: dir)
+                    do { styles[v] = try await Supertonic3ResourceDownloader.loadVoiceStyle(voice, directory: dir) }
+                    catch { lastError = error }
                 }
+                if styles.isEmpty, let lastError { throw lastError }
                 return Loaded(manager: m, styles: styles)
             },
             release: { await $0.manager.cleanup() })
+    }
+
+    /// Supertonic's language code for one sentence: Hindi when it has any Devanagari ("मीटिंग Google पर है"),
+    /// otherwise English. Roman Hinglish stays "en" (the Hindi front end only reads Devanagari).
+    public static func language(for text: String) -> String {
+        SpeechText.containsDevanagari(text) ? "hi" : "en"
     }
 
     public func synthesize(_ request: SynthesisRequest) -> AsyncThrowingStream<SpeechAudio, any Error> {
         let voice = LibraryVoice.modelVoice(of: request.voice, default: "F1")
         let steps = min(max(request.options.qualitySteps ?? Self.defaultSteps, Self.stepRange.lowerBound), Self.stepRange.upperBound)
         return stream(request) { loaded, req, yield in
-            guard let style = loaded.styles[voice] ?? loaded.styles.values.first else {
+            guard let style = loaded.styles[voice] ?? loaded.styles["F1"] ?? loaded.styles.values.first else {
                 throw OmiError(.voiceFailed, underlying: "supertonic style \(voice) missing")
             }
             let resampler = PCMResampler(from: Double(Supertonic3Constants.sampleRate), to: req.sampleRate)
             for sentence in SentenceSplitter.split(req.text) {
                 try Task.checkCancellation()
                 let out = try await loaded.manager.synthesize(
-                    text: sentence, language: "en", style: style, totalSteps: steps, speed: 1.0)
+                    text: sentence, language: Self.language(for: sentence), style: style, totalSteps: steps, speed: 1.0)
                 try Task.checkCancellation()
                 if let b = resampler.convert(out.samples) { yield(SpeechAudio(b)) }
             }

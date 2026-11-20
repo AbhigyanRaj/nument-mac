@@ -61,10 +61,12 @@ public struct VoiceInfo: Sendable, Hashable, Identifiable, Codable {
     public let isNovelty: Bool
     /// Personal Voice needs separate authorization; never auto-picked.
     public let isPersonal: Bool
+    /// Other BCP-47 tags this voice reads natively (Supertonic: `hi-IN` besides English).
+    public let alsoSpeaks: [String]
 
     public init(
         id: VoiceID, name: String, language: String, quality: VoiceQuality, gender: Gender = .unspecified,
-        isNovelty: Bool = false, isPersonal: Bool = false
+        isNovelty: Bool = false, isPersonal: Bool = false, alsoSpeaks: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -73,7 +75,27 @@ public struct VoiceInfo: Sendable, Hashable, Identifiable, Codable {
         self.gender = gender
         self.isNovelty = isNovelty
         self.isPersonal = isPersonal
+        self.alsoSpeaks = alsoSpeaks
     }
+
+    private enum CodingKeys: String, CodingKey { case id, name, language, quality, gender, isNovelty, isPersonal, alsoSpeaks }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(VoiceID.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
+            language: try c.decode(String.self, forKey: .language), quality: try c.decode(VoiceQuality.self, forKey: .quality),
+            gender: try c.decodeIfPresent(Gender.self, forKey: .gender) ?? .unspecified,
+            isNovelty: try c.decodeIfPresent(Bool.self, forKey: .isNovelty) ?? false,
+            isPersonal: try c.decodeIfPresent(Bool.self, forKey: .isPersonal) ?? false,
+            alsoSpeaks: try c.decodeIfPresent([String].self, forKey: .alsoSpeaks) ?? [])
+    }
+
+    /// Whether the voice reads `locale` (its own language or one it also speaks).
+    public func speaks(_ locale: String) -> Bool { language == locale || alsoSpeaks.contains(locale) }
+
+    /// Reads Devanagari Hindi (Apple hi-IN voices, Supertonic).
+    public var speaksHindi: Bool { speaks("hi-IN") }
 
     /// Eloquence (Eddy, Flo, …) and legacy MacinTalk voices (Fred, Kathy, …) sound robotic: ranked last.
     public var isLowFidelity: Bool {

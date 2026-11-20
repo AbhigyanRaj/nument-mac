@@ -63,11 +63,20 @@ public struct SpeechQueueConfiguration: Sendable, Equatable {
         self.lookahead = lookahead
     }
 
-    public init(settings: SettingsSnapshot) {
+    /// The Hindi voice (Settings → Hindi voice; stored as the old "Hinglish voice" key). Same as `hinglishVoice`.
+    public var hindiVoice: VoiceID? {
+        get { hinglishVoice }
+        set { hinglishVoice = newValue }
+    }
+
+    /// `ready` says whether a library voice's pack is installed (defaults to the shared voice library).
+    public init(settings: SettingsSnapshot,
+                ready: @Sendable (VoiceID) -> Bool = { VoiceLibrary.shared.isReady(voice: $0) }) {
         self.init(
             rate: settings.voiceRate,
             englishVoice: settings.ttsVoiceEnglish.isEmpty ? nil : VoiceID(settings.ttsVoiceEnglish),
-            hinglishVoice: settings.ttsVoiceHinglish.isEmpty ? nil : VoiceID(settings.ttsVoiceHinglish))
+            hinglishVoice: Self.hindiVoice(chosen: settings.ttsVoiceHinglish.isEmpty ? nil : VoiceID(settings.ttsVoiceHinglish),
+                                           ready: ready))
         voiceOptions = [
             .phonon: VoiceOptions(expressiveness: settings.voicePhononExpressiveness),
             .pocket: VoiceOptions(expressiveness: settings.voicePocketExpressiveness),
@@ -78,6 +87,17 @@ public struct SpeechQueueConfiguration: Sendable, Equatable {
     /// Options for the engine that speaks `voice`.
     public func options(for voice: VoiceID) -> VoiceOptions {
         VoiceEngineKind.of(voice).flatMap { voiceOptions[$0] } ?? VoiceOptions()
+    }
+
+    /// The voice for Hindi replies: the owner's pick when it reads Hindi (Supertonic F1/M1 installed, or any Apple
+    /// voice they chose), else Supertonic F1 when installed, else nil (the picker then uses Apple's best hi-IN voice).
+    /// An English library voice (Juniper, Heart, a leftover "Hinglish voice") is not a Hindi pick.
+    public static func hindiVoice(chosen: VoiceID?, ready: (VoiceID) -> Bool) -> VoiceID? {
+        if let chosen {
+            if VoiceEngineKind.of(chosen) == nil { return chosen }
+            if VoiceCatalog.voice(chosen)?.alsoSpeaks.contains("hi-IN") == true, ready(chosen) { return chosen }
+        }
+        return ready(VoiceCatalog.defaultHindiVoice) ? VoiceCatalog.defaultHindiVoice : nil
     }
 
     func preferredVoice(for language: SpokenLanguage) -> VoiceID? {
@@ -125,6 +145,18 @@ public actor SpeechQueue {
         self.normalizer = SpeechText(lexicon: lexicon)
         self.picker = VoicePicker(voices: voices ?? engine.availableVoices())
         (events, eventSink) = AsyncStream.makeStream(of: SpeechEvent.self, bufferingPolicy: .bufferingNewest(64))
+        // A voice pack finished installing (Supertonic in the background at launch) or was removed: re-read
+        // the installed voices so Hindi text reaches F1 without a restart.
+        if voices == nil, let library = (engine as? RoutedSpeechEngine)?.library {
+            let events = library.events()
+            Task { [weak self] in
+                for await e in events {
+                    if case .downloading = e.status { continue }
+                    guard let self else { return }
+                    await self.refreshVoices()
+                }
+            }
+        }
     }
 
     // MARK: Settings
