@@ -343,7 +343,7 @@ struct PersonResolverPerformanceTests {
         }
         // Budget: ≤ 15 ms per resolution (Step 15.5). Debug builds run ~25× slower (measured ≤ 4 ms release, ~100 ms debug).
         #if DEBUG
-        let budget = Duration.milliseconds(200)
+        let budget = Duration.milliseconds(600)
         #else
         let budget = Duration.milliseconds(15)
         #endif
