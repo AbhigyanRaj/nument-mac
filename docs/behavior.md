@@ -16,7 +16,14 @@
 | Can't do it | Says so plainly + the closest thing it can do. |
 | In a call (Meet / Zoom) | Wake word ignored; ⌥ still works. Meet: offers to take notes. |
 | Its own voice says "Omi" | Ignored. |
-| Small talk | Chats like a friend, remembers this conversation, refers to past ones as "you asked me / I told you". |
+| Small talk | Chats like a friend, remembers this conversation, refers to past ones as "you asked me / I told you". Slim chat request (~700 tokens, compact prompt + 3 tools); the request can start while you're still pausing (speculative start) and is reused if your final words match. |
+| "What did we talk about yesterday?" | Recall brings that day's conversations (episodes), newest first. |
+| First minute at the Mac after 8:00 (configurable) | Morning brief card: today's meetings, important unread mail, unread WhatsApp chats, what's due. One masked LLM call; works without Google (says what's missing). Spoken only if "Say them out loud" is on. |
+| Meeting in 5 min | Card "Standup starts in 5 minutes." with Open (Meet link). |
+| Something you promised is due / "you said you'd reply to X" | One card, once a day per item. At most 3 nudges an hour (Settings → Proactive), none in quiet hours (22:00 to 7:00). |
+| "Remind me at 6 to call Maa" / "tell me when Rahul replies" / "when the build in nument finishes" | `watch.add`: a reminder or watcher, kept in the database; a card when it fires (reminders fire even in quiet hours). |
+| Once a week | "What I learned about you" card: new and changed facts, Keep / Forget each. |
+| In a call, dictating, listening or speaking | No proactive cards; they wait until Omi is idle. |
 | Conversation idle 2 min | Memory written (first person), session ends. |
 | Control tap | Dictation capsule; Control again inserts (polished); Esc cancels. Music ducks. |
 

@@ -75,7 +75,8 @@ enum Brain {
         let services = ToolServices(apps: { appResolver }, gmail: gmail, calendar: calendar,
                                     memory: env.memory, recall: recall, secrets: env.secrets,
                                     whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
-                                    timeline: env.timeline, lexicon: lexicon, meetings: meetings)
+                                    timeline: env.timeline, lexicon: lexicon, meetings: meetings,
+                                    watchers: ProactiveStore(env.database))
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,

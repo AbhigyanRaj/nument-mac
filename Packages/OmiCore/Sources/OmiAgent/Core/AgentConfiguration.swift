@@ -35,6 +35,13 @@ public struct AgentConfiguration: Sendable {
         "Figma", "Zoom", "Siri", "Alexa", "Swiggy", "Zomato", "Uber", "Ola", "GPay", "Paytm", "PhonePe", "Instagram",
     ]
     public var budgets = ContextBudgets()
+    /// Chat turns (C1): compact prompt (`system-chat.md`), three tools, smaller context budgets.
+    public var slimChat = true
+    public var chatBudgets = ContextBudgets.chat
+    /// `prepareTurn` may start chat requests before the owner finishes (C2).
+    public var speculativeChat = true
+    /// An uncommitted speculative request is dropped after this long.
+    public var speculationLifetime: Duration = .seconds(15)
     public var risk = RiskEngine()
     public var timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current
     /// Run memory extraction in `endSession()`.

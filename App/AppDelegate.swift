@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var voice: VoiceCoordinator?
     private lazy var capsule = CapsuleController()
     private var voiceID: VoiceIDService?
+    private var proactive: ProactiveCoordinator?
     private var enrollClips: [[Float]] = [[], [], []]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -104,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.env?.recorder.timelineEnabled = snap.timelineEnabled
                     self?.env?.recorder.clipboardEnabled = snap.clipboardEnabled
                     self?.applyGestureKeys(snap)
+                    self?.proactive?.apply(snap)
                 }
                 AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)
                 settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
@@ -143,6 +145,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     voice.applyWakeCalibration(cal)
                 }
                 voice.applySettings(settingsStore.snapshot)
+                let proactive = ProactiveCoordinator.make(env: env, panel: panel, settings: settingsStore.snapshot)
+                proactive.isBusy = { [weak voice] in voice.map { $0.mode != .idle || $0.isSpeaking || $0.inCall() } ?? true }
+                proactive.speak = { [weak voice] line in voice?.speakNotice(line) }
+                voice.onActivity = { [weak proactive] in proactive?.noteActivity() }
+                if OnboardingWindowController.isComplete { proactive.start() }
+                self.proactive = proactive
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
@@ -163,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !name.isEmpty { self.settingsStore.update { $0.ownerName = name } }
                 self.startGestures()
                 self.voice?.start()
+                self.proactive?.start()
             }
             onboarding.show()
             // Start the tap as soon as Input Monitoring is granted, so "Try it" works inside onboarding.

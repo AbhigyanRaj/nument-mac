@@ -110,6 +110,10 @@ public struct CaseResult: Codable, Sendable {
     public var warnings: [String]
     /// Input tokens of the first LLM call (system prompt + tools + context): the prompt-size cost of a turn.
     public var firstCallInputTokens: Int?
+    /// Successful `chat` job calls (C1): input tokens, ₹ and time to first token of each.
+    public var chatInputTokens: [Int]?
+    public var chatCostINR: [Double]?
+    public var chatTTFTMs: [Int]?
 }
 
 // MARK: - Runner
@@ -262,6 +266,12 @@ public struct EvalRunner: Sendable {
         let calls = await recorder.calls
         result.llmCalls = calls.count
         result.firstCallInputTokens = calls.first(where: { $0.status == "ok" })?.inputTokens
+        let chat = calls.filter { $0.status == "ok" && $0.job == Job.chat.rawValue }
+        if !chat.isEmpty {
+            result.chatInputTokens = chat.compactMap(\.inputTokens)
+            result.chatCostINR = chat.compactMap(\.costINR)
+            result.chatTTFTMs = chat.compactMap(\.ttftMs)
+        }
         result.costINR = calls.compactMap(\.costINR).reduce(0, +)
         result.models = Array(Set(calls.filter { $0.status == "ok" }.map(\.model))).sorted()
         if let last = result.turns.last {

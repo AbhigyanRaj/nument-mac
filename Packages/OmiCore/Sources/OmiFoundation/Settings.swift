@@ -54,6 +54,14 @@ public enum SettingsKeys {
     public static let remindersBackend = "reminders.backend"
     public static let backupEnabled = "backup.enabled"
     public static let backupFolder = "backup.folder"
+    public static let proactiveBriefEnabled = "proactive.brief.enabled"
+    public static let proactiveBriefMinutes = "proactive.brief.minutes"
+    public static let proactiveSpeak = "proactive.speak"
+    public static let proactiveNudges = "proactive.nudges.enabled"
+    public static let proactiveMaxNudgesPerHour = "proactive.nudges.maxPerHour"
+    public static let proactiveQuietStart = "proactive.quiet.start"
+    public static let proactiveQuietEnd = "proactive.quiet.end"
+    public static let proactiveMemoryReview = "proactive.memoryReview"
     public static let featureFlagPrefix = "ff."
 
     /// Every key the app owns (excluding `settings.schemaVersion`), including `ff.*`.
@@ -259,6 +267,15 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var remindersBackend = RemindersBackend.googleCalendar
     public var backupEnabled = true
     public var backupFolder = SettingsSnapshot.defaultBackupFolder
+    /// Proactive (Settings → Proactive): morning brief, nudges, quiet hours. Times are minutes after midnight.
+    public var proactiveBriefEnabled = true
+    public var proactiveBriefMinutes = 8 * 60
+    public var proactiveSpeak = false
+    public var proactiveNudges = true
+    public var proactiveMaxNudgesPerHour = 3
+    public var proactiveQuietStart = 22 * 60
+    public var proactiveQuietEnd = 7 * 60
+    public var proactiveMemoryReview = true
     public var featureFlags = FeatureFlags()
 
     public init() {}
@@ -364,6 +381,14 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.remindersBackend, \.remindersBackend),
             field(K.backupEnabled, \.backupEnabled),
             field(K.backupFolder, \.backupFolder),
+            field(K.proactiveBriefEnabled, \.proactiveBriefEnabled),
+            field(K.proactiveBriefMinutes, \.proactiveBriefMinutes),
+            field(K.proactiveSpeak, \.proactiveSpeak),
+            field(K.proactiveNudges, \.proactiveNudges),
+            field(K.proactiveMaxNudgesPerHour, \.proactiveMaxNudgesPerHour),
+            field(K.proactiveQuietStart, \.proactiveQuietStart),
+            field(K.proactiveQuietEnd, \.proactiveQuietEnd),
+            field(K.proactiveMemoryReview, \.proactiveMemoryReview),
         ]
         return base + FeatureFlag.allCases.map(flagField)
     }()

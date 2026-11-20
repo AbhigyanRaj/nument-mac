@@ -145,6 +145,28 @@ public struct MemoryStore: Sendable {
         try await writer.write { db in try db.execute(sql: "UPDATE fact SET deleted_at = ? WHERE id = ?", arguments: [now, id]) }
     }
 
+    /// Facts learned or changed since `date` (weekly "what I know about you" review, B3), newest first.
+    /// `previous` is the text the fact replaced, if any. Facts the owner already confirmed since then are left out.
+    public func factsLearned(since date: Date, limit: Int = 12) async throws -> [(fact: Fact, previous: String?)] {
+        let since = date.epochMilliseconds
+        return try await writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT fact.*, (SELECT old.text FROM fact old WHERE old.superseded_by = fact.id ORDER BY old.id DESC LIMIT 1) AS previous_text
+                FROM fact WHERE deleted_at IS NULL AND superseded_by IS NULL AND created_at >= ?
+                AND (last_confirmed_at IS NULL OR last_confirmed_at <= created_at)
+                ORDER BY created_at DESC, id DESC LIMIT ?
+                """, arguments: [since, limit]).map { (Self.fact($0), $0["previous_text"] as String?) }
+        }
+    }
+
+    /// The owner said "keep" in the memory review: no longer tentative, confirmed now.
+    public func confirm(_ id: Int64) async throws {
+        let now = clock.now.epochMilliseconds
+        try await writer.write { db in
+            try db.execute(sql: "UPDATE fact SET tentative = 0, last_confirmed_at = ? WHERE id = ?", arguments: [now + 1, id])
+        }
+    }
+
     public func setPinned(_ id: Int64, _ pinned: Bool) async throws {
         try await writer.write { db in try db.execute(sql: "UPDATE fact SET pinned = ? WHERE id = ?", arguments: [pinned, id]) }
     }

@@ -229,6 +229,10 @@ final class VoiceCoordinator {
     static let stopWords: Set<String> = ["stop", "ruko", "ruk", "bas", "wait", "chup", "enough", "cancel", "रुको", "बस", "रुक", "चुप"]
     private var duplexTask: Task<Void, Never>?
     private var currentTurnID = UUID()
+    /// Text already sent ahead to the AI during the owner's last pause (speculative start).
+    private var speculatedText = ""
+    /// Called when the owner starts talking to Omi (proactive engine uses it as "first activity").
+    var onActivity: (() -> Void)?
     private var activeAudio = false
 
     /// Echo cancellation + noise suppression for the whole conversation (Step 7.3); idle capture otherwise.
@@ -465,6 +469,8 @@ final class VoiceCoordinator {
 
     func beginListening(prefill: String) {
         guard mode == .idle else { return }
+        onActivity?()
+        speculatedText = ""
         stopWakeListening()
         mode = .listening
         finalText = prefill
@@ -649,6 +655,17 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Proactive cards (brief, nudges, reminders) can say one short line when Omi is free.
+    func speakNotice(_ text: String) {
+        guard mode == .idle, !isSpeaking, !inCall(), let setup = speechSetup else { return }
+        isSpeaking = true
+        let lang = Self.spokenLanguage(for: text)
+        speakTask = Task { [weak self] in
+            _ = await setup.value.speak(Self.noDash(text), language: lang).outcome()
+            self?.isSpeaking = false
+        }
+    }
+
     /// Debug: run a request as if spoken (OMI_ASK_VOICE).
     func submitAsVoice(_ text: String) {
         stopWakeListening(); openSessionIfNeeded(); run(text, source: .voice)
@@ -708,7 +725,7 @@ final class VoiceCoordinator {
             self?.ackSent = false
             self?.replyCut = false
             defer { voiceOut?.finish() }
-            for await e in await runtime.handle(AgentInput(said, source: source, live: live)) {
+            for await e in await runtime.commitTurn(text: said, source: source, live: live) {
                 guard let self else { return }
                 switch e {
                 case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
@@ -800,6 +817,8 @@ final class VoiceCoordinator {
 
     /// Closes the conversation: panel away, wake word back on, memory session ends after a quiet spell.
     private func endConversation(say goodbye: String? = nil) {
+        Task { await runtime?.cancelSpeculation() }
+        speculatedText = ""
         if ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1" { print("CONVERSATION closed"); fflush(stdout) }
         silenceTimer?.cancel()
         stopFeeding()
@@ -866,6 +885,8 @@ final class VoiceCoordinator {
     }
 
     func cancelAll() {
+        Task { await runtime?.cancelSpeculation() }
+        speculatedText = ""
         unduck()
         setActiveAudio(false)
         stopConfirmListening()
@@ -982,6 +1003,12 @@ final class VoiceCoordinator {
                 guard let self, self.mode == .listening || self.confirmListening else { continue }
                 let text = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
                 guard !text.isEmpty, let quietFor = clock.silenceSeconds() else { continue }
+                // Think early: after 0.2 s of quiet, start the AI on what's been said (chat turns only; no actions).
+                if quietFor >= 0.2, self.mode == .listening, !self.confirmListening, text != self.speculatedText {
+                    self.speculatedText = text
+                    let words = self.spotter.spot(text).map { $0.remainder.isEmpty ? text : $0.remainder } ?? text
+                    Task { await self.runtime?.prepareTurn(text: words) }
+                }
                 // Apple adds punctuation: a finished sentence needs less waiting than a trailing phrase.
                 let last = PhraseSpotter.normalize(text).last ?? ""
                 let needed = Self.holdWords.contains(last) ? 1.0

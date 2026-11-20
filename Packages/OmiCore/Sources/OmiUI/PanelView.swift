@@ -48,6 +48,33 @@ public struct RecentItem: Identifiable, Sendable, Equatable {
     }
 }
 
+/// A proactive card (morning brief, nudge, reminder, watcher, weekly memory review).
+public struct CardInfo: Sendable, Equatable {
+    public struct Action: Identifiable, Sendable, Equatable {
+        public let id: String
+        public var label: String
+        public var primary: Bool
+        public init(id: String, label: String, primary: Bool = false) { self.id = id; self.label = label; self.primary = primary }
+    }
+    public struct Row: Identifiable, Sendable, Equatable {
+        public let id: String
+        public var glyph: String, text: String
+        public var detail: String?
+        public var actions: [Action]
+        public init(id: String, glyph: String, text: String, detail: String? = nil, actions: [Action] = []) {
+            self.id = id; self.glyph = glyph; self.text = text; self.detail = detail; self.actions = actions
+        }
+    }
+    public var id: String
+    public var badge: String
+    public var title: String
+    public var rows: [Row]
+    public var actions: [Action]
+    public init(id: String, badge: String, title: String, rows: [Row] = [], actions: [Action] = []) {
+        self.id = id; self.badge = badge; self.title = title; self.rows = rows; self.actions = actions
+    }
+}
+
 public enum PanelState: Sendable, Equatable {
     case idle(greeting: String, recent: [RecentItem], suggestions: [String], openLoops: [String])
     case listening(final: String, interim: String)
@@ -61,6 +88,7 @@ public enum PanelState: Sendable, Equatable {
     case unsupported(message: String, alternative: String?)
     case permission(title: String, why: String)
     case offline(abilities: [String])
+    case card(CardInfo)
 }
 
 @MainActor @Observable
@@ -81,6 +109,8 @@ public final class PanelModel {
     public var onSubmitText: (String) -> Void = { _ in }
     public var onSuggestion: (String) -> Void = { _ in }
     public var onOpenSettings: () -> Void = {}
+    /// A proactive card button: action id, and the row id for per-row buttons (Keep / Forget).
+    public var onCardAction: (_ action: String, _ row: String?) -> Void = { _, _ in }
 
     public init(state: PanelState = .idle(greeting: "Hi.", recent: [], suggestions: [], openLoops: [])) { self.state = state }
 }
@@ -150,6 +180,7 @@ public struct PanelView: View {
         case .unsupported: Badge("Not yet", tone: .gray)
         case .permission: Badge("Permission needed", tone: .yellow)
         case .offline: Badge("Offline", tone: .gray)
+        case .card(let c): Badge(c.badge, tone: .indigo)
         case .idle, .answer:
             HStack(spacing: 6) { Circle().fill(OmiTheme.success).frame(width: 7, height: 7); Text(model.quietMode ? "Quiet" : "Ready") }
                 .font(OmiTheme.label(12.5)).foregroundStyle(OmiTheme.tx2)
@@ -191,6 +222,7 @@ public struct PanelView: View {
         case .unsupported(let m, _): serif(Text(m)).padding(.horizontal, 22).padding(.vertical, 18)
         case .permission(let t, _): serif(Text(t)).padding(.horizontal, 22).padding(.vertical, 18)
         case .offline: serif(Text("You're offline.")).padding(.horizontal, 22).padding(.vertical, 18)
+        case .card(let c): serif(Text(c.title)).padding(.horizontal, 22).padding(.vertical, 18)
         }
     }
 
@@ -266,6 +298,26 @@ public struct PanelView: View {
                 section("I can still do")
                 ForEach(abilities, id: \.self) { row(glyph: "✓", $0, trailing: nil) }
             }
+        case .card(let c):
+            if !c.rows.isEmpty {
+                card {
+                    ForEach(c.rows) { r in
+                        HStack(alignment: .center, spacing: 12) {
+                            Text(r.glyph).font(.system(size: 13)).frame(width: 28, height: 28)
+                                .background(OmiTheme.soft, in: RoundedRectangle(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.text).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx2).lineLimit(2)
+                                if let d = r.detail { Text(d).font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4).lineLimit(1) }
+                            }
+                            Spacer(minLength: 6)
+                            ForEach(r.actions) { a in
+                                Button(a.label) { model.onCardAction(a.id, r.id) }.buttonStyle(SoftButtonStyle())
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                    }
+                }
+            }
         case .listening, .thinking:
             EmptyView()
         }
@@ -337,6 +389,17 @@ public struct PanelView: View {
             })
         case .permission:
             AnyView(HStack { Spacer(); Button("Open Settings", action: model.onPrimary).buttonStyle(InkButtonStyle()) })
+        case .card(let c):
+            AnyView(HStack(spacing: 8) {
+                KeyCap("esc"); hint("close")
+                Spacer()
+                ForEach(c.actions.filter { !$0.primary }) { a in
+                    Button(a.label) { model.onCardAction(a.id, nil) }.buttonStyle(SoftButtonStyle())
+                }
+                ForEach(c.actions.filter(\.primary)) { a in
+                    Button(a.label) { model.onCardAction(a.id, nil) }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction)
+                }
+            })
         default: nil
         }
         if let bar = followUpBar ?? stateBar {

@@ -5,6 +5,7 @@ import OmiMemory
 import OmiPrivacy
 import OmiResolve
 import OmiSecrets
+import OmiStore
 import OmiTools
 import Synchronization
 
@@ -28,6 +29,8 @@ public struct ToolPack: RawRepresentable, Hashable, Sendable, Codable, Expressib
     public static let calendar: ToolPack = "calendar"
     /// Apple Shortcuts (`shortcuts` CLI).
     public static let shortcuts: ToolPack = "shortcuts"
+    /// Reminders and watchers ("remind me at 6", "tell me when Rahul replies").
+    public static let watch: ToolPack = "watch"
     /// Tools the rules engine can run but the model never sees (`system.now`).
     public static let hidden: ToolPack = "hidden"
 }
@@ -211,6 +214,8 @@ public struct ToolServices: Sendable {
     public var timeline: TimelineStore?
     public var lexicon: RelationshipLexicon?
     public var meetings: MeetingStore?
+    /// Watchers and reminders (`watch.*` tools; the app's ProactiveEngine polls them).
+    public var watchers: ProactiveStore?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
@@ -219,8 +224,9 @@ public struct ToolServices: Sendable {
         claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,
         secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
         chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil,
-        meetings: MeetingStore? = nil
+        meetings: MeetingStore? = nil, watchers: ProactiveStore? = nil
     ) {
+        self.watchers = watchers
         self.meetings = meetings
         self.whatsapp = whatsapp
         self.chrome = chrome
