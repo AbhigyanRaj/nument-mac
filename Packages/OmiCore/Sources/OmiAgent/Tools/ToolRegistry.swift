@@ -13,7 +13,7 @@ public struct ToolRegistry: Sendable {
     public static func standard() -> ToolRegistry {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
-                + NotesPack.all + GmailPack.all + CalendarPack.all)
+                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -69,6 +69,9 @@ public struct ToolRegistry: Sendable {
         if any(["spotify", "song", "songs", "music", "play", "playlist", "gaana", "gana", "track", "pause", "next",
                 "lofi", "lo-fi", "bajao"]) { packs.insert(.spotify) }
         if any(["note", "notes", "jot", "write down", "likh"]) { packs.insert(.notes) }
+        if any(["whatsapp", "message", "msg", "text", "bhej", "bolo", "call", "chat", "maa", "mom", "papa", "unread"]) { packs.insert(.whatsapp) }
+        if any(["chrome", "page", "tab", "youtube", "website", "site", "browser", "video", "article"]) { packs.insert(.chrome) }
+        if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):
@@ -77,6 +80,8 @@ public struct ToolRegistry: Sendable {
         case .some(let app) where app.contains("notes"): packs.insert(.notes)
         case .some(let app) where app.contains("mail"): packs.insert(.gmail)
         case .some(let app) where app.contains("finder"): packs.insert(.files)
+        case .some(let app) where app.contains("whatsapp"): packs.insert(.whatsapp)
+        case .some(let app) where app.contains("chrome"): packs.insert(.chrome)
         default: break
         }
         return packs

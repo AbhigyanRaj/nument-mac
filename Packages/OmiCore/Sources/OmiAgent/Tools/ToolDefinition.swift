@@ -192,14 +192,23 @@ public struct ToolServices: Sendable {
     public var memory: MemoryStore?
     public var recall: Recall?
     public var secrets: (any SecretStore)?
+    public var whatsapp: (@Sendable () async -> (any WhatsAppService)?)?
+    public var chrome: ChromeTools?
+    public var timeline: TimelineStore?
+    public var lexicon: RelationshipLexicon?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = nil,
         people: PersonResolutionService? = nil, gmail: (@Sendable () async -> (any MailService)?)? = nil,
         calendar: (@Sendable () async -> (any CalendarService)?)? = nil, shell: any ShellExecuting = LoginShellExecutor(),
         claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,
-        secrets: (any SecretStore)? = nil
+        secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
+        chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil
     ) {
+        self.whatsapp = whatsapp
+        self.chrome = chrome
+        self.timeline = timeline
+        self.lexicon = lexicon
         self.apps = apps
         self.projects = projects
         self.people = people

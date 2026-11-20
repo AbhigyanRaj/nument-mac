@@ -1,0 +1,184 @@
+import Foundation
+import OmiBridge
+import OmiLLM
+import OmiPrivacy
+import OmiResolve
+import OmiTools
+
+extension ToolPack {
+    public static let whatsapp: ToolPack = "whatsapp"
+    public static let chrome: ToolPack = "chrome"
+    public static let timeline: ToolPack = "timeline"
+}
+
+/// App-provided WhatsApp access (the live driver is MainActor; the app wraps it).
+public protocol WhatsAppService: Sendable {
+    func chats() async throws -> [WhatsAppUI.ChatRow]
+    func read(_ chat: String, limit: Int) async throws -> [WhatsAppUI.Message]
+    func send(_ text: String, to chat: String) async throws -> ToolResult
+    func call(_ chat: String, video: Bool) async throws -> ToolResult
+}
+
+/// WhatsApp (Step 20). Names resolve against WhatsApp's own chat list ("maa" → "Mom ❤️").
+enum WhatsAppPack {
+    static let all: [ToolDefinition] = [unread, read, send, call]
+    static let notReady = "WhatsApp isn't available. Open WhatsApp and turn on Accessibility for Omi."
+
+    /// Fuzzy, relationship-aware match of a spoken name to a chat display name.
+    static func resolve(_ name: String, in chats: [WhatsAppUI.ChatRow], lexicon: RelationshipLexicon?) -> Result<String, ToolError> {
+        if let exact = chats.first(where: { $0.name == name }) { return .success(exact.name) }
+        let people = chats.enumerated().map { i, c in
+            PersonCandidate(id: c.name, displayName: c.name, channels: [.whatsapp],
+                            recencyScore: max(0, 1 - Double(i) / Double(max(chats.count, 1))))
+        }
+        guard let lexicon else { return .failure(.notFound("No chat called \(name).")) }
+        switch PersonResolver(people: people, lexicon: lexicon).resolve(name, context: .init(channel: .whatsapp)) {
+        case .pick(let s): return .success(s.candidate.displayName)
+        case .ask(let choices, _):
+            return .failure(.badArguments("Ambiguous: " + choices.map(\.candidate.displayName).joined(separator: " or ") + ". Ask the owner which one."))
+        case .notFound(let message): return .failure(.notFound(message))
+        }
+    }
+
+    static let unread = ToolDefinition(
+        name: "whatsapp.unread_summary", description: "Chats with unread WhatsApp messages (from the chat list previews; does not mark anything read).",
+        schema: .object([]), risk: .safe, timeout: .seconds(15), pack: .whatsapp, outputClass: .c2, untrustedOutput: true
+    ) { _, ctx in
+        guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
+        let rows = try await wa.chats().filter { $0.unread > 0 }
+        guard !rows.isEmpty else { return .ok("No unread WhatsApp messages.") }
+        let lines = rows.prefix(10).map { "\($0.name) (\($0.unread)): \(Minimizer.truncate($0.preview, max: 200))" }
+        return .ok(lines.joined(separator: "\n"))
+    }
+
+    static let read = ToolDefinition(
+        name: "whatsapp.read_chat", description: "Read the latest messages in one WhatsApp chat (opening it marks them read).",
+        schema: .object([.init("chat", .string(description: "Name as the owner said it, e.g. 'maa', 'Rahul'")), .init("limit", .integer(), required: false)]),
+        risk: .safe, timeout: .seconds(20), pack: .whatsapp, outputClass: .c2, untrustedOutput: true
+    ) { args, ctx in
+        guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
+        let name = try ToolKit.required(args, "chat")
+        let target = try resolve(name, in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
+        let msgs = try await wa.read(target, limit: min(args.int("limit") ?? 15, 15))
+        let text = msgs.map { "\($0.fromMe ? "Me" : target): \(Minimizer.truncate($0.text, max: 300))" }.joined(separator: "\n")
+        return .ok(text.isEmpty ? "No messages found in \(target)." : text, data: ["chat": .string(target)])
+    }
+
+    static let send = ToolDefinition(
+        name: "whatsapp.send_message", description: "Send a WhatsApp message to a person or group (the owner confirms first).",
+        schema: .object([.init("to", .string(description: "Name as the owner said it")), .init("text", .string())]),
+        risk: .risky, timeout: .seconds(30), pack: .whatsapp, sendsContent: true, outputClass: .c2,
+        preview: { args in
+            let to = args.string("to") ?? "them"
+            return PreviewText(title: "WhatsApp \(to)", spoken: "Send this to \(to)?", spokenHinglish: "\(to) ko bhej doon?", editableField: "text")
+        }
+    ) { args, ctx in
+        guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
+        let target = try resolve(try ToolKit.required(args, "to"), in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
+        return try await wa.send(try ToolKit.required(args, "text"), to: target)
+    }
+
+    static let call = ToolDefinition(
+        name: "whatsapp.call", description: "Start a WhatsApp voice or video call (the owner confirms first).",
+        schema: .object([.init("to", .string()), .init("video", .boolean(), required: false)]),
+        risk: .risky, timeout: .seconds(20), pack: .whatsapp,
+        preview: { args in
+            let to = args.string("to") ?? "them"
+            let video = args.bool("video") == true
+            return PreviewText(title: video ? "Video call" : "Voice call", spoken: "\(video ? "Video call" : "Call") \(to)?",
+                               spokenHinglish: "\(to) ko \(video ? "video call" : "call") karoon?")
+        }
+    ) { args, ctx in
+        guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
+        let target = try resolve(try ToolKit.required(args, "to"), in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
+        return try await wa.call(target, video: args.bool("video") == true)
+    }
+}
+
+/// Chrome, web and YouTube (Step 18.7).
+enum ChromePack {
+    static let all: [ToolDefinition] = [open, readPage, switchTab, youtube, media]
+    static let notConnected = "Chrome isn't connected. Load the Omi extension in Chrome (Settings → Chrome)."
+
+    static func profile(_ name: String?) -> OmiTools.ChromeProfile? {
+        guard let n = name?.lowercased(), !n.isEmpty else { return nil }
+        let all = ChromeProfiles.list()
+        if ["college", "iiitd", "iiit"].contains(where: n.contains) { return all.first { $0.email.contains("iiitd") || $0.name.lowercased().contains("iiitd") } }
+        if ["personal", "main", "default"].contains(where: n.contains) { return all.first { $0.directory == "Default" } }
+        return all.first { $0.name.lowercased().contains(n) || $0.email.lowercased().contains(n) }
+    }
+
+    static let open = ToolDefinition(
+        name: "web.open_or_search", description: "Open a URL, or search Google for text, in Chrome (optionally a profile: personal / college).",
+        schema: .object([.init("query", .string(description: "URL or search text")), .init("profile", .string(), required: false)]),
+        risk: .safe, timeout: .seconds(15), pack: .core, sideEffects: true
+    ) { args, ctx in
+        guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
+        return await chrome.openOrSearch(try ToolKit.required(args, "query"), profile: profile(args.string("profile")))
+    }
+
+    static let readPage = ToolDefinition(
+        name: "chrome.read_page", description: "Read the main text of the current Chrome tab (to summarize or answer about 'this page').",
+        schema: .object([]), risk: .safe, timeout: .seconds(15), pack: .chrome, outputClass: .c2, untrustedOutput: true
+    ) { _, ctx in
+        guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
+        let r = await chrome.readPage()
+        guard r.ok else { return r }
+        let title = r.data["title"]?.stringValue ?? "", text = r.data["text"]?.stringValue ?? ""
+        return .ok("\(title)\n\n\(Minimizer.screenText(text))")
+    }
+
+    static let switchTab = ToolDefinition(
+        name: "chrome.switch_tab", description: "Switch to the Chrome tab whose title or URL matches.",
+        schema: .object([.init("query", .string())]), risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
+    ) { args, ctx in
+        guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
+        return await chrome.activate(matching: try ToolKit.required(args, "query"))
+    }
+
+    static let youtube = ToolDefinition(
+        name: "youtube.play", description: "Search YouTube and play the top video.",
+        schema: .object([.init("query", .string())]), risk: .safe, timeout: .seconds(25), pack: .chrome, sideEffects: true
+    ) { args, ctx in
+        guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
+        return await chrome.youtubePlay(try ToolKit.required(args, "query"))
+    }
+
+    static let media = ToolDefinition(
+        name: "chrome.media", description: "Pause, play or change volume of the video in the current Chrome tab.",
+        schema: .object([.init("op", .string(enumValues: ["play", "pause", "toggle", "volume", "seek"])), .init("value", .number(), required: false)]),
+        risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
+    ) { args, ctx in
+        guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
+        return await chrome.media(try ToolKit.required(args, "op"), value: args.double("value"))
+    }
+}
+
+/// Activity timeline + clipboard history (Step 24).
+enum TimelinePack {
+    static let all: [ToolDefinition] = [query, clipboard]
+
+    static let query = ToolDefinition(
+        name: "timeline.query", description: "Find apps, pages, windows or files the owner used, e.g. 'that flights site yesterday'.",
+        schema: .object([.init("text", .string(), required: false), .init("hours_back", .integer(description: "how far back, default 48"), required: false)]),
+        risk: .safe, timeout: .seconds(5), pack: .timeline, outputClass: .c2
+    ) { args, ctx in
+        guard let t = ctx.services.timeline else { return .fail("Timeline is off.") }
+        let from = ctx.clock.now.addingTimeInterval(-Double(args.int("hours_back") ?? 48) * 3600)
+        let rows = try await t.query(text: args.string("text"), from: from, limit: 10)
+        let df = DateFormatter(); df.dateFormat = "d MMM h:mm a"
+        let lines = rows.map { "\(df.string(from: $0.startedAt)) · \($0.kind.rawValue) · \($0.title ?? $0.app ?? "") \($0.url ?? $0.path ?? "")" }
+        return .ok(lines.isEmpty ? "Nothing found." : lines.joined(separator: "\n"))
+    }
+
+    static let clipboard = ToolDefinition(
+        name: "clipboard.search", description: "Find something the owner copied recently (links, text).",
+        schema: .object([.init("text", .string(), required: false)]), risk: .safe, timeout: .seconds(5), pack: .timeline, outputClass: .c2
+    ) { args, ctx in
+        guard let t = ctx.services.timeline else { return .fail("Clipboard history is off.") }
+        let clips = try await t.searchClips(args.string("text"), limit: 8)
+        let df = DateFormatter(); df.dateFormat = "d MMM h:mm a"
+        let lines = clips.map { "\(df.string(from: $0.copiedAt)) · \($0.url ?? Minimizer.truncate($0.text ?? "", max: 200))" }
+        return .ok(lines.isEmpty ? "Nothing found." : lines.joined(separator: "\n"))
+    }
+}

@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
         self.panel = panel
 
+        startBridge()
         do {
             let env = try AppEnvironment()
             env.start(settings: settingsStore.snapshot)
@@ -47,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let voice = VoiceCoordinator(panel: panel, capsule: capsule)
                 voice.wakeEnabled = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
                 do {
-                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler)
+                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler, bridge: self.bridge)
                     voice.attach(runtime: runtime)
                 } catch {
                     Log.app.error("agent runtime failed to start")
@@ -61,7 +62,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             Log.app.error("environment failed to start")
         }
-        startBridge()
         if OnboardingWindowController.isComplete {
             startGestures()
         } else {

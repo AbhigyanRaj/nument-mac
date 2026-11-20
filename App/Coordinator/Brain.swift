@@ -1,5 +1,6 @@
 import Foundation
 import OmiAgent
+import OmiBridge
 import OmiFoundation
 import OmiLLM
 import OmiMemory
@@ -53,7 +54,7 @@ enum Brain {
                          recorder: StoreLLMCallRecorder(repo: LLMCallRepository(database)))
     }
 
-    static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler) throws -> AgentRuntime {
+    static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler, bridge: BridgeServer?) throws -> AgentRuntime {
         seedProvidersIfNeeded(secrets: env.secrets)
         let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
         let llm = try makeLLM(secrets: env.secrets, database: env.database)
@@ -62,7 +63,11 @@ enum Brain {
         let rulesData = try Data(contentsOf: res.appendingPathComponent("rules.yaml"))
         let rules = try RulesEngine(data: rulesData, appLookup: RulesEngine.appLookup(appResolver))
         let recall = Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
-        let services = ToolServices(apps: { appResolver }, memory: env.memory, recall: recall, secrets: env.secrets)
+        let lexicon = (try? Data(contentsOf: res.appendingPathComponent("Lexicons/relationships.json"))).flatMap { try? RelationshipLexicon(data: $0) }
+        let whatsapp = AppWhatsApp()
+        let services = ToolServices(apps: { appResolver }, memory: env.memory, recall: recall, secrets: env.secrets,
+                                    whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
+                                    timeline: env.timeline, lexicon: lexicon)
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,
@@ -79,5 +84,20 @@ struct StoreLLMCallRecorder: LLMCallRecorder {
             job: c.job, inputTokens: c.inputTokens, cachedTokens: c.cachedTokens, outputTokens: c.outputTokens,
             ttftMs: c.ttftMs, totalMs: c.totalMs, costINR: c.costINR, status: c.status,
             maskedExcerpt: c.maskedExcerpt, createdAt: c.createdAt))
+    }
+}
+
+/// WhatsAppService backed by the MainActor driver.
+final class AppWhatsApp: WhatsAppService, @unchecked Sendable {
+    @MainActor private static let driver = WhatsAppDriver()
+    func chats() async throws -> [WhatsAppUI.ChatRow] { try await Task { @MainActor in try await Self.driver.chats() }.value }
+    func read(_ chat: String, limit: Int) async throws -> [WhatsAppUI.Message] {
+        try await Task { @MainActor in try await Self.driver.readMessages(chat, limit: limit) }.value
+    }
+    func send(_ text: String, to chat: String) async throws -> ToolResult {
+        try await Task { @MainActor in try await Self.driver.send(text, to: chat) }.value
+    }
+    func call(_ chat: String, video: Bool) async throws -> ToolResult {
+        try await Task { @MainActor in try await Self.driver.call(chat, video: video) }.value
     }
 }

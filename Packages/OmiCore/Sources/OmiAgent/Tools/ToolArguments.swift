@@ -49,6 +49,11 @@ public struct ToolArguments: Sendable, Equatable {
         return nil
     }
 
+    public func double(_ key: String) -> Double? {
+        if let i = int(key) { return Double(i) }
+        return string(key).flatMap(Double.init)
+    }
+
     public func bool(_ key: String) -> Bool? {
         guard let v = self[key] else { return nil }
         if let b = v.boolValue { return b }
