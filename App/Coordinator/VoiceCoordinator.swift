@@ -193,6 +193,24 @@ final class VoiceCoordinator {
     private var bargeTask: Task<Void, Never>?
     /// What Omi is saying right now (barge-in ignores the mic hearing these words).
     private var replyWords: Set<String> = []
+    private let speechText = SpeechText()
+    /// Words of the last reply as spoken (normalized: "81" -> "eighty one") and as written, for echo filtering.
+    private func addSpokenWords(_ t: String, language: OmiTTS.SpokenLanguage) {
+        replyWords.formUnion(PhraseSpotter.normalize(t))
+        replyWords.formUnion(PhraseSpotter.normalize(speechText.normalize(t, language: language)))
+    }
+    /// Words in a transcript that are not Omi's own voice.
+    func novelWords(_ text: String) -> [String] {
+        PhraseSpotter.normalize(text).filter { !replyWords.contains($0) }
+    }
+    /// Unfinished-thought endings: wait a bit longer before ending the turn.
+    static let holdWords: Set<String> = ["um", "uh", "umm", "hmm", "and", "but", "so", "or", "the", "a", "an", "to", "of", "for", "with",
+                                         "in", "on", "at", "my", "aur", "ki", "ke", "ka", "to", "matlab", "yaani", "ya", "phir", "jo",
+                                         "और", "कि", "तो", "या", "फिर", "जो", "के", "का", "की"]
+    static let shortAnswers: Set<String> = ["yes", "no", "yeah", "nope", "sure", "ok", "okay", "haan", "nahi", "ha", "hmm", "हाँ", "हां", "नहीं", "ठीक है"]
+    static let stopWords: Set<String> = ["stop", "ruko", "ruk", "bas", "wait", "chup", "enough", "cancel", "रुको", "बस", "रुक", "चुप"]
+    private var duplexTask: Task<Void, Never>?
+    private var currentTurnID = UUID()
     private var activeAudio = false
 
     /// Echo cancellation + noise suppression for the whole conversation (Step 7.3); idle capture otherwise.
@@ -207,28 +225,59 @@ final class VoiceCoordinator {
 
     /// Talking over Omi stops it and starts listening (Step 10.8). Headphones only for now: without echo
     /// cancellation the built-in speakers leak Omi's own voice into the mic. On speakers, tap Option.
-    private func watchForBargeIn() {
-        bargeTask?.cancel()
-        let route = OutputRoute.current()
+    /// Full duplex while Omi thinks or speaks: one listener on the mic hears "stop"/"ruko" (stop now), "Omi"
+    /// (stop and listen), or real new speech from the owner (interrupt / correction). Omi's own voice is
+    /// filtered out by comparing against the words it is actually speaking.
+    private func startDuplex() {
+        duplexTask?.cancel()
         guard settingsSnapshot().bargeIn else { return }
-        guard route == .headphones else { watchForBargeInBySpeech(); return }
-        let processor = self.processor
-        bargeTask = Task { [weak self] in
-            var watcher = BargeInWatcher(route: route)
-            watcher.begin()
-            var model = EnergySpeechModel(frameSize: 512)
-            for await f in await processor.frames(size: 512) {
+        let processor = self.processor, listener = self.bargeListener, spotter = self.spotter
+        let headphones = OutputRoute.current() == .headphones
+        duplexTask = Task { [weak self] in
+            guard let partials = try? await listener.start(hints: ["Omi", "stop", "ruko"]) else { return }
+            let feeder = Task { for await f in await processor.frames(size: 1_600) { await listener.feed(f.samples) } }
+            defer { feeder.cancel(); Task { await listener.stop() } }
+            for await p in partials {
                 if Task.isCancelled { return }
-                let (p, rms) = f.samples.withUnsafeBufferPointer { buf -> (Float, Float) in
-                    let rms = (buf.reduce(0) { $0 + $1 * $1 } / Float(max(buf.count, 1))).squareRoot()
-                    return (model.probability(buf), rms)
+                guard let self else { return }
+                let novel = self.novelWords(p.text)
+                guard !novel.isEmpty else { continue }
+                if novel.contains(where: { Self.stopWords.contains($0) }) {
+                    self.stopFromDuplex()
+                    return
                 }
-                if watcher.process(BargeInFrame(probability: p, micLevel: rms, playbackLevel: 0, durationMs: 32)) != nil {
-                    await MainActor.run { self?.interruptAndListen(prefill: "") }
+                if novel.contains(where: { PhraseSpotter.isOmiWord($0) }) {
+                    let rest = spotter.spot(p.text)?.remainder ?? ""
+                    self.interruptAndListen(prefill: rest)
+                    return
+                }
+                let needed = headphones ? 2 : 3
+                let words = PhraseSpotter.normalize(p.text)
+                if novel.count >= needed, Double(novel.count) / Double(max(words.count, 1)) >= 0.6 {
+                    if let check = self.ownerCheck(lastSeconds: 2.0), await check() == .ignore { continue }
+                    self.interruptAndListen(prefill: novel.joined(separator: " "))
                     return
                 }
             }
         }
+    }
+
+    private func stopDuplex() {
+        duplexTask?.cancel()
+        duplexTask = nil
+    }
+
+    /// "stop" / "ruko": silence now; a running turn is cancelled; the conversation stays open for a follow-up.
+    private func stopFromDuplex() {
+        stopDuplex()
+        stopSpeaking()
+        if mode == .thinking {
+            turnTask?.cancel()
+            Task { await runtime?.cancel() }
+            mode = .idle
+        }
+        guard mode == .idle else { return }
+        beginFollowUp()
     }
 
     // MARK: Spoken confirmations ("Send this to Rahul?" → "haan bhej do")
@@ -301,29 +350,11 @@ final class VoiceCoordinator {
 
     /// Laptop/external speakers: the echo-cancelled mic is transcribed while Omi talks; two or more words that
     /// aren't in Omi's own reply mean the owner is talking over it.
-    private func watchForBargeInBySpeech() {
-        let processor = self.processor, listener = self.bargeListener
-        bargeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))   // let echo cancellation settle
-            guard let partials = try? await listener.start(hints: []) else { return }
-            let feeder = Task { for await f in await processor.frames(size: 1_600) { await listener.feed(f.samples) } }
-            defer { feeder.cancel(); Task { await listener.stop() } }
-            for await p in partials {
-                if Task.isCancelled { return }
-                let words = PhraseSpotter.normalize(p.text)
-                guard words.count >= 2 else { continue }
-                let novel = await MainActor.run { [weak self] in words.filter { !(self?.replyWords.contains($0) ?? true) } }
-                if novel.count >= 2, Double(novel.count) / Double(words.count) >= 0.6 {
-                    await MainActor.run { self?.interruptAndListen(prefill: p.text) }
-                    return
-                }
-            }
-        }
-    }
 
     /// The owner talked over Omi: stop the voice (and an unfinished turn) and listen.
     private func interruptAndListen(prefill: String) {
-        guard isSpeaking else { return }
+        guard isSpeaking || mode == .thinking else { return }
+        stopDuplex()
         stopSpeaking()
         if mode == .thinking {
             turnTask?.cancel()
@@ -384,6 +415,7 @@ final class VoiceCoordinator {
 
     private func stopSpeaking() {
         bargeTask?.cancel(); bargeTask = nil
+        duplexTask?.cancel(); duplexTask = nil
         speakTask?.cancel(); speakTask = nil
         isSpeaking = false
         if let speech { Task { await speech.stop(fadeMs: 60) } }
@@ -392,7 +424,7 @@ final class VoiceCoordinator {
     // MARK: Omi (Option tap / wake phrase)
 
     func toggleOmi() {
-        if isSpeaking, mode == .idle { stopSpeaking(); beginListening(prefill: ""); return }
+        if mode == .thinking || (isSpeaking && mode == .idle) { interruptAndListen(prefill: ""); return }
         if inFollowUp, (finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty { endConversation(); return }
         switch mode {
         case .idle: beginListening(prefill: "")
@@ -412,7 +444,6 @@ final class VoiceCoordinator {
         panel.reposition()
         openSessionIfNeeded()
         duck()
-        setActiveAudio(true)
         Task { await runtime?.prewarm() }
         if let speech { Task { await speech.refreshVoices() } }   // picks up newly downloaded Premium voices
         startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
@@ -423,7 +454,7 @@ final class VoiceCoordinator {
         if p.isFinal { finalText = [finalText, p.text].filter { !$0.isEmpty }.joined(separator: " "); interimText = "" }
         else { interimText = p.text }
         lastPartialAt = Date()
-        if inFollowUp, !dictation, !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty {
+        if inFollowUp, !dictation, !novelWords(finalText + " " + interimText).isEmpty {
             panel.model.followUp = false   // they started talking: switch to the live words view
         }
         if dictation {
@@ -480,6 +511,17 @@ final class VoiceCoordinator {
                 return
             }
             if let hit = self.spotter.spot(said), !hit.remainder.isEmpty { said = hit.remainder }
+            // Follow-ups: Omi's own voice (echo) never becomes a turn; one stray word needs Voice ID or a yes/no.
+            if wasFollowUp {
+                let novel = self.novelWords(said)
+                let enrolled = await self.voiceID?.isEnrolled ?? false
+                let shortOK = Self.shortAnswers.contains(said.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)))
+                if novel.isEmpty || (novel.count < 2 && !shortOK && !enrolled) {
+                    self.mode = .idle
+                    self.beginFollowUp()
+                    return
+                }
+            }
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
             // Voice ID on the whole utterance: someone else talking in the room is ignored.
@@ -613,9 +655,22 @@ final class VoiceCoordinator {
                 let speech = await setup.value
                 _ = await speech.speak(stream, language: language).outcome()
                 self?.isSpeaking = false
-                self?.bargeTask?.cancel()
+                self?.stopDuplex()
             }
-            watchForBargeIn()
+            startDuplex()
+        }
+        let watchdogTurn = UUID()
+        currentTurnID = watchdogTurn
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(35))
+            guard let self, self.currentTurnID == watchdogTurn, self.mode == .thinking else { return }
+            Log.app.error("watchdog: turn took too long, resetting")
+            self.turnTask?.cancel()
+            Task { await self.runtime?.cancel() }
+            self.stopSpeaking()
+            self.mode = .idle
+            self.panel.model.state = .problem(title: "That took too long, so I stopped. Try again?", detail: "", options: ["Try again"])
+            self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
         }
         turnTask = Task { [weak self] in
             var spoken = "", display = ""
@@ -626,7 +681,7 @@ final class VoiceCoordinator {
             for await e in await runtime.handle(AgentInput(said, source: source, live: live)) {
                 guard let self else { return }
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.replyWords.formUnion(PhraseSpotter.normalize(t)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
+                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
@@ -692,7 +747,7 @@ final class VoiceCoordinator {
     private func followUpAfterReply() {
         Task { [weak self] in
             await self?.speakTask?.value
-            try? await Task.sleep(for: .milliseconds(250))   // let the speaker tail die out
+            try? await Task.sleep(for: .milliseconds(700))   // the room's echo of Omi's voice dies out
             guard let self, self.mode == .idle, self.panel.isVisible else { return }
             if case .confirm = self.panel.model.state { return }
             guard self.settingsSnapshot().followUpSeconds > 0 else { self.scheduleAutoClose(); return }
@@ -898,7 +953,9 @@ final class VoiceCoordinator {
                 let text = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
                 guard !text.isEmpty, let quietFor = clock.silenceSeconds() else { continue }
                 // Apple adds punctuation: a finished sentence needs less waiting than a trailing phrase.
-                let needed = text.hasSuffix("?") ? 0.35 : (text.hasSuffix(".") || text.hasSuffix("!")) ? 0.42 : 0.55
+                let last = PhraseSpotter.normalize(text).last ?? ""
+                let needed = Self.holdWords.contains(last) ? 1.0
+                    : text.hasSuffix("?") ? 0.35 : (text.hasSuffix(".") || text.hasSuffix("!")) ? 0.42 : 0.55
                 if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.15 { self.endOfTurn(); return }
             }
         }

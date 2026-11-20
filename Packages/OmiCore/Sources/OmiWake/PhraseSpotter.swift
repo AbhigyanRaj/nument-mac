@@ -45,6 +45,9 @@ public struct PhraseSpotter: Sendable {
         return nil
     }
 
+    /// A single word that is how recognizers hear "Omi" (used to interrupt Omi mid-speech).
+    public static func isOmiWord(_ w: String) -> Bool { strictOmiForms.contains(w) || w == "omi" || w == "ओमी" }
+
     public static func normalize(_ s: String) -> [String] {
         s.lowercased()
             .replacingOccurrences(of: #"[^\p{L}\p{N}\s']"#, with: " ", options: .regularExpression)
