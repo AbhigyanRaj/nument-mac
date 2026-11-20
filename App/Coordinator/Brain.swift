@@ -49,7 +49,8 @@ enum Brain {
         let table = try RoutingTable.load(from: res.appendingPathComponent("models-llm.json"))
         let prices = try? PriceTable.load(from: res.appendingPathComponent("prices.json"))
         let ledger = prices.map { CostLedger(prices: $0) }
-        return LLMClient(providers: providers, router: Router(table: table), ledger: ledger)
+        return LLMClient(providers: providers, router: Router(table: table), ledger: ledger,
+                         recorder: StoreLLMCallRecorder(repo: LLMCallRepository(database)))
     }
 
     static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler) throws -> AgentRuntime {
@@ -67,5 +68,16 @@ enum Brain {
             confirmations: confirmations, services: services, rules: rules,
             stores: AgentStores(database: env.database))
         return AgentRuntime(configuration: AgentConfiguration(ownerName: ownerName.isEmpty ? "there" : ownerName), dependencies: deps)
+    }
+}
+
+/// Writes every LLM call (timings, tokens, ₹) to `llm_call` for History and the Speed page.
+struct StoreLLMCallRecorder: LLMCallRecorder {
+    let repo: LLMCallRepository
+    func record(_ c: LLMCallLog) async {
+        try? await repo.insert(LLMCallRecord(id: c.id, taskID: c.taskID, provider: c.provider, model: c.model,
+            job: c.job, inputTokens: c.inputTokens, cachedTokens: c.cachedTokens, outputTokens: c.outputTokens,
+            ttftMs: c.ttftMs, totalMs: c.totalMs, costINR: c.costINR, status: c.status,
+            maskedExcerpt: c.maskedExcerpt, createdAt: c.createdAt))
     }
 }
