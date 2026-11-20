@@ -113,7 +113,7 @@ final class VoiceCoordinator {
     }
 
     /// Rough language mirror for the voice: Roman Hinglish markers or Devanagari in what the owner said.
-    static func spokenLanguage(for said: String) -> SpokenLanguage {
+    static func spokenLanguage(for said: String) -> OmiTTS.SpokenLanguage {
         if said.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }
         let markers: Set<String> = ["hai", "kya", "nahi", "karo", "kar", "bhej", "bata", "batao", "mujhe", "mera", "meri", "ko", "ka", "ki",
                                     "kaise", "kab", "kahan", "abhi", "yaar", "bhai", "chalao", "bajao", "dekho", "haan", "acha", "accha", "thoda"]

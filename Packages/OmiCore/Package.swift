@@ -33,7 +33,9 @@ let package = Package(
         lib("OmiVAD", ["OmiAudio"]),
         lib("OmiWake", ["OmiAudio"]),
         lib("OmiLLM", ["OmiFoundation", "OmiSecrets"]),
-        lib("OmiASR", ["OmiAudio", "OmiLLM"]),
+        // transcribe.cpp C API (vendored header + dlopen shim; the dylib comes from Scripts/build-qwen-asr.sh).
+        .target(name: "CTranscribe"),
+        lib("OmiASR", ["OmiAudio", "OmiLLM", "CTranscribe"]),
         lib("OmiTTS", ["OmiFoundation", "OmiAudio"]),
         lib("OmiPrivacy", ["OmiFoundation", "OmiStore"]),
         lib("OmiMemory", ["OmiStore", "OmiLLM", "OmiPrivacy"]),
