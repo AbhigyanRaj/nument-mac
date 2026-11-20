@@ -14,6 +14,9 @@ public enum SettingsKeys {
     public static let ttsVoiceEnglish = "voice.ttsVoice.en"
     public static let ttsVoiceHinglish = "voice.ttsVoice.hinglish"
     public static let voiceRate = "voice.rate"
+    public static let voicePhononExpressiveness = "voice.phonon.expressiveness"
+    public static let voicePocketExpressiveness = "voice.pocket.expressiveness"
+    public static let voiceSupertonicSteps = "voice.supertonic.steps"
     public static let earconVolume = "voice.earconVolume"
     public static let bargeIn = "voice.bargeIn"
     public static let wakeMic = "audio.wakeMic"
@@ -211,6 +214,11 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var ttsVoiceEnglish = ""
     public var ttsVoiceHinglish = ""
     public var voiceRate = 1.05
+    /// Per-voice options (Settings → Voice library, active voice only). 0.5 = the model's default.
+    public var voicePhononExpressiveness = 0.5
+    public var voicePocketExpressiveness = 0.5
+    /// Supertonic flow-matching steps (2 fastest … 8 cleanest).
+    public var voiceSupertonicSteps = 5
     public var earconVolume = 0.6
     public var bargeIn = true
     /// `builtIn`, `default`, or a device UID.
@@ -312,6 +320,9 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.ttsVoiceEnglish, \.ttsVoiceEnglish),
             field(K.ttsVoiceHinglish, \.ttsVoiceHinglish),
             field(K.voiceRate, \.voiceRate),
+            field(K.voicePhononExpressiveness, \.voicePhononExpressiveness),
+            field(K.voicePocketExpressiveness, \.voicePocketExpressiveness),
+            field(K.voiceSupertonicSteps, \.voiceSupertonicSteps),
             field(K.earconVolume, \.earconVolume),
             field(K.bargeIn, \.bargeIn),
             field(K.wakeMic, \.wakeMic),

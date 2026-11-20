@@ -90,6 +90,10 @@ public struct VoicePicker: Sendable {
             let fits = effective != .hindi || chosen.language == "hi-IN"
             if fits { return chosen }
         }
+        // The chosen voice is gone (library pack deleted, paused or not downloaded yet): Juniper, not a random pick.
+        if let preferred, VoiceEngineKind.of(preferred) != nil, effective != .hindi, let juniper = usable.first(where: { $0.id == PhononSpeechEngine.defaultVoice }) {
+            return juniper
+        }
         return ranked(for: effective).first ?? ranked(for: .english).first
             ?? usable.max { Self.score($0) < Self.score($1) }
     }

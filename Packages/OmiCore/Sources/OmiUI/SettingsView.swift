@@ -74,6 +74,16 @@ public final class SettingsModel {
     public var hinglishVoices: [VoiceChoice] = []
     public var hasNaturalVoice = true
     public var onPreviewVoice: (_ id: String, _ hinglish: Bool) -> Void = { _, _ in }
+    // Voice library (downloadable voices) and options for the voice in use
+    public var voiceLibrary: [VoiceLibraryRow] = []
+    /// Engine of the English voice in use ("phonon", "kokoro", "pocket", "supertonic", "" for Apple).
+    public var activeVoiceEngine = ""
+    public var activeVoiceName = ""
+    public var phononExpressiveness = 0.5
+    public var pocketExpressiveness = 0.5
+    public var supertonicSteps = 5
+    /// Library actions: "download", "cancel", "retry", "preview", "use", "delete" with the voice id.
+    public var onVoiceLibrary: (_ action: String, _ voiceID: String) -> Void = { _, _ in }
     // Shortcuts
     public var gestureKey = "Control"
     public var fasterSingleTap = false
@@ -147,7 +157,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)"
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)"
     }
 
     private var subtitle: String {
@@ -208,6 +218,7 @@ public struct SettingsView: View {
                     }
                 }
             }
+            voiceLibrarySection
         case .shortcuts:
             card {
                 row("Gesture key", "Option opens Omi · Control dictates (tap again to close)") {
@@ -243,14 +254,14 @@ public struct SettingsView: View {
         }
     }
 
-    private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.horizontal, 20).padding(.vertical, 4)
             .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: OmiTheme.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
     }
 
-    private func row<C: View>(_ title: String, _ detail: String?, @ViewBuilder control: () -> C) -> some View {
+    func row<C: View>(_ title: String, _ detail: String?, @ViewBuilder control: () -> C) -> some View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)

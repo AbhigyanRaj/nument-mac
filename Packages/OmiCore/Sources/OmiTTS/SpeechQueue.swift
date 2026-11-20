@@ -46,6 +46,8 @@ public struct SpeechQueueConfiguration: Sendable, Equatable {
     public var firstChunkMaxChars: Int
     /// Chunks synthesized ahead of the one playing (1 = "synthesize N+1 while N plays").
     public var lookahead: Int
+    /// Per-engine voice options (Phonon/Pocket expressiveness, Supertonic quality).
+    public var voiceOptions: [VoiceEngineKind: VoiceOptions] = [:]
 
     public init(
         rate: Double = 1.05, gapMs: Int = 120, fadeMs: Int = 60, englishVoice: VoiceID? = nil,
@@ -66,6 +68,16 @@ public struct SpeechQueueConfiguration: Sendable, Equatable {
             rate: settings.voiceRate,
             englishVoice: settings.ttsVoiceEnglish.isEmpty ? nil : VoiceID(settings.ttsVoiceEnglish),
             hinglishVoice: settings.ttsVoiceHinglish.isEmpty ? nil : VoiceID(settings.ttsVoiceHinglish))
+        voiceOptions = [
+            .phonon: VoiceOptions(expressiveness: settings.voicePhononExpressiveness),
+            .pocket: VoiceOptions(expressiveness: settings.voicePocketExpressiveness),
+            .supertonic: VoiceOptions(qualitySteps: settings.voiceSupertonicSteps),
+        ]
+    }
+
+    /// Options for the engine that speaks `voice`.
+    public func options(for voice: VoiceID) -> VoiceOptions {
+        VoiceEngineKind.of(voice).flatMap { voiceOptions[$0] } ?? VoiceOptions()
     }
 
     func preferredVoice(for language: SpokenLanguage) -> VoiceID? {
@@ -117,13 +129,25 @@ public actor SpeechQueue {
 
     // MARK: Settings
 
-    public func update(configuration: SpeechQueueConfiguration) { self.configuration = configuration }
+    public func update(configuration: SpeechQueueConfiguration) {
+        let previous = self.configuration.englishVoice
+        self.configuration = configuration
+        refreshIfUnknown(configuration.englishVoice, configuration.hinglishVoice)
+        // Switched voice (Settings → Use): load and warm it now, not on the next reply.
+        if let voice = configuration.englishVoice, voice != previous, let routed = engine as? RoutedSpeechEngine {
+            Task.detached(priority: .utility) { await routed.prewarm(voice: voice) }
+        }
+    }
     public func update(settings: SettingsSnapshot) {
         var c = SpeechQueueConfiguration(settings: settings)
         c.gapMs = configuration.gapMs
         c.fadeMs = configuration.fadeMs
         c.lookahead = configuration.lookahead
-        configuration = c
+        update(configuration: c)
+    }
+    /// A voice picked that the picker hasn't seen (just downloaded): re-read the installed voices.
+    private func refreshIfUnknown(_ voices: VoiceID?...) {
+        if voices.contains(where: { $0 != nil && picker.voice(id: $0!) == nil }) { refreshVoices() }
     }
     /// "Slower" / "faster" for the session (Step 26.2).
     public func setRate(_ rate: Double) { configuration.rate = min(max(rate, 0.5), 2) }
@@ -145,6 +169,7 @@ public actor SpeechQueue {
     /// `voice` overrides the configured/auto voice.
     public func speak(_ text: AsyncStream<String>, language: SpokenLanguage, voice: VoiceID? = nil) -> SpeechHandle {
         startListening()
+        refreshIfUnknown(voice)
         nextUtteranceID += 1
         let run = UtteranceRun(id: nextUtteranceID)
         runs[run.id] = run
@@ -234,7 +259,9 @@ public actor SpeechQueue {
             }
 
             do {
-                let request = SynthesisRequest(text: spoken, voice: chosen.id, rate: config.rate, sampleRate: sampleRate)
+                let request = SynthesisRequest(
+                    text: spoken, voice: chosen.id, rate: config.rate, sampleRate: sampleRate,
+                    options: config.options(for: chosen.id))
                 for try await audio in engine.synthesize(request) {
                     if run.stopped { break }
                     let id = try await output.enqueue(audio)

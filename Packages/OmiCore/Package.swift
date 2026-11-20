@@ -25,6 +25,10 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-algorithms", from: "1.2.0"),
         // Phonon TTS (MIT/Apache-2.0): Core ML on the Neural Engine, prebuilt core pinned by checksum.
         .package(url: "https://github.com/gradium-ai/xn-ptts.git", exact: "0.7.1"),
+        // FluidAudio (Apache-2.0): Core ML ports of Kokoro-82M, Pocket TTS and Supertonic 3 for the optional
+        // voice library. TTS trait only (no diarizer, no NeMo Rust normalizer); models come from our own
+        // pinned, checksummed downloader, never from FluidAudio's.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4", traits: ["TTS"]),
     ],
     targets: [
         lib("OmiFoundation"),
@@ -38,7 +42,8 @@ let package = Package(
         // transcribe.cpp C API (vendored header + dlopen shim; the dylib comes from Scripts/build-qwen-asr.sh).
         .target(name: "CTranscribe"),
         lib("OmiASR", ["OmiAudio", "OmiLLM", "CTranscribe"]),
-        lib("OmiTTS", ["OmiFoundation", "OmiAudio", .product(name: "ptts", package: "xn-ptts")]),
+        lib("OmiTTS", ["OmiFoundation", "OmiAudio", .product(name: "ptts", package: "xn-ptts"),
+                       .product(name: "FluidAudio", package: "FluidAudio")]),
         lib("OmiPrivacy", ["OmiFoundation", "OmiStore"]),
         lib("OmiMemory", ["OmiStore", "OmiLLM", "OmiPrivacy"]),
         lib("OmiResolve", ["OmiStore", .product(name: "Algorithms", package: "swift-algorithms")]),

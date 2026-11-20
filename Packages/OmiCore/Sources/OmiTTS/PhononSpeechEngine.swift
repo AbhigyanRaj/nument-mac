@@ -6,7 +6,7 @@ import Synchronization
 
 /// Phonon 31M (Gradium, MIT/Apache-2.0): natural voices on the Neural Engine, ~95 MB while speaking,
 /// streams 80 ms chunks so speech starts almost at once. Omi's default voice.
-public final class PhononSpeechEngine: SpeechEngine, @unchecked Sendable {
+public final class PhononSpeechEngine: UnloadableSpeechEngine, @unchecked Sendable {
     public static let defaultVoice = VoiceID("phonon:Juniper")
     /// Everyday voices from the bundle (the fantasy/character voices are left out).
     public static let everydayVoices: [(name: String, gender: VoiceInfo.Gender)] = [
@@ -17,11 +17,16 @@ public final class PhononSpeechEngine: SpeechEngine, @unchecked Sendable {
 
     public static var modelDirectory: URL { AppPaths.standard.models.appendingPathComponent("phonon-31m-en", isDirectory: true) }
     public static var isInstalled: Bool { PhononModels.isInstalled(at: modelDirectory) }
+    public static func isInstalled(at directory: URL) -> Bool { PhononModels.isInstalled(at: directory) }
+    /// The model's own sampling temperature (bundle.json), the middle of the Expressiveness slider.
+    public static let defaultTemperature: Float = 0.3
 
     private let directory: URL
     private let loader = Mutex<Task<Phonon, any Error>?>(nil)
-    /// Expressiveness (sampling temperature); nil keeps the model default.
+    /// Expressiveness (sampling temperature) set directly; nil keeps the model default.
     private let temperature = Mutex<Float?>(nil)
+    /// Temperature last sent to the model.
+    private let appliedTemperature = Mutex<Float?>(nil)
 
     public init(directory: URL = PhononSpeechEngine.modelDirectory) {
         self.directory = directory
@@ -50,10 +55,23 @@ public final class PhononSpeechEngine: SpeechEngine, @unchecked Sendable {
 
     public func setExpressiveness(_ value: Float?) { temperature.withLock { $0 = value } }
 
-    private func select(_ voice: VoiceID, on tts: Phonon) async throws {
+    public var isLoaded: Bool { loader.withLock { $0 != nil } }
+
+    /// Drops the model (another voice became active). The next request reloads it (compiled once, then fast).
+    public func unload() async {
+        loader.withLock { $0 = nil }
+        appliedTemperature.withLock { $0 = nil }
+    }
+
+    private func select(_ voice: VoiceID, options: VoiceOptions = VoiceOptions(), on tts: Phonon) async throws {
         let name = Self.name(of: voice)
         if tts.voice != name, tts.voices.contains(name) { try await tts.setVoice(name) }
-        if let t = temperature.withLock({ $0 }) { try? await tts.setTemperature(t) }
+        let wanted = VoiceOptions.temperature(expressiveness: options.expressiveness, base: Self.defaultTemperature)
+            ?? temperature.withLock({ $0 }) ?? Self.defaultTemperature
+        if appliedTemperature.withLock({ $0 }) != wanted {
+            try? await tts.setTemperature(wanted)
+            appliedTemperature.withLock { $0 = wanted }
+        }
     }
 
     static func name(of voice: VoiceID) -> String {
@@ -66,7 +84,7 @@ public final class PhononSpeechEngine: SpeechEngine, @unchecked Sendable {
             let task = Task {
                 do {
                     let tts = try await self.model()
-                    try await self.select(request.voice, on: tts)
+                    try await self.select(request.voice, options: request.options, on: tts)
                     let outFormat = AudioFormatFactory.monoFloat(sampleRate: request.sampleRate)
                     let inFormat = AudioFormatFactory.monoFloat(sampleRate: Phonon.sampleRate)
                     let converter = AVAudioConverter(from: inFormat, to: outFormat)

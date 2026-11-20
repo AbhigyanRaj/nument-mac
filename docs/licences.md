@@ -23,3 +23,17 @@ Verified 20 Nov 2026 from the upstream LICENSE file or Hugging Face model card (
 | Apple Speech (SpeechAnalyzer/SpeechTranscriber/DictationTranscriber), AVSpeechSynthesizer | macOS 26.5 SDK | Apple SDK | yes | System frameworks. |
 
 Not yet verified (outside this spike's scope): GRDB, KeyboardShortcuts, Yams, MCP swift-sdk, onnxruntime, EmbeddingGemma, openWakeWord, speaker-embedding models, Whisper large-v3-turbo.
+
+## Voice library (Settings → Voice, optional downloads)
+
+Runtime: FluidInference/FluidAudio `0.18.4` (commit `e0c6103bc87a88d25276cad491c86e757f58c865`), Apache-2.0, TTS trait
+only (no diarizer, no NeMo Rust normalizer linked). Every model file is pinned to one Hugging Face commit with its size
+and SHA-256 in `Packages/OmiCore/Sources/OmiTTS/VoiceCatalog+Files.swift`; FluidAudio's own downloader is pointed at an
+unroutable host so it never fetches anything itself. No onnxruntime and no espeak-ng (GPL) anywhere.
+
+| Item | Pinned as | Licence | Public OK | Attribution / notes |
+|---|---|---|---|---|
+| Phonon 31M (gradium/phonon-31m-en), built in | HF sha `92741c5b07d085ff840e26fea8ce43110b87852f`; Swift package gradium-ai/xn-ptts `0.7.1` | Apache-2.0 (code MIT/Apache-2.0) | yes | Default voice (Juniper). |
+| Model: hexgrad/Kokoro-82M → FluidInference/kokoro-82m-coreml (ANE split, Misaki lexicon, BART G2P) | HF sha `51c072023b254cd02368102ab88bcfbff6cad4cd`, 49 files, 97 MB | Apache-2.0 | yes | Voices af_heart, af_bella. |
+| Model: kyutai/pocket-tts → FluidInference/pocket-tts-coreml (english_2026-10, voice alba only) | HF sha `c2e998e269e4d4b51f74061faddb8450cd8f9a9a`, 24 files, 370 MB | **CC-BY-4.0** (Kyutai code MIT) | yes, with attribution | Shown under the Alba row: "Pocket TTS by Kyutai (CC BY 4.0), Core ML port by FluidInference". Keep it in About/acknowledgements too. |
+| Model: Supertone/supertonic-3 → FluidInference/supertonic-3-coreml (int4 ANE-bucketed vector estimator, style F1) | HF sha `2b5b939dfa1bca362c5212dcafeb8aadde90b1bc`, 29 files, 169 MB | **BigScience OpenRAIL-M** | yes, with use restrictions | Commercial use allowed; the licence's use-based restrictions (no impersonation, disinformation, etc.) must be passed on to users. Shown on the row ("OpenRAIL-M"). |
