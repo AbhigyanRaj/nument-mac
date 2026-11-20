@@ -68,6 +68,7 @@ public final class SettingsModel {
     public var providers: [ConnectionRow] = []
     public var chromeProfiles: [ConnectionRow] = []
     public var permissions: [ConnectionRow] = []
+    public var extras = SettingsExtras()
     public var onChange: (SettingsModel) -> Void = { _ in }
     public var onAction: (String) -> Void = { _ in }
     public init() {}
@@ -101,6 +102,7 @@ public struct SettingsView: View {
         }
         .onChange(of: snapshotKey) { model.onChange(model) }
         .tint(OmiTheme.accent)
+        .sheet(isPresented: Binding(get: { model.extras.addingProvider }, set: { model.extras.addingProvider = $0 })) { AddProviderSheet(x: model.extras) }
         .frame(minWidth: 900, minHeight: 620)
     }
 
@@ -171,7 +173,7 @@ public struct SettingsView: View {
             }
         case .providers:
             statusCard(model.providers, empty: "No providers yet. Add the ET gateway or any OpenAI/Gemini-compatible URL.")
-            HStack { Spacer(); Button("Add provider") { model.onAction("provider.add") }.buttonStyle(InkButtonStyle()) }
+            HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }
         case .privacy:
             card {
                 row("Local-only mode", "Nothing leaves this Mac. Bigger tasks are turned off.") { Toggle("", isOn: $model.localOnly).toggleStyle(.switch) }
@@ -181,6 +183,13 @@ public struct SettingsView: View {
         case .chrome:
             statusCard(model.chromeProfiles, empty: "No Chrome profile connected yet. Load the Omi extension in Chrome (Developer mode → Load unpacked).")
             HStack { Spacer(); Button("Connect another profile") { model.onAction("chrome.connect") }.buttonStyle(SoftButtonStyle()) }
+        case .memory: MemoryPage(x: model.extras)
+        case .history: HistoryPage(x: model.extras)
+        case .speed: SpeedPage(x: model.extras)
+        case .routing: RoutingPage(x: model.extras)
+        case .google:
+            statusCard(model.extras.googleAccounts, empty: "No Google account connected. Connect to let Omi read and send Gmail and manage Calendar.")
+            HStack { Spacer(); Button("Connect Google account") { model.extras.onConnectGoogle() }.buttonStyle(InkButtonStyle()) }
         default:
             card {
                 Text("Coming with this feature.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14)
