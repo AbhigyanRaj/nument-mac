@@ -2,26 +2,54 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.voicely.omi</string>
-    <key>CFBundleName</key><string>Omi</string>
-    <key>CFBundleDisplayName</key><string>Omi</string>
-    <key>CFBundleExecutable</key><string>Omi</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>LSMinimumSystemVersion</key><string>26.0</string>
-    <key>LSUIElement</key><true/>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>ATSApplicationFontsPath</key><string>Fonts</string>
-    <key>NSMicrophoneUsageDescription</key><string>Omi listens when you call it, to understand what you say. Audio is processed on this Mac and never saved.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>Omi shows your words live while you speak, using on-device speech recognition.</string>
-    <key>NSAppleEventsUsageDescription</key><string>Omi controls apps like WhatsApp, Spotify, Terminal and Notes when you ask it to.</string>
-    <key>NSContactsUsageDescription</key><string>Omi uses your contacts to understand who you mean, like "call maa".</string>
-    <key>NSCalendarsFullAccessUsageDescription</key><string>Omi reads and creates events when you ask about your schedule.</string>
-    <key>NSRemindersFullAccessUsageDescription</key><string>Omi creates reminders when you ask it to.</string>
-    <key>NSAudioCaptureUsageDescription</key><string>Omi records meeting audio for notes, only when you turn meeting notes on.</string>
-    <key>CFBundleURLTypes</key>
-    <array><dict><key>CFBundleURLName</key><string>com.voicely.omi</string>
-        <key>CFBundleURLSchemes</key><array><string>omi</string></array></dict></array>
+	<key>ATSApplicationFontsPath</key>
+	<string>Fonts</string>
+	<key>CFBundleDisplayName</key>
+	<string>Omi</string>
+	<key>CFBundleExecutable</key>
+	<string>Omi</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.voicely.omi</string>
+	<key>CFBundleName</key>
+	<string>Omi</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.voicely.omi</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>omi</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Omi controls apps like WhatsApp, Spotify, Terminal and Notes when you ask it to.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Omi records meeting audio for notes, only when you turn meeting notes on.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Omi reads and creates events when you ask about your schedule.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Omi uses your contacts to understand who you mean, like "call maa".</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Omi listens when you call it, to understand what you say. Audio is processed on this Mac and never saved.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Omi creates reminders when you ask it to.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Omi shows your words live while you speak, using on-device speech recognition.</string>
 </dict>
 </plist>

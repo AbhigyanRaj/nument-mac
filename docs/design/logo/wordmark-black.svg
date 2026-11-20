@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220">
+  <rect width="640" height="220" fill="#fff"/>
+  <g fill="#000">
+    <rect x="96" y="86" width="22" height="48" rx="11"/><rect x="130" y="62" width="22" height="96" rx="11"/><rect x="164" y="86" width="22" height="48" rx="11"/>
+  </g>
+  <text x="214" y="146" font-family="Figtree, -apple-system, Helvetica, sans-serif" font-weight="700" font-size="104" letter-spacing="-3.6" fill="#000">omi</text>
+</svg>
