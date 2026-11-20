@@ -332,6 +332,9 @@ final class SettingsWindowController {
                           status: AXIsProcessTrusted() ? "Allowed" : "Off", ok: AXIsProcessTrusted()),
             ConnectionRow(id: "listen", title: "Input Monitoring", detail: "Option and Control taps",
                           status: GestureTap.hasPermission ? "Allowed" : "Off", ok: GestureTap.hasPermission),
+            ConnectionRow(id: "screen", title: "Screen Recording", detail: "Seeing and working in any app (computer use)",
+                          status: ComputerSetup.screenRecordingGranted ? "Allowed" : "Off (System Settings → Privacy → Screen Recording)",
+                          ok: ComputerSetup.screenRecordingGranted),
         ]
     }
 }

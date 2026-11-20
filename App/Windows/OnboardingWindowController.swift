@@ -29,6 +29,9 @@ final class OnboardingWindowController {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             Self.openPane("Privacy_Accessibility")
         }
+        model.requestScreen = {
+            if !ComputerSetup.requestScreenRecording() { Self.openPane("Privacy_ScreenCapture") }
+        }
         model.finish = { [weak self] name in
             OmiIdentifiers.defaults.set(true, forKey: "onboarding.completed")
             self?.close()
@@ -71,6 +74,7 @@ final class OnboardingWindowController {
         model.micAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         model.inputMonitoringAllowed = GestureTap.hasPermission
         model.accessibilityAllowed = AXIsProcessTrusted()
+        model.screenAllowed = ComputerSetup.screenRecordingGranted
         if model.step == .chrome { ChromeSetup.refresh(model.chrome) }
     }
 

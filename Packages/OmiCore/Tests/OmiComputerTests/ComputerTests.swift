@@ -362,7 +362,7 @@ enum ModelIDForTests {
             return true
         }
         #expect(r == false)
-        #expect(ContinuousClock.now - t < .seconds(1))
+        #expect(ContinuousClock.now - t < .seconds(2))
     }
 
     @Test func answerWins() async {

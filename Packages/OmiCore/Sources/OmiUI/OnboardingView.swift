@@ -8,6 +8,8 @@ public final class OnboardingModel {
     public var micAllowed = false
     public var inputMonitoringAllowed = false
     public var accessibilityAllowed = false
+    public var screenAllowed = false
+    public var requestScreen: () -> Void = {}
     public var triedIt = false
     public var name = ""
     // Voice
@@ -130,7 +132,8 @@ public struct OnboardingView: View {
                 lead("These let Omi notice your Option and Control taps and type for you. Omi turns on by itself as soon as you flip them.")
                 permission("Input Monitoring", "To notice when you tap Option or Control.", allowed: model.inputMonitoringAllowed, action: "Open Settings", model.requestInputMonitoring)
                 permission("Accessibility", "To type your dictation and press buttons in apps.", allowed: model.accessibilityAllowed, action: "Open Settings", model.openAccessibility)
-                Text("Mail, Calendar and Screen Recording are asked later, only when you first use them.")
+                permission("Screen Recording", "So Omi can see and work in any app for you (optional).", allowed: model.screenAllowed, action: "Allow", model.requestScreen)
+                Text("Mail and Calendar are asked later, only when you first use them.")
                     .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
                 nav(canContinue: model.inputMonitoringAllowed && model.accessibilityAllowed)
             }
