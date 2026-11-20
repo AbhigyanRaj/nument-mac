@@ -1,0 +1,39 @@
+import Testing
+@testable import OmiASR
+
+@Suite struct CleanupTests {
+    @Test(arguments: [
+        ("um so I I think we should ship tonight", "So I think we should ship tonight"),
+        ("uh the the build is ready comma qa signed off full stop", "The build is ready, qa signed off."),
+        ("matlab kal milte hain", "Kal milte hain"),
+        ("hello new line how are you question mark", "Hello\nHow are you?"),
+        ("i will send it hmm by five", "I will send it by five"),
+        ("", ""),
+    ])
+    func cleans(_ input: String, _ expected: String) { #expect(DictationCleanup.clean(input) == expected) }
+
+    @Test func codeModeOnlyAppliesSpokenPunctuation() {
+        #expect(DictationCleanup.clean("git commit um dash m", codeMode: true) == "git commit um dash m")
+    }
+
+    @Test func keepsMeaningfulWords() {
+        // "yaar", "like" mid-sentence must stay
+        #expect(DictationCleanup.clean("I like this a lot yaar") == "I like this a lot yaar")
+    }
+
+    @Test func styleByApp() {
+        #expect(DictationStyle.forApp(bundleID: "net.whatsapp.WhatsApp") == .casualChat)
+        #expect(DictationStyle.forApp(bundleID: "com.apple.Terminal") == .code)
+        #expect(DictationStyle.forApp(bundleID: "com.google.Chrome") == .document)
+        #expect(DictationStyle.code.promptStyle.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("मैं 10 मिनट में आ रहा हूँ", "main 10 minute mein aa raha"),
+        ("माँ को बोलो", "maa ko bolo"),
+        ("already roman text", "already roman text"),
+    ])
+    func romanizes(_ input: String, _ expectedPrefix: String) {
+        #expect(Hinglish.romanize(input).hasPrefix(expectedPrefix), "\(Hinglish.romanize(input))")
+    }
+}

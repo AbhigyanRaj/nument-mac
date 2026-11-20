@@ -1,0 +1,112 @@
+import Foundation
+
+/// Instant, deterministic dictation cleanup (implementation.md Step 23.3). The LLM polish (23.4) runs after this.
+public enum DictationCleanup {
+    /// Fillers removed when standalone (between word boundaries / punctuation).
+    static let fillers = ["um", "umm", "ummm", "uh", "uhh", "uhm", "erm", "er", "hmm", "hmmm", "ah", "aah"]
+    /// Hinglish openers removed only at the very start of a sentence.
+    static let openers = ["matlab", "haan toh", "toh", "so basically", "basically", "like"]
+
+    static let spoken: [(String, String)] = [
+        ("new paragraph", "\n\n"), ("nayi line", "\n"), ("new line", "\n"), ("next line", "\n"),
+        ("full stop", "."), ("period", "."), ("question mark", "?"), ("exclamation mark", "!"), ("exclamation point", "!"),
+        ("comma", ","), ("colon", ":"), ("semicolon", ";"), ("open bracket", "("), ("close bracket", ")"),
+    ]
+
+    public static func clean(_ raw: String, codeMode: Bool = false) -> String {
+        var s = raw.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return s }
+        if codeMode { return applySpokenPunctuation(s) }
+        // 1. fillers
+        for f in fillers {
+            s = s.replacingOccurrences(of: #"(?i)(^|[\s,])\#(f)[.,!?]?(?=\s|$)"#, with: "$1", options: .regularExpression)
+        }
+        // 2. stutters / repeated words: "the the" → "the", "I I" → "I"
+        s = s.replacingOccurrences(of: #"(?i)\b(\w+)(\s+\1\b)+"#, with: "$1", options: .regularExpression)
+        // 3. sentence-start openers
+        for o in openers {
+            s = s.replacingOccurrences(of: #"(?i)(^|[.!?]\s+)\#(o),?\s+"#, with: "$1", options: .regularExpression)
+        }
+        // 4. spoken punctuation
+        s = applySpokenPunctuation(s)
+        // 5. spacing + capitalization
+        s = s.replacingOccurrences(of: #"\s+([,.!?;:)])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"([,;:])(?=\S)"#, with: "$1 ", options: .regularExpression)
+            .replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=^|\s)i(?=\s|'|$)"#, with: "I", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        s = capitalizeSentences(s)
+        return s
+    }
+
+    static func applySpokenPunctuation(_ input: String) -> String {
+        var s = input
+        for (spokenForm, symbol) in spoken {
+            s = s.replacingOccurrences(of: #"(?i)\s*\b\#(spokenForm)\b\s*"#, with: symbol == "\n" || symbol == "\n\n" ? symbol : "\(symbol) ",
+                                       options: .regularExpression)
+        }
+        return s.replacingOccurrences(of: #" +\n"#, with: "\n", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func capitalizeSentences(_ s: String) -> String {
+        var out = ""
+        var capNext = true
+        for ch in s {
+            if capNext, ch.isLetter { out.append(contentsOf: ch.uppercased()); capNext = false; continue }
+            out.append(ch)
+            if ".!?\n".contains(ch) { capNext = true } else if !ch.isWhitespace { capNext = false }
+        }
+        return out
+    }
+}
+
+/// App-aware dictation style (Step 23.4).
+public enum DictationStyle: String, Sendable {
+    case casualChat, document, searchBox, code
+
+    public static func forApp(bundleID: String?) -> DictationStyle {
+        switch bundleID ?? "" {
+        case "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap", "com.apple.MobileSMS", "ru.keepcoder.Telegram", "com.hnc.Discord": .casualChat
+        case "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
+             "com.exafunction.windsurf", "com.cognition.devin", "dev.zed.Zed", "com.apple.dt.Xcode": .code
+        default: .document
+        }
+    }
+
+    /// Description passed to the polish prompt ("" for code = no polish).
+    public var promptStyle: String {
+        switch self {
+        case .casualChat: "casual chat message; keep Hinglish; no extra formality"
+        case .document: "email or document; proper sentences and paragraphs"
+        case .searchBox: "search query; minimal; no trailing period"
+        case .code: ""
+        }
+    }
+}
+
+/// Devanagari → casual Roman Hinglish (for matching, memory search and the "Roman" dictation setting) — Step 8.5.
+public enum Hinglish {
+    static let common: [String: String] = [
+        "है": "hai", "हैं": "hain", "मैं": "main", "में": "mein", "नहीं": "nahi", "क्या": "kya", "हाँ": "haan", "हां": "haan",
+        "तुम": "tum", "आप": "aap", "हम": "hum", "को": "ko", "का": "ka", "की": "ki", "के": "ke", "से": "se", "पे": "pe", "पर": "par",
+        "और": "aur", "भी": "bhi", "तो": "toh", "ठीक": "theek", "अच्छा": "accha", "बोलो": "bolo", "कल": "kal", "आज": "aaj",
+        "माँ": "maa", "मां": "maa", "पापा": "papa", "भाई": "bhai", "दीदी": "didi", "जी": "ji", "यार": "yaar", "मिनट": "minute",
+        "आ": "aa", "आओ": "aao", "आना": "aana", "हूँ": "hoon", "हूं": "hoon", "था": "tha", "थी": "thi", "जाओ": "jao",
+        "रहा": "raha", "रही": "rahi", "रहे": "rahe", "हो": "ho", "गया": "gaya", "गई": "gayi", "कर": "kar", "करो": "karo", "दो": "do",
+    ]
+
+    public static func romanize(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) else { return text }
+        return text.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
+            let w = String(word)
+            let core = w.trimmingCharacters(in: .punctuationCharacters)
+            if let m = common[core] { return w.replacingOccurrences(of: core, with: m) }
+            guard core.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) else { return w }
+            var latin = core.applyingTransform(.toLatin, reverse: false) ?? core
+            latin = latin.applyingTransform(.stripDiacritics, reverse: false) ?? latin
+            // Schwa deletion at word end ("kamala" → "kamal") for words longer than 3 letters.
+            if latin.count > 3, latin.hasSuffix("a"), !latin.hasSuffix("aa") { latin.removeLast() }
+            return w.replacingOccurrences(of: core, with: latin.lowercased())
+        }.joined(separator: " ")
+    }
+}
