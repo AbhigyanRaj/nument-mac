@@ -53,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
         self.panel = panel
 
+        settingsWindow.chromeProfiles = { [weak self] in self?.bridge?.sessions.map(\.profile.email) ?? [] }
+        settingsWindow.onReport = { [weak self] in self?.reportProblem(note: nil) }
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
         startBridge()
@@ -84,6 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsWindow.onSettingsChanged = { [weak self, weak voice] snap in
                     voice?.applySettings(snap)
                     AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
+                    self?.env?.recorder.timelineEnabled = snap.timelineEnabled
+                    self?.env?.recorder.clipboardEnabled = snap.clipboardEnabled
                     self?.applyGestureKeys(snap)
                 }
                 AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)

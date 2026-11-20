@@ -80,6 +80,11 @@ public final class SettingsModel {
     public var fasterSingleTap = false
     // Privacy
     public var localOnly = false
+    public var meetingsMode = "Ask each time"
+    public var timelineEnabled = true
+    public var clipboardEnabled = true
+    /// Live status rows per feature page (WhatsApp, Spotify, Terminal, About…).
+    public var pageStatus: [String: [ConnectionRow]] = [:]
     public var cloudSpeechFallback = true
     // Status rows
     public var providers: [ConnectionRow] = []
@@ -149,7 +154,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)"
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)"
     }
 
     private var subtitle: String {
@@ -228,21 +233,66 @@ public struct SettingsView: View {
             HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }
         case .privacy:
             card {
+                row("Meeting notes", "Google Meet calls in Chrome. Audio is deleted after the call.") {
+                    Picker("", selection: $model.meetingsMode) { ForEach(["Ask each time", "Always", "Never"], id: \.self) { Text($0) } }
+                        .labelsHidden().frame(width: 170)
+                }
+                row("Activity timeline", "Apps, page titles and files you used, so “that site from yesterday” works") {
+                    Toggle("", isOn: $model.timelineEnabled).toggleStyle(.switch)
+                }
+                row("Clipboard history", "Find something you copied earlier. Passwords are never kept.") {
+                    Toggle("", isOn: $model.clipboardEnabled).toggleStyle(.switch)
+                }
             }
+            Text("Stays on this Mac: your voice, memory, timeline, clipboard and voice print. Sent to your AI provider: the text of a request, with names masked.")
+                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
             statusCard(model.permissions, empty: "")
         case .chrome:
             statusCard(model.chromeProfiles, empty: "No Chrome profile connected yet. Load the Omi extension in Chrome (Developer mode → Load unpacked).")
-            HStack { Spacer(); Button("Connect another profile") { model.onAction("chrome.connect") }.buttonStyle(SoftButtonStyle()) }
+            HStack { Spacer(); Button("Set up a profile") { model.onAction("chrome.connect") }.buttonStyle(SoftButtonStyle()) }
+            examplesCard(["Summarize this page", "Switch to my Gmail tab", "Play lo-fi on YouTube", "Open my college mail in the iiitd profile"])
         case .memory: MemoryPage(x: model.extras)
         case .history: HistoryPage(x: model.extras)
         case .speed: SpeedPage(x: model.extras)
         case .routing: RoutingPage(x: model.extras)
         case .google:
             GooglePage(x: model.extras)
-        default:
-            card {
-                Text("Coming with this feature.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14)
+        case .whatsapp:
+            statusCard(model.pageStatus["whatsapp"] ?? [], empty: "")
+            examplesCard(["Any unread on WhatsApp?", "Read Maa's last messages", "Message Rahul: running 10 min late", "Call Papa on WhatsApp"])
+            Text("Omi reads the WhatsApp app on your Mac and always asks before sending or calling.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+        case .spotify:
+            statusCard(model.pageStatus["spotify"] ?? [], empty: "")
+            examplesCard(["Play lo-fi", "Next song", "What's playing?", "Pause the music"])
+        case .terminal:
+            statusCard(model.pageStatus["terminal"] ?? [], empty: "")
+            examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "What's my git status?"])
+            Text("Risky commands always need your OK. Coding work is handed to Claude Code.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+        case .skills:
+            examplesCard(["What's my battery at?", "Set volume to 30", "Open Slack", "Find the PDF I downloaded yesterday", "Clean up my Downloads"], title: "Your Mac")
+            examplesCard(["Remember that my sister's birthday is 12 March", "What did I promise Rahul?", "Make a note: call the bank"], title: "Memory and notes")
+            examplesCard(["What did I copy earlier?", "That flights site from yesterday", "What did we decide in today's meeting?"], title: "Timeline and meetings")
+            examplesCard(["What's on my calendar today?", "Any important email?", "Reply to Rahul: sounds good"], title: "Gmail and Calendar (after Settings → Google)")
+        case .about:
+            statusCard(model.pageStatus["about"] ?? [], empty: "")
+            HStack {
+                Button("Report a problem") { model.onAction("report") }.buttonStyle(InkButtonStyle())
+                Button("Open reports folder") { model.onAction("reports.open") }.buttonStyle(SoftButtonStyle())
+                Spacer()
             }
+            Text("Open source under the MIT licence. Voices: Phonon (Apache-2.0). Speech: Qwen3-ASR (Apache-2.0).").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+        default:
+            statusCard(model.pageStatus[model.page.rawValue] ?? [], empty: "Nothing to set here yet.")
+        }
+    }
+
+    private func examplesCard(_ items: [String], title: String = "Try saying") -> some View {
+        card {
+            Text(title).font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12).padding(.bottom, 4)
+            ForEach(items, id: \.self) { t in
+                Text("“\(t)”").font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx).padding(.vertical, 5)
+            }
+            Spacer().frame(height: 8)
         }
     }
 
