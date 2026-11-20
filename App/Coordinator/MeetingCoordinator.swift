@@ -42,6 +42,8 @@ final class MeetingCoordinator {
     private var tap: ProcessAudioTap?
     private var processors: [AudioProcessingActor] = []
     private var activeCode: String?
+    /// A Meet call is on (whether or not notes are being taken).
+    private(set) var callActive = false
     private var declined: Set<String> = []
 
     var mode: () -> MeetingsMode = { .ask }
@@ -82,6 +84,7 @@ final class MeetingCoordinator {
     private func handle(_ signal: MeetSignal) async {
         switch signal {
         case .callStarted(let code, let title, _):
+            callActive = true
             guard activeCode == nil, !declined.contains(code), mode() != .never else { return }
             activeCode = code
             if mode() == .ask, !(await ask(title ?? "this Meet")) {
@@ -89,6 +92,7 @@ final class MeetingCoordinator {
             }
             await startRecording(title: title)
         case .callEnded(let code, _):
+            callActive = false
             declined.remove(code)
             guard activeCode != nil, code.isEmpty || code == activeCode else { return }
             activeCode = nil

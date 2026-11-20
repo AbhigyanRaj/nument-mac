@@ -802,6 +802,9 @@ public actor AgentRuntime {
         }
     }
 
+    /// Opens the provider connection early (call on tap / wake) so the first request skips the TLS handshake.
+    public func prewarm() async { await deps.llm.prewarm(for: .agent) }
+
     private func makeMasker() async -> Masker {
         let first = config.ownerName.split(separator: " ").first.map(String.init)
         return Masker(

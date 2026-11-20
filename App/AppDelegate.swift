@@ -79,6 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                         mc.notify = { [weak voice] text in voice?.showNotice(text) }
                         self.meetings = mc
+                        voice.inCall = { [weak mc] in
+                            mc?.callActive == true || NSWorkspace.shared.runningApplications.contains {
+                                $0.bundleIdentifier == "us.zoom.CptHost" || $0.localizedName == "CptHost"   // Zoom meeting window
+                            }
+                        }
                         for session in bridge.sessions { mc.handle(.connected(session)) }  // profiles that connected before us
                     }
                     let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler,

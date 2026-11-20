@@ -73,7 +73,9 @@ enum Brain {
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,
             stores: AgentStores(database: env.database))
-        return AgentRuntime(configuration: AgentConfiguration(ownerName: ownerName.isEmpty ? "there" : ownerName), dependencies: deps)
+        var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "there" : ownerName)
+        config.doNotMask.formUnion(["Omi", "Voicely", "omi"])   // Omi is "me", never a hidden person
+        return AgentRuntime(configuration: config, dependencies: deps)
     }
 }
 

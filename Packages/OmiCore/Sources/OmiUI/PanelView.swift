@@ -67,6 +67,8 @@ public enum PanelState: Sendable, Equatable {
 public final class PanelModel {
     public var state: PanelState
     public var level: Double = 0
+    /// Omi answered and is listening for a follow-up (no wake word needed).
+    public var followUp = false
     public var typed: String = ""
     public var quietMode = false
 
@@ -290,7 +292,19 @@ public struct PanelView: View {
     // MARK: footer
 
     @ViewBuilder private var footer: some View {
-        let bar: AnyView? = switch model.state {
+        let followUpBar: AnyView? = {
+            guard model.followUp else { return nil }
+            switch model.state {
+            case .answer, .done, .unsupported, .problem:
+                return AnyView(HStack(spacing: 8) {
+                    Circle().fill(OmiTheme.accent).frame(width: 7, height: 7)
+                        .scaleEffect(1 + min(model.level, 1) * 0.8).animation(.easeOut(duration: 0.12), value: model.level)
+                    hint("Listening, just keep talking"); Spacer(); KeyCap("esc"); hint("done")
+                })
+            default: return nil
+            }
+        }()
+        let stateBar: AnyView? = switch model.state {
         case .idle:
             AnyView(HStack { hint("Listening for “Hey Omi”"); Spacer(); Button("Settings", action: model.onOpenSettings).buttonStyle(SoftButtonStyle()) })
         case .listening:
@@ -324,7 +338,7 @@ public struct PanelView: View {
             AnyView(HStack { Spacer(); Button("Open Settings", action: model.onPrimary).buttonStyle(InkButtonStyle()) })
         default: nil
         }
-        if let bar {
+        if let bar = followUpBar ?? stateBar {
             bar.padding(.horizontal, 16).padding(.vertical, 12)
                 .background(OmiTheme.card)
                 .overlay(alignment: .top) { Rectangle().fill(OmiTheme.line).frame(height: 1) }

@@ -42,6 +42,23 @@ final class VoiceCoordinator {
     /// Final words (Step 8.3): Qwen3-ASR on the captured audio; Apple's live text is the preview and fallback.
     private let qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
     private var captureStart: Int64 = 0
+    /// Conversation mode: after a spoken reply Omi keeps listening (no wake word) until silence, "bye" or Esc.
+    private var inFollowUp = false
+    private let voiceClock = VoiceClock()
+    private var vadTask: Task<Void, Never>?
+    private var endpointTask: Task<Void, Never>?
+    private var lastPartialAt = Date.distantPast
+    /// The current turn came from voice (so confirmations and acks are spoken too).
+    private var turnIsVoice = false
+    private var ackSent = false
+    /// The reply stream was cut to ask a confirmation out loud; the final line is spoken separately.
+    private var replyCut = false
+    /// Listening for "yes / no / change it" to a confirmation card.
+    private var confirmListening = false
+    private let confirmWords = (Bundle.main.resourceURL).flatMap { try? ConfirmWords(resources: $0) } ?? .standard
+    private let ducker = SpotifyDucker()
+    /// True during a call (Meet / Zoom): the wake word is ignored so Omi never butts into meetings.
+    var inCall: () -> Bool = { false }
     private var speakTask: Task<Void, Never>?
     private(set) var isSpeaking = false
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
@@ -53,6 +70,8 @@ final class VoiceCoordinator {
         self.panel = panel
         self.capsule = capsule
         confirmations.panel = panel
+        confirmations.onShow = { [weak self] question in self?.confirmByVoice(question) }
+        confirmations.onResolved = { [weak self] in self?.stopConfirmListening() }
         panel.model.onSubmitText = { [weak self] text in self?.submitTyped(text) }
     }
 
@@ -157,6 +176,54 @@ final class VoiceCoordinator {
         }
     }
 
+    // MARK: Spoken confirmations ("Send this to Rahul?" → "haan bhej do")
+
+    private func confirmByVoice(_ question: String) {
+        guard turnIsVoice else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            if let speech = self.speech, self.replyStyle() == .speakAndShow, !question.isEmpty {
+                self.stopSpeaking()
+                self.replyCut = true
+                _ = await speech.speak(Self.noDash(question), language: .english).outcome()
+            }
+            guard self.pendingConfirm else { return }
+            self.confirmListening = true
+            self.finalText = ""; self.interimText = ""
+            self.startFeeding { [weak self] p in self?.onPartial(p, dictation: true) }   // no panel takeover
+            self.armSilenceTimer(seconds: 8)
+        }
+    }
+
+    private var pendingConfirm: Bool { if case .confirm = panel.model.state { return true } else { return false } }
+
+    private func stopConfirmListening() {
+        guard confirmListening else { return }
+        confirmListening = false
+        silenceTimer?.cancel()
+        stopFeeding()
+    }
+
+    private func handleConfirmAnswer() {
+        let live = self.live
+        Task { [weak self] in
+            _ = await withDeadline(.milliseconds(350)) { await live.finish(); return true }
+            await Task.yield()
+            guard let self, self.confirmListening else { return }
+            let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
+            self.stopConfirmListening()
+            switch self.confirmWords.classify(said) {
+            case .yes: self.confirmations.resolve(.approved(edited: nil, by: .voice))
+            case .no: self.confirmations.resolve(.rejected)
+            case .edit(let instruction): self.confirmations.resolve(.revise(instruction: instruction))
+            case .unclear: break   // the card stays; click, Enter or tap ⌥ and answer again
+            }
+        }
+    }
+
+    private func duck() { Task { [ducker] in await ducker.duck() } }
+    private func unduck() { Task { [ducker] in await ducker.restore() } }
+
     /// Qwen's text for everything captured since listening began; nil when unavailable or too slow.
     private func qwenFinal(deadline: Duration, roman: Bool) async -> String? {
         guard let t = await qwenTranscript(deadline: deadline) else { return nil }
@@ -186,6 +253,7 @@ final class VoiceCoordinator {
 
     func toggleOmi() {
         if isSpeaking, mode == .idle { stopSpeaking(); beginListening(prefill: ""); return }
+        if inFollowUp, (finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty { endConversation(); return }
         switch mode {
         case .idle: beginListening(prefill: "")
         case .listening where !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty: endOfTurn()
@@ -203,6 +271,8 @@ final class VoiceCoordinator {
         panel.show()
         panel.reposition()
         openSessionIfNeeded()
+        duck()
+        Task { await runtime?.prewarm() }
         startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
         armSilenceTimer(seconds: prefill.isEmpty ? 6 : 2.5)
     }
@@ -210,6 +280,10 @@ final class VoiceCoordinator {
     private func onPartial(_ p: AppleLiveTranscriber.Partial, dictation: Bool) {
         if p.isFinal { finalText = [finalText, p.text].filter { !$0.isEmpty }.joined(separator: " "); interimText = "" }
         else { interimText = p.text }
+        lastPartialAt = Date()
+        if inFollowUp, !dictation, !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty {
+            panel.model.followUp = false   // they started talking: switch to the live words view
+        }
         if dictation {
             capsule.model.preview = (finalText + " " + interimText).trimmingCharacters(in: .whitespaces)
         } else {
@@ -223,22 +297,42 @@ final class VoiceCoordinator {
         silenceTimer?.cancel()
         silenceTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self, self.mode == .listening else { return }
+            guard !Task.isCancelled, let self else { return }
+            if self.confirmListening {
+                if (self.finalText + self.interimText).trimmingCharacters(in: .whitespaces).isEmpty { self.stopConfirmListening() } else { self.endOfTurn() }
+                return
+            }
+            guard self.mode == .listening else { return }
             let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
-            if said.isEmpty { self.cancelAll() } else { self.endOfTurn() }
+            if said.isEmpty { if self.inFollowUp { self.endConversation() } else { self.cancelAll() } } else { self.endOfTurn() }
         }
     }
 
     private func endOfTurn() {
+        if confirmListening { handleConfirmAnswer(); return }
+        guard mode == .listening else { return }
         silenceTimer?.cancel()
-        let said = (finalText + " " + interimText).trimmingCharacters(in: .whitespacesAndNewlines)
-        stopFeeding()
-        guard !said.isEmpty else { cancelAll(); return }
+        endpointTask?.cancel()
+        let wasFollowUp = inFollowUp
+        inFollowUp = false
+        panel.model.followUp = false
+        guard !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty else {
+            if wasFollowUp { endConversation() } else { cancelAll() }
+            return
+        }
         mode = .thinking
-        panel.model.state = .thinking(said: said)
+        let live = self.live
         Task { [weak self] in
-            let better = await self?.qwenFinal(deadline: .milliseconds(1_200), roman: true)
-            self?.run(better ?? said, source: .voice)
+            // Flush Apple's last words (it lags speech by ~0.4 s), but never wait long for it.
+            _ = await withDeadline(.milliseconds(350)) { await live.finish(); return true }
+            await Task.yield(); await Task.yield()
+            guard let self else { return }
+            let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
+            self.stopFeeding()
+            let closing = Self.closingPhrase(said)
+            if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
+            self.panel.model.state = .thinking(said: said)
+            self.run(said, source: .voice)
         }
     }
 
@@ -281,6 +375,7 @@ final class VoiceCoordinator {
         panel.reposition()
         let live = LiveContextCapture.capture()
         stopSpeaking()
+        turnIsVoice = source == .voice
         var voiceOut: AsyncStream<String>.Continuation?
         if source == .voice, replyStyle() == .speakAndShow, let speech {
             let (stream, cont) = AsyncStream.makeStream(of: String.self)
@@ -297,6 +392,8 @@ final class VoiceCoordinator {
         turnTask = Task { [weak self] in
             var spoken = "", display = ""
             var steps: [StepItem] = []
+            self?.ackSent = false
+            self?.replyCut = false
             defer { voiceOut?.finish() }
             for await e in await runtime.handle(AgentInput(said, source: source, live: live)) {
                 guard let self else { return }
@@ -305,6 +402,16 @@ final class VoiceCoordinator {
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
+                    // Slow task, nothing said yet: a quick human "on it" so silence doesn't feel broken.
+                    if steps.count == 1, spoken.isEmpty, let out = voiceOut {
+                        let ackHinglish = Self.spokenLanguage(for: said) == .hinglish
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .milliseconds(1_300))
+                            guard let self, self.mode == .thinking, !self.pendingConfirm, !self.ackSent else { return }
+                            self.ackSent = true
+                            out.yield(ackHinglish ? "Haan, ek sec. " : "On it. ")
+                        }
+                    }
                     self.panel.model.state = .working(said: said, steps: steps, footer: "")
                 case .stepProgress(let id, let line):
                     if let i = steps.firstIndex(where: { $0.id == id }) { steps[i].text = line }
@@ -325,7 +432,15 @@ final class VoiceCoordinator {
                 case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
                 case .done(let outcome):
                     let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
-                    if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(outSpoken) }
+                    if self.replyCut, !outSpoken.isEmpty, let speech = self.speech {
+                        self.replyCut = false
+                        self.isSpeaking = true
+                        let lang = Self.spokenLanguage(for: said)
+                        self.speakTask = Task { [weak self] in
+                            _ = await speech.speak(outSpoken, language: lang).outcome()
+                            self?.isSpeaking = false
+                        }
+                    } else if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(outSpoken) }
                     voiceOut?.finish()
                     if !steps.isEmpty, outcome.status != .failed {
                         self.panel.model.state = .done(summary: outSpoken.isEmpty ? "Done." : outSpoken, steps: steps, undoLabel: nil, cost: nil)
@@ -336,9 +451,72 @@ final class VoiceCoordinator {
                 }
                 self.panel.reposition()
             }
-            self?.mode = .idle
-            self?.scheduleAutoClose()
+            guard let self else { return }
+            self.mode = .idle
+            if source == .voice, !Task.isCancelled { self.followUpAfterReply() } else { self.scheduleAutoClose() }
         }
+    }
+
+    /// Waits for Omi to finish speaking, then listens for a follow-up without the wake word.
+    private func followUpAfterReply() {
+        Task { [weak self] in
+            await self?.speakTask?.value
+            try? await Task.sleep(for: .milliseconds(250))   // let the speaker tail die out
+            guard let self, self.mode == .idle, self.panel.isVisible else { return }
+            if case .confirm = self.panel.model.state { return }
+            self.beginFollowUp()
+        }
+    }
+
+    private func beginFollowUp() {
+        guard mode == .idle else { return }
+        if ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1" { print("FOLLOWUP listening"); fflush(stdout) }
+        stopWakeListening()
+        mode = .listening
+        inFollowUp = true
+        finalText = ""; interimText = ""
+        panel.model.followUp = true       // the answer stays on screen with a "listening" footer
+        Task { await runtime?.prewarm() }
+        startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
+        armSilenceTimer(seconds: 6)
+    }
+
+    /// Closes the conversation: panel away, wake word back on, memory session ends after a quiet spell.
+    private func endConversation(say goodbye: String? = nil) {
+        if ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1" { print("CONVERSATION closed"); fflush(stdout) }
+        silenceTimer?.cancel()
+        stopFeeding()
+        inFollowUp = false
+        panel.model.followUp = false
+        mode = .idle
+        unduck()
+        if let goodbye, let speech, replyStyle() == .speakAndShow {
+            panel.model.state = .answer(said: "", reply: goodbye, details: nil)
+            Task { _ = await speech.speak(goodbye, language: .english).outcome() }
+            Task { [weak self] in try? await Task.sleep(for: .seconds(1.5)); if self?.mode == .idle { self?.panel.hide() } }
+        } else {
+            panel.hide()
+        }
+        startWakeListening()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            guard let self, self.mode == .idle, !self.panel.isVisible, self.sessionOpen else { return }
+            self.sessionOpen = false
+            _ = await self.runtime?.endSession()
+        }
+    }
+
+    /// "bye", "thanks", "bas"… end the conversation instead of starting a new turn.
+    static func closingPhrase(_ said: String) -> (close: Bool, reply: String?) {
+        let t = said.lowercased().components(separatedBy: CharacterSet.letters.union(.whitespaces).inverted).joined()
+            .replacingOccurrences(of: "omi", with: "").trimmingCharacters(in: .whitespaces)
+        let thanks: Set<String> = ["thanks", "thank you", "thanks a lot", "thank you so much", "shukriya", "dhanyavaad", "thanks bye", "ok thanks", "okay thanks", "cool thanks", "great thanks"]
+        let bye: Set<String> = ["bye", "ok bye", "okay bye", "bye bye", "good night", "goodnight", "see you", "later", "chalo bye"]
+        let quiet: Set<String> = ["no", "nope", "nothing", "never mind", "nevermind", "thats all", "that is all", "thats it", "bas", "bas karo", "stop", "cancel", "nahi", "kuch nahi", "no thanks", "nothing else"]
+        if thanks.contains(t) { return (true, "Anytime.") }
+        if bye.contains(t) { return (true, "Bye! Call me if you need anything.") }
+        if quiet.contains(t) { return (true, nil) }
+        return (false, nil)
     }
 
     /// Follow-up window, then tuck away and resume wake listening.
@@ -348,6 +526,7 @@ final class VoiceCoordinator {
             guard let self, self.mode == .idle else { return }
             if case .confirm = self.panel.model.state { return }
             self.panel.hide()
+            self.unduck()
             self.startWakeListening()
             try? await Task.sleep(for: .seconds(120))
             if self.mode == .idle, !self.panel.isVisible, self.sessionOpen {
@@ -365,6 +544,10 @@ final class VoiceCoordinator {
     }
 
     func cancelAll() {
+        unduck()
+        stopConfirmListening()
+        inFollowUp = false
+        panel.model.followUp = false
         silenceTimer?.cancel()
         stopSpeaking()
         turnTask?.cancel()
@@ -391,6 +574,7 @@ final class VoiceCoordinator {
         capsule.model.phase = .listening
         capsule.model.preview = ""
         capsule.show()
+        duck()
         startFeeding { [weak self] p in self?.onPartial(p, dictation: true) }
     }
 
@@ -432,6 +616,7 @@ final class VoiceCoordinator {
                 self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Omi")
             }
             self.capsule.hide(after: 0.6)
+            self.unduck()
             self.startWakeListening()
         }
     }
@@ -453,6 +638,28 @@ final class VoiceCoordinator {
             }
             consumer.cancel()
         }
+        // Endpointing (Step 7): energy VAD marks when the voice stops; the turn ends ~0.6 s later.
+        voiceClock.reset()
+        let clock = voiceClock
+        vadTask?.cancel()
+        vadTask = Task {
+            var model = EnergySpeechModel(frameSize: 512)
+            for await f in await processor.frames(size: 512) {
+                if Task.isCancelled { return }
+                if f.samples.withUnsafeBufferPointer({ model.probability($0) }) > 0.6 { clock.mark() }
+            }
+        }
+        endpointTask?.cancel()
+        endpointTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard let self, self.mode == .listening || self.confirmListening else { continue }
+                let text = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
+                guard !text.isEmpty, let quietFor = clock.silenceSeconds() else { continue }
+                let needed = text.hasSuffix("?") ? 0.45 : 0.65
+                if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.2 { self.endOfTurn(); return }
+            }
+        }
         levelTask = Task { [weak self] in
             for await l in await processor.levels() {
                 guard let self else { return }
@@ -464,6 +671,8 @@ final class VoiceCoordinator {
     }
 
     private func stopFeeding() {
+        vadTask?.cancel(); vadTask = nil
+        endpointTask?.cancel(); endpointTask = nil
         feedTask?.cancel(); feedTask = nil
         levelTask?.cancel(); levelTask = nil
         Task { [live] in await live.stop() }
@@ -496,7 +705,7 @@ final class VoiceCoordinator {
             }
             for await p in partials {
                 if let hit = spotter.spot(p.text) {
-                    if await MainActor.run(body: { self?.isSpeaking == true }) { continue }   // Omi's own voice
+                    if await MainActor.run(body: { self?.isSpeaking == true || self?.inCall() == true }) { continue }   // own voice / in a call
                     feeder.cancel()
                     await wl.stop()
                     await MainActor.run {
@@ -554,11 +763,21 @@ final class PanelConfirmations: ConfirmationHandler, @unchecked Sendable {
                 panel.model.onCancel = { [weak self] in self?.resolve(.rejected) }
                 panel.show()
                 panel.reposition()
+                self.onShow?(preview.spokenPrompt)
             }
         }
     }
 
-    func resolve(_ d: ConfirmationDecision) { pending?.resume(returning: d); pending = nil }
+    /// Voice hook: speak the question and listen for yes / no.
+    var onShow: (@MainActor (String) -> Void)?
+    var onResolved: (@MainActor () -> Void)?
+
+    func resolve(_ d: ConfirmationDecision) {
+        guard let p = pending else { return }
+        pending = nil
+        p.resume(returning: d)
+        onResolved?()
+    }
     func cancelPending() { resolve(.rejected) }
 }
 
@@ -595,4 +814,14 @@ enum LiveContextCapture {
         }
         return ctx
     }
+}
+
+/// Last time the VAD heard a voice (written from the audio task, read by the endpoint loop).
+final class VoiceClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: Date?
+    func reset() { lock.lock(); last = nil; lock.unlock() }
+    func mark() { lock.lock(); last = Date(); lock.unlock() }
+    /// Seconds since the voice stopped; nil if no voice yet.
+    func silenceSeconds() -> Double? { lock.lock(); defer { lock.unlock() }; return last.map { Date().timeIntervalSince($0) } }
 }
