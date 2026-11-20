@@ -13,7 +13,8 @@ public struct ToolRegistry: Sendable {
     public static func standard() -> ToolRegistry {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
-                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all)
+                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
+                + WatchPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -38,6 +39,12 @@ public struct ToolRegistry: Sendable {
             .filter { $0.exposedToModel && wanted.contains($0.pack) }
             .sorted { ($0.pack == .core ? "" : $0.pack.rawValue, $0.name) < ($1.pack == .core ? "" : $1.pack.rawValue, $1.name) }
             .map(\.spec)
+    }
+
+    /// Slim specs for chat-routed turns (C1): memory.search, report_unsupported, tools.load with short descriptions.
+    /// Only tools present in this registry are listed (tests and evals may remove some).
+    public func chatSpecs() -> [ToolSpec] {
+        CoreTools.chatSpecs.filter { tools[$0.name]?.exposedToModel == true }
     }
 
     /// Local, instant pack pre-selection from the request and the frontmost app (Step 13.4).
@@ -87,6 +94,8 @@ public struct ToolRegistry: Sendable {
         }
         if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
+        if any(["remind", "reminder", "reminders", "yaad dila", "notify", "let me know", "tell me when", "ping me when", "alert me",
+                "bata dena", "batana jab", "watching", "watches"]) { packs.insert(.watch) }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):

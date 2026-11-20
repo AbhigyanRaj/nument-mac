@@ -5,6 +5,8 @@ import Foundation
 public struct PromptLibrary: Sendable {
     public enum Name: String, Sendable, CaseIterable {
         case system
+        /// Compact prompt for chat-routed turns (small talk, general questions): ~350 tokens instead of ~1,000.
+        case systemChat = "system-chat"
         case memoryExtract = "memory-extract"
         case polish
         case summarizeInbox = "summarize-inbox"
@@ -13,6 +15,8 @@ public struct PromptLibrary: Sendable {
         case summarizeMeetingReduce = "summarize-meeting-reduce"
         case digest
         case claudeTask = "claude-task"
+        /// Morning brief (ProactiveEngine): one short, masked summary of the day.
+        case brief
     }
 
     public enum PromptError: Error, Equatable {

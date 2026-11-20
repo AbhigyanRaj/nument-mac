@@ -44,6 +44,17 @@ public struct ContextBudgets: Sendable, Equatable {
     public var liveContext = 400
     public var workingMemory = 2_500
     public init() {}
+
+    /// Chat turns (C1): small talk needs a few notes about the owner and the recent conversation, not the whole notebook.
+    public static let chat: ContextBudgets = {
+        var b = ContextBudgets()
+        b.coreNotebook = 220
+        b.sessionSummary = 120
+        b.memories = 260
+        b.liveContext = 60
+        b.workingMemory = 1_000
+        return b
+    }()
 }
 
 /// The language of the owner's latest message. English gets English; Hindi and Hinglish get Hindi in Devanagari.
@@ -96,12 +107,15 @@ public struct ContextInput: Sendable {
     public var turns: [MemoryTurn]
     public var userText: String
     public var language: TurnLanguage
+    /// Chat turns: no frontmost app, window title, page or selection (the turn isn't about the screen).
+    public var compact: Bool
 
     public init(
         systemPrompt: String, ownerName: String, coreNotebook: String = "", sessionSummary: String = "", memories: String = "",
         live: LiveContext = LiveContext(), now: Date, timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current,
-        turns: [MemoryTurn] = [], userText: String, language: TurnLanguage = .english
+        turns: [MemoryTurn] = [], userText: String, language: TurnLanguage = .english, compact: Bool = false
     ) {
+        self.compact = compact
         self.systemPrompt = systemPrompt
         self.ownerName = ownerName
         self.coreNotebook = coreNotebook
@@ -152,8 +166,9 @@ public struct ContextBuilder: Sendable {
         }
 
         var dynamic: [String] = []
-        dynamic.append("## Now\n" + nowLine(input, windowTitle: input.live.windowTitle.map { mask($0) }))
-        let live = liveSection(input.live)
+        dynamic.append("## Now\n" + nowLine(input, windowTitle: input.compact ? nil : input.live.windowTitle.map { mask($0) }))
+        let live = input.compact
+            ? (text: input.live.nowPlaying.map { "Spotify: \($0)" } ?? "", untrusted: false) : liveSection(input.live)
         if !live.text.isEmpty {
             let clipped = Self.clip(live.text, tokens: budgets.liveContext)
             var text = mask(clipped)
@@ -191,7 +206,7 @@ public struct ContextBuilder: Sendable {
         f.timeZone = input.timeZone
         f.dateFormat = "EEEE, d MMMM yyyy, h:mm a"
         var parts = ["\(f.string(from: input.now)) (\(input.timeZone.identifier))"]
-        if let app = input.live.frontmostApp {
+        if let app = input.live.frontmostApp, !input.compact {
             var s = "Frontmost: \(app)"
             if let title = windowTitle, !title.isEmpty { s += ", \"\(Minimizer.truncate(title, max: 80))\"" }
             parts.append(s)

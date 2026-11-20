@@ -39,7 +39,8 @@ final class TestDefaults {
         #expect(Set(keys).count == keys.count)
         #expect(keys.contains("ff.speculativeLLM"))
         #expect(keys.contains("wake.plain.sensitivity"))
-        #expect(keys.count == 48 + FeatureFlag.allCases.count)   // +omiKey, +3 per-voice options (voice library)
+        #expect(keys.count == 56 + FeatureFlag.allCases.count)   // +omiKey, +3 per-voice options, +8 proactive
+        #expect(keys.contains("proactive.brief.minutes"))
     }
 
     @Test func roundTripThroughDefaults() throws {

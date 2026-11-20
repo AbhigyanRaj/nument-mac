@@ -69,11 +69,20 @@ public actor AgentRuntime {
     private var loadedPacks: Set<ToolPack> = []
     private var notebookCache: String?
     private var currentTurn: Task<Void, Never>?
+    private let chatBuilder: ContextBuilder
+    /// A turn is between `handle` and its `.done` (speculation is skipped then: the context would be stale).
+    private var turnRunning = false
+    private var turnToken = 0
+    /// Speculative chat request started by `prepareTurn` (C2), consumed by `commitTurn`.
+    private var speculation: Speculation?
+    /// Bumped by every prepare / commit / cancel so an older `prepareTurn` that resumes late does nothing.
+    private var speculationGeneration = 0
 
     public init(configuration: AgentConfiguration, dependencies: AgentDependencies) {
         self.config = configuration
         self.deps = dependencies
         self.builder = ContextBuilder(budgets: configuration.budgets)
+        self.chatBuilder = ContextBuilder(budgets: configuration.chatBudgets)
     }
 
     // MARK: - Public API
@@ -99,19 +108,131 @@ public actor AgentRuntime {
 
     /// Runs one request. The stream ends after `.done`.
     public func handle(_ input: AgentInput) -> AsyncStream<AgentEvent> {
+        discardSpeculation(reason: "handle")
+        return start(input, prefetched: nil)
+    }
+
+    private func start(_ input: AgentInput, prefetched: Speculation?) -> AsyncStream<AgentEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: AgentEvent.self)
         let previous = currentTurn
         previous?.cancel()
+        turnToken += 1
+        let token = turnToken
+        turnRunning = true
         let task = Task {
             await previous?.value
-            await self.runTurn(input, continuation)
+            await self.runTurn(input, continuation, prefetched: prefetched)
             continuation.finish()
+            self.turnEnded(token)
         }
         currentTurn = task
         continuation.onTermination = { reason in
             if case .cancelled = reason { task.cancel() }
         }
         return stream
+    }
+
+    private func turnEnded(_ token: Int) {
+        if token == turnToken { turnRunning = false }
+    }
+
+    // MARK: - Speculative start (C2)
+
+    /// Starts the model request for `text` before the owner has finished (e.g. at the first silence), for turns
+    /// that route to the `chat` job only. Nothing is executed and nothing is recorded: tool calls the model makes are
+    /// buffered with its text until `commitTurn`. Returns true when a request is in flight for this text.
+    /// Calling it again with the same words keeps the request; with different words it restarts.
+    @discardableResult
+    public func prepareTurn(text: String, language: TurnLanguage? = nil, live: LiveContext = LiveContext()) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Self.speculationKey(trimmed)
+        guard config.speculativeChat, !key.isEmpty else { return false }
+        if let s = speculation, s.key == key { return true }
+        discardSpeculation(reason: "replaced")
+        let generation = speculationGeneration
+        guard !turnRunning, deps.rules?.match(trimmed) == nil, routesToChat(trimmed, live: live) else { return false }
+        let lang = language ?? TurnLanguage.detect(trimmed)
+        let masker = await makeMasker()
+        let mentioned = mentionedEntities(trimmed, masker: masker)
+        guard let context = try? await buildContext(trimmed, live: live, language: lang, masker: masker, mentioned: mentioned),
+              context.job == .chat, generation == speculationGeneration, !turnRunning
+        else { return false }
+        var audit = OutboundAuditSummary(model: "agent", date: clock.now)
+        for r in context.maskResults { audit.add(r) }
+        // No task id: the task row only exists once the turn is committed (llm_call.task_id is a foreign key).
+        let request = LLMRequest(
+            job: context.job, messages: context.messages, tools: tools(for: context), cachePrefixEnd: context.cachePrefixEnd,
+            maxOutputTokens: config.maxOutputTokens, maskedExcerpt: audit.line + "\n" + audit.maskedExcerpt)
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: LLMEvent.self, bufferingPolicy: .unbounded)
+        let llm = deps.llm
+        let producer = Task.detached {
+            do {
+                for try await event in llm.stream(request) { continuation.yield(event) }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        // The consumer stopped early (barge-in, cancel): stop the request too.
+        continuation.onTermination = { _ in producer.cancel() }
+        speculationGeneration += 1
+        let id = speculationGeneration
+        speculation = Speculation(
+            id: id, key: key, language: lang, context: context, stream: stream, producer: producer, started: clock.now)
+        Log.event(.agent, "speculation_started", ["words": .count(trimmed.split(separator: " ").count)])
+        let lifetime = config.speculationLifetime
+        Task { [weak self] in
+            try? await Task.sleep(for: lifetime)
+            await self?.expireSpeculation(id)
+        }
+        return true
+    }
+
+    /// Runs the final words. Reuses the in-flight speculative request when the words match what `prepareTurn` saw
+    /// (case, punctuation and spacing ignored) and the turn still routes to chat; otherwise cancels it and starts
+    /// fresh, exactly like `handle`.
+    public func commitTurn(
+        text: String, language: TurnLanguage? = nil, source: InputSource = .voice, live: LiveContext = LiveContext()
+    ) -> AsyncStream<AgentEvent> {
+        let input = AgentInput(text, language: language, source: source, live: live)
+        var prefetched: Speculation?
+        if let s = speculation {
+            speculation = nil
+            speculationGeneration += 1
+            if s.key == Self.speculationKey(text), !turnRunning {
+                prefetched = s
+            } else {
+                s.cancel()
+                Log.event(.agent, "speculation_discarded", ["reason": .identifier(turnRunning ? "busy" : "text_changed")])
+            }
+        }
+        return start(input, prefetched: prefetched)
+    }
+
+    /// Drops a speculative request (Esc, the owner kept talking, the panel closed).
+    public func cancelSpeculation() {
+        discardSpeculation(reason: "cancelled")
+    }
+
+    /// True while a speculative request is waiting for `commitTurn` (tests, debug).
+    public var hasSpeculation: Bool { speculation != nil }
+
+    private func discardSpeculation(reason: String) {
+        speculationGeneration += 1
+        guard let s = speculation else { return }
+        speculation = nil
+        s.cancel()
+        Log.event(.agent, "speculation_discarded", ["reason": .identifier(reason)])
+    }
+
+    private func expireSpeculation(_ id: Int) {
+        guard let s = speculation, s.id == id else { return }
+        discardSpeculation(reason: "expired")
+    }
+
+    /// "Hey, how are you?" and "hey how are you" are the same words.
+    static func speculationKey(_ text: String) -> String {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
     }
 
     /// Stops the turn in progress (Esc, "stop", barge-in). Pending confirmations are cancelled.
@@ -123,6 +244,7 @@ public actor AgentRuntime {
     /// Returns the number of facts written.
     @discardableResult
     public func endSession() async -> Int {
+        discardSpeculation(reason: "session_end")   // its context was masked with this session's tokens
         currentTurn?.cancel()
         await currentTurn?.value
         currentTurn = nil
@@ -164,11 +286,12 @@ public actor AgentRuntime {
 
     // MARK: - Turn
 
-    private func runTurn(_ input: AgentInput, _ continuation: AsyncStream<AgentEvent>.Continuation) async {
+    private func runTurn(_ input: AgentInput, _ continuation: AsyncStream<AgentEvent>.Continuation, prefetched: Speculation? = nil) async {
         let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let language = input.language ?? TurnLanguage.detect(text)
         let run = TurnRun(continuation: continuation, input: input, language: language, started: clock.now)
         guard !text.isEmpty else {
+            prefetched?.cancel()
             run.emit(.done(run.outcome(.answered, usedLLM: false)))
             return
         }
@@ -188,10 +311,11 @@ public actor AgentRuntime {
         var usedLLM = false
         do {
             if let match = deps.rules?.match(text), let ruled = try await runRule(match, run) {
+                prefetched?.cancel()
                 outcome = ruled
             } else {
                 usedLLM = true
-                outcome = try await runLLM(text, run, masker: masker, mentioned: mentioned)
+                outcome = try await runLLM(text, run, masker: masker, mentioned: mentioned, prefetched: prefetched)
             }
         } catch is CancellationError {
             outcome = run.outcome(.cancelled, usedLLM: usedLLM)
@@ -334,15 +458,36 @@ public actor AgentRuntime {
         case stop(TurnOutcome)
     }
 
-    private func runLLM(_ text: String, _ run: TurnRun, masker: Masker, mentioned: [String]) async throws -> TurnOutcome {
-        run.emit(.thinking)
-        run.taskID = (try? await deps.stores?.tasks.start(title: Minimizer.truncate(text, max: 80), sessionID: sessionID).id)
-            ?? OmiID.make(at: clock.now)
-        run.audit.taskID = run.taskID
+    /// Everything the first model request of a turn is built from (shared by `runLLM` and `prepareTurn`).
+    struct TurnContext: Sendable {
+        var job: Job
+        /// Chat turn with the compact prompt and the three chat tools (C1).
+        var slim: Bool
+        var packs: Set<ToolPack>
+        var messages: [Message]
+        var cachePrefixEnd: Int
+        var maskResults: [MaskResult]
+    }
 
+    /// Small talk and general questions use the faster `chat` route. Routing looks at the words only: the front app
+    /// (Terminal, an editor) adds tools but doesn't make small talk a task.
+    private func routesToChat(_ text: String, live: LiveContext) -> Bool {
+        let wordPacks = ToolRegistry.preselect(text: text, frontmostApp: nil).union(loadedPacks)
+        return ChatRouting.isConversational(text, packs: wordPacks, live: live)
+    }
+
+    private func buildContext(
+        _ text: String, live: LiveContext, language: TurnLanguage, masker: Masker, mentioned: [String]
+    ) async throws -> TurnContext {
+        let job: Job = routesToChat(text, live: live) ? .chat : .agent
+        var chatPrompt: String?
+        if job == .chat, config.slimChat { chatPrompt = try? deps.prompts.render(.systemChat, ["owner_name": config.ownerName]) }
+        let slim = chatPrompt != nil
+        let systemPrompt = try chatPrompt ?? deps.prompts.render(.system, ["owner_name": config.ownerName])
+        let budgets = slim ? config.chatBudgets : config.budgets
         var memories = ""
         if let recall = deps.services.recall {
-            let query = RecallQuery(text: text, entityIDs: mentioned)
+            let query = RecallQuery(text: text, entityIDs: mentioned, tokenBudget: budgets.memories, now: clock.now, timeZone: config.timeZone)
             let items = await Race.run(timeout: config.recallBudget, clock: clock) { (try? await recall.recall(query)) ?? [] }
             if let items, !items.isEmpty {
                 memories = Recall.render(items)
@@ -351,31 +496,63 @@ public actor AgentRuntime {
             }
         }
         let notebook = await coreNotebookText()
-        var packs = ToolRegistry.preselect(text: text, frontmostApp: run.input.live.frontmostApp).union(loadedPacks)
-        // Small talk and general questions use the faster `chat` route for the whole turn (same tools, same context).
-        // Routing looks at the words only: the front app (Terminal, an editor) adds tools but doesn't make small talk a task.
-        let wordPacks = ToolRegistry.preselect(text: text, frontmostApp: nil).union(loadedPacks)
-        let job: Job = ChatRouting.isConversational(text, packs: wordPacks, live: run.input.live) ? .chat : .agent
-        let systemPrompt = try deps.prompts.render(.system, ["owner_name": config.ownerName])
+        let packs = ToolRegistry.preselect(text: text, frontmostApp: live.frontmostApp).union(loadedPacks)
         let input = ContextInput(
             systemPrompt: systemPrompt, ownerName: config.ownerName, coreNotebook: notebook,
-            sessionSummary: await working.render(), memories: memories, live: run.input.live, now: clock.now,
-            timeZone: config.timeZone, turns: await working.turns, userText: text, language: run.language)
-        let built = builder.build(input, masker: masker)
-        for r in built.maskResults { run.audit.add(r) }
-        var messages = built.messages
+            sessionSummary: await working.render(), memories: memories, live: live, now: clock.now,
+            timeZone: config.timeZone, turns: await working.turns, userText: text, language: language, compact: slim)
+        let built = (slim ? chatBuilder : builder).build(input, masker: masker)
+        return TurnContext(
+            job: job, slim: slim, packs: packs, messages: built.messages, cachePrefixEnd: built.cachePrefixEnd,
+            maskResults: built.maskResults)
+    }
+
+    private func tools(for context: TurnContext) -> [ToolSpec] {
+        context.slim ? deps.tools.chatSpecs() : deps.tools.specs(for: context.packs)
+    }
+
+    private func runLLM(_ text: String, _ run: TurnRun, masker: Masker, mentioned: [String], prefetched: Speculation? = nil)
+        async throws -> TurnOutcome
+    {
+        run.emit(.thinking)
+        run.taskID = (try? await deps.stores?.tasks.start(title: Minimizer.truncate(text, max: 80), sessionID: sessionID).id)
+            ?? OmiID.make(at: clock.now)
+        run.audit.taskID = run.taskID
+
+        var context: TurnContext
+        var firstStream: AsyncThrowingStream<LLMEvent, any Error>?
+        if let p = prefetched, p.language == run.language, routesToChat(text, live: run.input.live) {
+            context = p.context
+            firstStream = p.stream
+            Log.event(.agent, "speculation_used", ["lead_ms": .count(Int(clock.now.timeIntervalSince(p.started) * 1000))])
+        } else {
+            if let p = prefetched {
+                p.cancel()
+                Log.event(.agent, "speculation_discarded", ["reason": .identifier("route_changed")])
+            }
+            context = try await buildContext(text, live: run.input.live, language: run.language, masker: masker, mentioned: mentioned)
+        }
+        for r in context.maskResults { run.audit.add(r) }
+        var messages = context.messages
+        var packs = context.packs
         var seen = Set<String>()
 
         for _ in 1...max(1, config.maxSteps) {
             try Task.checkCancellation()
             if let stop = checkTime(run) { return stop }
+            context.packs = packs
             let request = LLMRequest(
-                job: job, messages: messages, tools: deps.tools.specs(for: packs), cachePrefixEnd: built.cachePrefixEnd,
+                job: context.job, messages: messages, tools: tools(for: context), cachePrefixEnd: context.cachePrefixEnd,
                 maxOutputTokens: config.maxOutputTokens, taskID: run.taskID,
                 maskedExcerpt: run.audit.line + "\n" + run.audit.maskedExcerpt)
             let completion: LLMCompletion
             do {
-                completion = try await streamStep(request, run)
+                if let prefetchedStream = firstStream {
+                    firstStream = nil
+                    completion = try await streamStep(prefetchedStream, run)
+                } else {
+                    completion = try await streamStep(deps.llm.stream(request), run)
+                }
             } catch is LLMCostApprovalRequired {
                 run.say(AgentCopy.costLimit(run.language))
                 return run.outcome(.limitReached, usedLLM: true)
@@ -383,6 +560,13 @@ public actor AgentRuntime {
             let assistant = completion.assistantMessage
             if !assistant.parts.isEmpty { messages.append(assistant) }
             if completion.toolCalls.isEmpty { return run.outcome(.answered, usedLLM: true) }
+            if context.slim, completion.toolCalls.contains(where: { $0.name == ControlTool.loadTools }) {
+                // The chat model wants to act: the rest of the turn is an agent turn (full prompt, every loaded tool).
+                context.slim = false
+                context.job = .agent
+                messages[0] = .system(try deps.prompts.render(.system, ["owner_name": config.ownerName]))
+                Log.event(.agent, "chat_escalated")
+            }
 
             switch try await handleCalls(completion.toolCalls, run, masker: masker, packs: &packs, seen: &seen) {
             case .stop(let outcome): return outcome
@@ -420,7 +604,7 @@ public actor AgentRuntime {
     }
 
     /// Streams one model call: text → unmask → ⁂ split → spoken/display deltas; tool calls collected.
-    private func streamStep(_ request: LLMRequest, _ run: TurnRun) async throws -> LLMCompletion {
+    private func streamStep(_ events: AsyncThrowingStream<LLMEvent, any Error>, _ run: TurnRun) async throws -> LLMCompletion {
         var completion = LLMCompletion()
         var unmasker = mask.streamingUnmasker()
         var splitter = ReplySplitter(spokenWordBudget: 20)
@@ -442,7 +626,7 @@ public actor AgentRuntime {
                 }
             }
         }
-        for try await event in deps.llm.stream(request) {
+        for try await event in events {
             switch event {
             case .model(_, let model, _): run.models.insert(model.rawValue)
             case .textDelta(let t):
@@ -875,6 +1059,33 @@ public actor AgentRuntime {
         notebookCache = text
         return text
     }
+}
+
+/// A chat request started early by `AgentRuntime.prepareTurn` (C2). Its events are buffered until `commitTurn`
+/// consumes them; nothing in it has been executed.
+final class Speculation: Sendable {
+    let id: Int
+    let key: String
+    let language: TurnLanguage
+    let context: AgentRuntime.TurnContext
+    let stream: AsyncThrowingStream<LLMEvent, any Error>
+    let producer: Task<Void, Never>
+    let started: Date
+
+    init(
+        id: Int, key: String, language: TurnLanguage, context: AgentRuntime.TurnContext,
+        stream: AsyncThrowingStream<LLMEvent, any Error>, producer: Task<Void, Never>, started: Date
+    ) {
+        self.id = id
+        self.key = key
+        self.language = language
+        self.context = context
+        self.stream = stream
+        self.producer = producer
+        self.started = started
+    }
+
+    func cancel() { producer.cancel() }
 }
 
 /// Maps rules.yaml tool names/args onto registry tools.

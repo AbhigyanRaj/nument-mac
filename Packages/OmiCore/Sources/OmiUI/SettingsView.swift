@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings window (implementation.md Step 4.6 / 29.2). Pages are filled in as features land;
 /// each page reads/writes through `SettingsBindings` supplied by the app so OmiUI stays dependency-free.
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
-    case general = "General", voice = "Voice", shortcuts = "Shortcuts"
+    case general = "General", voice = "Voice", shortcuts = "Shortcuts", proactive = "Proactive"
     case providers = "Providers", routing = "Routing", privacy = "Privacy"
     case google = "Google", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify", terminal = "Terminal & coding"
     case memory = "Memory", aboutYou = "About you"
@@ -13,7 +13,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
 
     var group: String {
         switch self {
-        case .general, .voice, .shortcuts: "App"
+        case .general, .voice, .shortcuts, .proactive: "App"
         case .providers, .routing, .privacy: "Brain"
         case .google, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
@@ -23,7 +23,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     }
     var symbol: String {
         switch self {
-        case .general: "gearshape"; case .voice: "waveform"; case .shortcuts: "command"
+        case .general: "gearshape"; case .voice: "waveform"; case .shortcuts: "command"; case .proactive: "bell.badge"
         case .providers: "cpu"; case .routing: "arrow.triangle.branch"; case .privacy: "lock.shield"
         case .google: "envelope"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
@@ -85,6 +85,16 @@ public final class SettingsModel {
     public var supertonicSteps = 8
     /// Library actions: "download", "cancel", "retry", "preview", "use", "delete" with the voice id.
     public var onVoiceLibrary: (_ action: String, _ voiceID: String) -> Void = { _, _ in }
+    // Proactive (times are minutes after midnight)
+    public var briefEnabled = true
+    public var briefMinutes = 8 * 60
+    public var proactiveSpeak = false
+    public var nudgesEnabled = true
+    public var maxNudgesPerHour = 3
+    public var quietHours = true
+    public var quietStart = 22 * 60
+    public var quietEnd = 7 * 60
+    public var memoryReview = true
     // Shortcuts
     public var gestureKey = "Control"
     public var omiKey = "Option"
@@ -167,7 +177,20 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)"
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)" + proactiveKey
+    }
+
+    private var proactiveKey: String {
+        "|\(model.briefEnabled)|\(model.briefMinutes)|\(model.proactiveSpeak)|\(model.nudgesEnabled)|\(model.maxNudgesPerHour)|\(model.quietHours)|\(model.quietStart)|\(model.quietEnd)|\(model.memoryReview)"
+    }
+
+    /// A minutes-after-midnight value as a time picker.
+    private func timePicker(_ minutes: Binding<Int>) -> some View {
+        DatePicker("", selection: Binding(
+            get: { Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date() },
+            set: { let c = Calendar.current.dateComponents([.hour, .minute], from: $0); minutes.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0) }),
+            displayedComponents: .hourAndMinute)
+            .labelsHidden().frame(width: 110)
     }
 
     private var subtitle: String {
@@ -175,6 +198,7 @@ public struct SettingsView: View {
         case .general: "How Omi behaves day to day."
         case .voice: "How you call Omi, and how it sounds."
         case .shortcuts: "Keys for talking, dictating and stopping."
+        case .proactive: "Morning brief, nudges and reminders, and when Omi stays quiet."
         case .providers: "Where bigger tasks go. Simple ones never leave your Mac."
         case .routing: "Which model handles which job, and your spending limits."
         case .privacy: "What Omi can see, and what leaves this Mac."
@@ -247,6 +271,37 @@ public struct SettingsView: View {
                 row("Stop the current task", nil) { KeyCap("⌘ .") }
                 row("Cancel / close", nil) { KeyCap("esc") }
             }
+        case .proactive:
+            card {
+                row("Morning brief", "Calendar, important mail, WhatsApp and what's due, on your first minute at the Mac") {
+                    HStack(spacing: 10) {
+                        if model.briefEnabled { timePicker($model.briefMinutes) }
+                        Toggle("", isOn: $model.briefEnabled).toggleStyle(.switch)
+                    }
+                }
+                row("Nudges", "Meetings 5 minutes before, things due today, replies you promised") {
+                    Toggle("", isOn: $model.nudgesEnabled).toggleStyle(.switch)
+                }
+                row("At most", "\(model.maxNudgesPerHour) nudges an hour") {
+                    Stepper("", value: $model.maxNudgesPerHour, in: 1...10).labelsHidden()
+                }
+                row("Say them out loud", "Otherwise Omi only shows a card") { Toggle("", isOn: $model.proactiveSpeak).toggleStyle(.switch) }
+                row("Weekly memory check", "Once a week: what Omi learned about you, to keep or forget") {
+                    Toggle("", isOn: $model.memoryReview).toggleStyle(.switch)
+                }
+            }
+            Text("Quiet hours").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            card {
+                row("Quiet hours", "No brief or nudges. Reminders you asked for still come.") {
+                    Toggle("", isOn: $model.quietHours).toggleStyle(.switch)
+                }
+                if model.quietHours {
+                    row("From", nil) { timePicker($model.quietStart) }
+                    row("Until", nil) { timePicker($model.quietEnd) }
+                }
+            }
+            Text("Never during calls or dictation. Reminders and watches: say “remind me at 6 to call Maa” or “tell me when Rahul replies”.")
+                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
         case .providers:
             statusCard(model.providers, empty: "No providers yet. Add the ET gateway or any OpenAI/Gemini-compatible URL.")
             HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }

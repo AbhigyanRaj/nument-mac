@@ -27,6 +27,7 @@ func schema(_ db: Database) throws -> [String: String] {
         "activity", "activity_fts", "clipboard_item", "clipboard_fts",
         "meeting", "meeting_segment", "meeting_fts",
         "skill", "skill_run",
+        "watcher", "proactive_log", "proactive_state",
     ]
 
     @Test func allMigrationsApplyOnEmptyDatabase() throws {

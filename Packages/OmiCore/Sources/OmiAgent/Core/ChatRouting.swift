@@ -1,10 +1,11 @@
 import Foundation
 
 /// Picks the LLM job for a turn (plan B2). Conversational turns (small talk, general questions) go to the `chat` job,
-/// routed to a faster model in `models-llm.json`; everything that might act goes to `agent`. Both keep the core
-/// tools (memory, ask_user, report_unsupported, tools.load), so a misrouted turn can still look things up or say
-/// it can't do something. Conservative: any action verb, first-person possessive, extra tool pack, selection or
-/// page context keeps the turn on `agent`.
+/// routed to a faster model in `models-llm.json`; everything that might act goes to `agent`. Chat turns are slim (C1):
+/// the compact `system-chat.md` prompt and three tools (memory.search, report_unsupported, tools.load), so a misrouted
+/// turn can still look things up, say it can't do something, or load tools (which turns the rest of the turn into an
+/// agent turn). Conservative: any action verb, first-person possessive, extra tool pack, selection or page context
+/// keeps the turn on `agent`.
 public enum ChatRouting {
     /// True when the turn needs nothing beyond the core tools and reads as conversation, not a request to act.
     public static func isConversational(_ text: String, packs: Set<ToolPack>, live: LiveContext) -> Bool {

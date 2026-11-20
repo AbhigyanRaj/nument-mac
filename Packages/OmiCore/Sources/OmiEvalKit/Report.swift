@@ -15,6 +15,11 @@ public struct EvalRun: Codable, Sendable {
     public var p95FirstSpeechMs: Int?
     /// Median input tokens of each case's first LLM call.
     public var p50FirstCallInputTokens: Int?
+    /// `chat` job calls (C1): count, median input tokens, mean ₹ per call, median time to first token.
+    public var chatCalls: Int?
+    public var chatP50InputTokens: Int?
+    public var chatMeanCostINR: Double?
+    public var chatP50TTFTMs: Int?
     public var domains: [DomainStat]
     public var cases: [CaseResult]
 
@@ -42,6 +47,14 @@ public struct EvalRun: Codable, Sendable {
         self.p50FirstSpeechMs = Self.percentile(first, 0.5)
         self.p95FirstSpeechMs = Self.percentile(first, 0.95)
         self.p50FirstCallInputTokens = Self.percentile(cases.compactMap(\.firstCallInputTokens).sorted(), 0.5)
+        let chatTokens = cases.flatMap { $0.chatInputTokens ?? [] }
+        let chatCost = cases.flatMap { $0.chatCostINR ?? [] }
+        if !chatTokens.isEmpty {
+            self.chatCalls = chatTokens.count
+            self.chatP50InputTokens = Self.percentile(chatTokens.sorted(), 0.5)
+            self.chatMeanCostINR = chatCost.isEmpty ? nil : (chatCost.reduce(0, +) / Double(chatCost.count) * 10_000).rounded() / 10_000
+            self.chatP50TTFTMs = Self.percentile(cases.flatMap { $0.chatTTFTMs ?? [] }.sorted(), 0.5)
+        }
         var order: [String] = []
         var stats: [String: (Int, Int)] = [:]
         for c in cases {
@@ -83,6 +96,10 @@ public struct EvalRun: Codable, Sendable {
         out.append("Latency (final turn, end to end): p50 \(p50Ms) ms, p95 \(p95Ms) ms"
             + (p50FirstSpeechMs.map { "   first speech: p50 \($0) ms, p95 \(p95FirstSpeechMs ?? 0) ms" } ?? ""))
         if let tokens = p50FirstCallInputTokens { out.append("Input tokens (first LLM call): p50 \(tokens)") }
+        if let n = chatCalls, let tokens = chatP50InputTokens {
+            out.append(String(format: "Chat calls: %d, input tokens p50 %d, ₹%.4f per call", n, tokens, chatMeanCostINR ?? 0)
+                + (chatP50TTFTMs.map { ", first token p50 \($0) ms" } ?? ""))
+        }
         out.append("")
         out.append("Domain            pass   rate")
         let prevDomains = Dictionary(uniqueKeysWithValues: (previous?.domains ?? []).map { ($0.domain, $0.rate) })

@@ -81,14 +81,31 @@ struct ToolFailure: Error {
 enum CoreTools {
     /// Every pack the model can load (kept in sync with the registry by a test).
     static let loadablePacks = ["system", "apps", "files", "shell", "dev", "spotify", "notes", "gmail", "calendar", "whatsapp",
-                                "chrome", "timeline", "meetings"]
+                                "chrome", "timeline", "meetings", "watch"]
     static let packGuide = "system (volume, battery, screenshot, dark mode, display), apps (quit, hide, arrange windows), "
         + "files (move, trash), shell (terminal: git, disk space, ports, processes, versions), dev (Claude Code edits a project), "
         + "spotify, notes (Apple Notes), gmail (inbox, send), calendar (agenda, create events), "
+        + "watch (remind me at a time, tell me when someone replies or a build finishes), "
         + "whatsapp (unread, read a chat, send, call), chrome (read the page, switch tabs, YouTube, video controls), "
         + "timeline (apps/pages/files used earlier, clipboard history), meetings (recorded meeting notes)."
 
     static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools]
+
+    /// Chat turns (C1) see only these three, with short descriptions: the executors are the same tools by name.
+    static let chatSpecs: [ToolSpec] = [
+        ToolSpec(
+            name: "memory.search", description: "Search what you remember about the owner, their people, plans and past chats.",
+            schema: .object([.init("query", .string(description: "What to look for"))])),
+        ToolSpec(
+            name: ControlTool.reportUnsupported, description: "Omi has no tool for this. Call it right away.",
+            schema: .object([
+                .init("feature", .string(description: "Short noun phrase, e.g. 'setting alarms'")),
+                .init("message", .string(description: "One short line to say, in the reply language"), required: false),
+            ])),
+        ToolSpec(
+            name: ControlTool.loadTools, description: "Load tools to act for the owner.",
+            schema: .object([.init("pack", .string(enumValues: loadablePacks))])),
+    ]
 
     static let memorySearch = ToolDefinition(
         name: "memory.search",
@@ -102,7 +119,7 @@ enum CoreTools {
         let query = try ToolKit.required(args, "query")
         let kinds = Set(args.strings("kinds"))
         if let recall = ctx.services.recall {
-            let items = try await recall.recall(RecallQuery(text: query, tokenBudget: 1_200, limit: 10))
+            let items = try await recall.recall(RecallQuery(text: query, tokenBudget: 1_200, limit: 10, now: ctx.clock.now))
                 .filter { kinds.isEmpty || kinds.contains($0.kind == .openLoop ? "open_loop" : $0.kind.rawValue) }
             let data = BridgeJSON.array(items.map { item -> BridgeJSON in
                 ["kind": .string(item.kind.rawValue), "id": .string(item.id), "text": .string(item.text),

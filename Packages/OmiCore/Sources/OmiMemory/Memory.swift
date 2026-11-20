@@ -125,8 +125,48 @@ public struct RecallQuery: Sendable {
     public var entityIDs: [String]          // people/projects mentioned
     public var tokenBudget: Int
     public var limit: Int
-    public init(text: String, entityIDs: [String] = [], tokenBudget: Int = 1_200, limit: Int = 10) {
+    /// "Now" for relative dates in recap questions ("what did we talk about yesterday"); nil = the recall clock.
+    public var now: Date?
+    public var timeZone: TimeZone
+    public init(text: String, entityIDs: [String] = [], tokenBudget: Int = 1_200, limit: Int = 10, now: Date? = nil,
+                timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current) {
         self.text = text; self.entityIDs = entityIDs; self.tokenBudget = tokenBudget; self.limit = limit
+        self.now = now; self.timeZone = timeZone
+    }
+}
+
+/// "What did we talk about yesterday?", "humne kal kya baat ki?", "last time you told me…": a question about past
+/// conversations. Recall then brings the episodes of that period even when no word matches their summaries (B3).
+public enum ConversationRecap {
+    static let phrases = [
+        "talk about", "talked about", "talking about", "talk earlier", "we discuss", "we discussed", "were we discussing",
+        "did we discuss", "we spoke", "we chatted", "our conversation", "our chat", "last conversation", "last time we",
+        "you told me", "i told you", "i asked you", "did i ask you", "did i tell you", "we were saying", "remind me what we",
+        "baat ki", "baat hui", "baat kar rahe", "baatein", "kya baat", "kya bola tha", "kya kaha tha", "maine kya pucha",
+        "बात की", "बात हुई", "क्या बात", "क्या कहा था",
+    ]
+
+    /// nil = not a recap question; otherwise the period it asks about (default: the last 14 days).
+    public static func range(for text: String, now: Date, timeZone: TimeZone) -> DateInterval? {
+        let lower = " " + text.lowercased().replacingOccurrences(of: "?", with: " ") + " "
+        guard phrases.contains(where: { lower.contains($0) }) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let today = cal.startOfDay(for: now)
+        func days(_ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: today) ?? today }
+        if [" day before yesterday ", " parso ", " परसों "].contains(where: lower.contains) {
+            return DateInterval(start: days(-2), end: days(-1))
+        }
+        if [" yesterday ", " kal ", " last night ", " कल "].contains(where: lower.contains) {
+            return DateInterval(start: days(-1), end: today)
+        }
+        if [" today ", " this morning ", " earlier ", " aaj ", " आज "].contains(where: lower.contains) {
+            return DateInterval(start: today, end: max(now, today))
+        }
+        if [" last week ", " this week ", " pichhle hafte ", " is hafte "].contains(where: lower.contains) {
+            return DateInterval(start: days(-7), end: max(now, today))
+        }
+        return DateInterval(start: days(-14), end: max(now, today))
     }
 }
 
@@ -170,7 +210,16 @@ public struct Recall: Sendable {
             if f.tentative { score -= 0.10 }
             return RecalledItem(kind: .fact, id: String(f.id), text: f.text, date: f.createdAt, tentative: f.tentative, score: score)
         }
-        for (e, s) in try await store.searchEpisodes(q.text, limit: 8) {
+        var episodeIDs = Set<String>()
+        // "What did we talk about…": the episodes of that period first, newest first, whatever their words.
+        if let range = ConversationRecap.range(for: q.text, now: q.now ?? now, timeZone: q.timeZone) {
+            for (i, e) in try await store.recentEpisodes(from: range.start, to: range.end, limit: 5).enumerated() {
+                episodeIDs.insert(e.id)
+                items.append(RecalledItem(kind: .episode, id: e.id, text: e.summary, date: e.startedAt, tentative: false,
+                                          score: 0.9 - 0.02 * Double(i)))
+            }
+        }
+        for (e, s) in try await store.searchEpisodes(q.text, limit: 8) where !episodeIDs.contains(e.id) {
             let ageDays = now.timeIntervalSince(e.startedAt) / 86_400
             items.append(RecalledItem(kind: .episode, id: e.id, text: e.summary, date: e.startedAt, tentative: false,
                                       score: 0.25 * s + 0.15 * exp(-ageDays / 30) + 0.15 * e.importance))

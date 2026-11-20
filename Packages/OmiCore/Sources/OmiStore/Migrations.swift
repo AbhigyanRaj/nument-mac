@@ -10,7 +10,7 @@ import GRDB
 ///   `turn_fts.rowid` must equal the `turn` row's rowid (retention relies on it).
 public enum OmiMigrations {
     public static let identifiers = [
-        "v1_core", "v2_memory", "v3_resolve", "v4_privacy", "v5_timeline", "v6_meetings", "v7_skills",
+        "v1_core", "v2_memory", "v3_resolve", "v4_privacy", "v5_timeline", "v6_meetings", "v7_skills", "v8_proactive",
     ]
 
     public static var migrator: DatabaseMigrator {
@@ -22,6 +22,7 @@ public enum OmiMigrations {
         migrator.registerMigration("v5_timeline") { db in try db.execute(sql: v5Timeline) }
         migrator.registerMigration("v6_meetings") { db in try db.execute(sql: v6Meetings) }
         migrator.registerMigration("v7_skills") { db in try db.execute(sql: v7Skills) }
+        migrator.registerMigration("v8_proactive") { db in try db.execute(sql: v8Proactive) }
         return migrator
     }
 
@@ -200,5 +201,20 @@ public enum OmiMigrations {
           yaml TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, runs INTEGER NOT NULL DEFAULT 0, avg_ms INTEGER, last_run_at INTEGER);
         CREATE TABLE skill_run (id TEXT PRIMARY KEY, skill_id TEXT NOT NULL REFERENCES skill(id) ON DELETE CASCADE,
           task_id TEXT REFERENCES task(id), status TEXT NOT NULL, duration_ms INTEGER, created_at INTEGER NOT NULL);
+        """
+
+    /// Proactive assistant (D1–D3): watchers and reminders, what was shown when (rate limits), small key/value state.
+    static let v8Proactive = """
+        CREATE TABLE watcher (
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('time','whatsapp_reply','email_from','build_done')),
+          condition TEXT NOT NULL, target TEXT, note TEXT, fire_at INTEGER, baseline TEXT,
+          status TEXT NOT NULL CHECK (status IN ('active','fired','cancelled','expired')),
+          created_at INTEGER NOT NULL, last_checked_at INTEGER, fired_at INTEGER, expires_at INTEGER
+        );
+        CREATE INDEX watcher_active ON watcher(status, fire_at);
+        CREATE TABLE proactive_log (key TEXT NOT NULL, kind TEXT NOT NULL, shown_at INTEGER NOT NULL);
+        CREATE INDEX proactive_log_key ON proactive_log(key, shown_at);
+        CREATE INDEX proactive_log_time ON proactive_log(shown_at);
+        CREATE TABLE proactive_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """
 }

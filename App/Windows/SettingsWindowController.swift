@@ -129,6 +129,31 @@ final class SettingsWindowController {
         model.fasterSingleTap = s.fasterSingleTap
         model.localOnly = s.privacyLocalOnly
         model.cloudSpeechFallback = s.asrCloudFallback
+        loadProactive(s)
+    }
+
+    /// Settings → Proactive. Quiet hours "off" is stored as start == end.
+    private func loadProactive(_ s: SettingsSnapshot) {
+        model.briefEnabled = s.proactiveBriefEnabled
+        model.briefMinutes = s.proactiveBriefMinutes
+        model.proactiveSpeak = s.proactiveSpeak
+        model.nudgesEnabled = s.proactiveNudges
+        model.maxNudgesPerHour = s.proactiveMaxNudgesPerHour
+        model.memoryReview = s.proactiveMemoryReview
+        model.quietHours = s.proactiveQuietStart != s.proactiveQuietEnd
+        model.quietStart = s.proactiveQuietStart
+        model.quietEnd = model.quietHours ? s.proactiveQuietEnd : SettingsSnapshot.defaults.proactiveQuietEnd
+    }
+
+    private static func saveProactive(_ m: SettingsModel, into s: inout SettingsSnapshot) {
+        s.proactiveBriefEnabled = m.briefEnabled
+        s.proactiveBriefMinutes = m.briefMinutes
+        s.proactiveSpeak = m.proactiveSpeak
+        s.proactiveNudges = m.nudgesEnabled
+        s.proactiveMaxNudgesPerHour = m.maxNudgesPerHour
+        s.proactiveMemoryReview = m.memoryReview
+        s.proactiveQuietStart = m.quietStart
+        s.proactiveQuietEnd = m.quietHours && m.quietEnd != m.quietStart ? m.quietEnd : (m.quietHours ? (m.quietStart + 9 * 60) % 1_440 : m.quietStart)
     }
 
     /// Installed voices, best first (re-read on every open and after each voice-library change).
@@ -263,6 +288,7 @@ final class SettingsWindowController {
             s.fasterSingleTap = m.fasterSingleTap
             s.privacyLocalOnly = m.localOnly
             s.asrCloudFallback = m.cloudSpeechFallback
+            Self.saveProactive(m, into: &s)
         }
         let snap = store.snapshot
         let dictName = Self.keyNames.first { $0.0 == snap.gestureKey }?.1 ?? "Control"
