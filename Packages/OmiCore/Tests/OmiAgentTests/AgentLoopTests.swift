@@ -200,7 +200,7 @@ import Testing
 
         let hindi = await h.run("awaaz tees kar do")
         #expect(levels.withLock { $0 } == [30, 30])
-        #expect(hindi.spoken == "Volume 30 kar diya.")
+        #expect(hindi.spoken == "वॉल्यूम 30 कर दिया।")
     }
 
     @Test func compoundRequestFallsThroughToTheLLM() async throws {
@@ -288,6 +288,7 @@ import Testing
         #expect(AgentCopy.cleanClosest("I can open the Clock app instead.") == "open the Clock app")
         #expect(Set(CoreTools.loadablePacks) == Set(ToolRegistry.standard().packs.map(\.rawValue)).subtracting(["core"]))
         #expect(ReplyStyle.scrubDashes("1:30–2:30 PM — lunch") == "1:30-2:30 PM, lunch")
+        #expect(ReplyStyle.scrubDashes("४५०० का १८ प्रतिशत ८१० होता है।") == "4500 का 18 प्रतिशत 810 होता है।")
         #expect(TurnLanguage.detect("brightness thodi kam karo") == .hinglish)
         #expect(TurnLanguage.detect("how much battery do I have?") == .english)
         #expect(try await stores.featureRequests.all().first?.feature == "control your TV")

@@ -103,53 +103,65 @@ public struct AgentDependencies: Sendable {
 /// House style for everything Omi says or shows.
 public enum ReplyStyle {
     /// No em or en dashes in user-facing text (system.md): "1:30–2:30" → "1:30-2:30", "fast — cheap" → "fast, cheap".
+    /// Devanagari digits become Western digits ("६४" → "64"): the panel, the evals and the Hindi TTS expect them.
     public static func scrubDashes(_ text: String) -> String {
+        let text = westernDigits(text)
         guard text.contains("\u{2014}") || text.contains("\u{2013}") else { return text }
         return text.replacingOccurrences(of: " \u{2014} ", with: ", ").replacingOccurrences(of: "\u{2014}", with: ", ")
             .replacingOccurrences(of: " \u{2013} ", with: ", ").replacingOccurrences(of: "\u{2013}", with: "-")
     }
+
+    /// "४५०० का १८" → "4500 का 18".
+    public static func westernDigits(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x0966...0x096F).contains($0.value) }) else { return text }
+        var out = String.UnicodeScalarView()
+        for s in text.unicodeScalars {
+            if (0x0966...0x096F).contains(s.value), let d = Unicode.Scalar(s.value - 0x0966 + 0x30) { out.append(d) } else { out.append(s) }
+        }
+        return String(out)
+    }
 }
 
-/// Short user-facing lines (Appendix K: plain, no apologies, say what's next).
+/// Short user-facing lines (Appendix K: plain, no apologies, say what's next). Hindi and Hinglish turns get Hindi in Devanagari.
 enum AgentCopy {
     static func pick(_ lang: TurnLanguage, _ en: String, _ hi: String) -> String { lang == .english ? en : hi }
 
-    static func cancelled(_ l: TurnLanguage) -> String { pick(l, "Okay, cancelled.", "Theek hai, cancel kar diya.") }
+    static func cancelled(_ l: TurnLanguage) -> String { pick(l, "Okay, cancelled.", "ठीक है, कैंसल कर दिया।") }
     static func timedOut(_ l: TurnLanguage) -> String {
-        pick(l, "No answer, so I didn't do it.", "Jawab nahi mila, toh nahi kiya.")
+        pick(l, "No answer, so I didn't do it.", "जवाब नहीं मिला, तो नहीं किया।")
     }
     static func strongAuth(_ l: TurnLanguage) -> String {
-        pick(l, "That one needs Touch ID, so I didn't do it.", "Iske liye Touch ID chahiye, toh nahi kiya.")
+        pick(l, "That one needs Touch ID, so I didn't do it.", "इसके लिए Touch ID चाहिए, तो नहीं किया।")
     }
     static func loop(_ l: TurnLanguage) -> String {
-        pick(l, "I'm going in circles. Want me to try another way?", "Baat ghoom ke wahin aa rahi hai. Kuch aur try karein?")
+        pick(l, "I'm going in circles. Want me to try another way?", "बात घूमकर वहीं आ रही है। कोई और तरीका आज़माएँ?")
     }
     static func stepLimit(_ l: TurnLanguage) -> String {
-        pick(l, "This is taking too many steps, so I paused. Keep going?", "Bahut steps ho gaye, isliye roka hai. Aage badhein?")
+        pick(l, "This is taking too many steps, so I paused. Keep going?", "बहुत स्टेप हो गए, इसलिए रोका है। आगे बढ़ें?")
     }
     static func costLimit(_ l: TurnLanguage) -> String {
-        pick(l, "This is getting expensive, so I paused. Keep going?", "Yeh mehenga ho raha hai, isliye roka hai. Aage badhein?")
+        pick(l, "This is getting expensive, so I paused. Keep going?", "यह महँगा हो रहा है, इसलिए रोका है। आगे बढ़ें?")
     }
     static func timeLimit(_ l: TurnLanguage) -> String {
-        pick(l, "This took too long, so I stopped. Try again?", "Bahut time lag gaya, isliye roka. Phir se try karein?")
+        pick(l, "This took too long, so I stopped. Try again?", "बहुत समय लग गया, इसलिए रोका। फिर से कोशिश करें?")
     }
-    static func nothingToUndo(_ l: TurnLanguage) -> String { pick(l, "Nothing to undo.", "Undo karne ko kuch nahi hai.") }
+    static func nothingToUndo(_ l: TurnLanguage) -> String { pick(l, "Nothing to undo.", "वापस करने को कुछ नहीं है।") }
     static func undoFailed(_ l: TurnLanguage) -> String {
-        pick(l, "I couldn't undo that one.", "Woh undo nahi ho paaya.")
+        pick(l, "I couldn't undo that one.", "वह वापस नहीं हो पाया।")
     }
     /// Fallback when the model gives no `message`: "I can't do that yet. I can add a reminder instead."
     static func unsupported(feature: String, closest: String?, _ l: TurnLanguage) -> String {
         let c = closest.map(cleanClosest).flatMap { $0.isEmpty ? nil : $0 }
         switch l {
         case .english: return "I can't do that yet." + (c.map { " I can \($0) instead." } ?? "")
-        case .hinglish, .hindi: return "Yeh abhi nahi ho paayega." + (c.map { " Uski jagah: \($0)." } ?? "")
+        case .hinglish, .hindi: return "यह अभी नहीं हो पाएगा।" + (c.map { " इसकी जगह: \($0)।" } ?? "")
         }
     }
 
     /// "I can open the Clock app instead." → "open the Clock app".
     static func cleanClosest(_ s: String) -> String {
         var t = s.trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
-        for prefix in ["I can ", "I could ", "i can ", "i could ", "Main ", "Mai "] where t.hasPrefix(prefix) {
+        for prefix in ["I can ", "I could ", "i can ", "i could ", "Main ", "Mai ", "मैं "] where t.hasPrefix(prefix) {
             t = String(t.dropFirst(prefix.count))
         }
         for suffix in [" instead", " Instead"] where t.hasSuffix(suffix) { t = String(t.dropLast(suffix.count)) }
@@ -157,7 +169,7 @@ enum AgentCopy {
     }
     static func nudge(_ text: String, _ l: TurnLanguage) -> String {
         let t = text.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        return pick(l, "By the way, still open: \(t).", "Waise, yeh abhi baaki hai: \(t).")
+        return pick(l, "By the way, still open: \(t).", "वैसे, यह अभी बाकी है: \(t)।")
     }
-    static func defaultPrompt(_ l: TurnLanguage) -> String { pick(l, "Go ahead with this?", "Kar doon?") }
+    static func defaultPrompt(_ l: TurnLanguage) -> String { pick(l, "Go ahead with this?", "कर दूँ?") }
 }

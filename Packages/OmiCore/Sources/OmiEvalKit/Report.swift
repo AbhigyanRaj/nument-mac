@@ -13,6 +13,8 @@ public struct EvalRun: Codable, Sendable {
     public var p95Ms: Int
     public var p50FirstSpeechMs: Int?
     public var p95FirstSpeechMs: Int?
+    /// Median input tokens of each case's first LLM call.
+    public var p50FirstCallInputTokens: Int?
     public var domains: [DomainStat]
     public var cases: [CaseResult]
 
@@ -39,6 +41,7 @@ public struct EvalRun: Codable, Sendable {
         let first = cases.compactMap(\.firstSpeechMs).sorted()
         self.p50FirstSpeechMs = Self.percentile(first, 0.5)
         self.p95FirstSpeechMs = Self.percentile(first, 0.95)
+        self.p50FirstCallInputTokens = Self.percentile(cases.compactMap(\.firstCallInputTokens).sorted(), 0.5)
         var order: [String] = []
         var stats: [String: (Int, Int)] = [:]
         for c in cases {
@@ -79,6 +82,7 @@ public struct EvalRun: Codable, Sendable {
         out.append(String(format: "Overall %@  (%d/%d)   cost ₹%.2f   %.0f s", pct(rate), passed, total, totalCostINR, durationS))
         out.append("Latency (final turn, end to end): p50 \(p50Ms) ms, p95 \(p95Ms) ms"
             + (p50FirstSpeechMs.map { "   first speech: p50 \($0) ms, p95 \(p95FirstSpeechMs ?? 0) ms" } ?? ""))
+        if let tokens = p50FirstCallInputTokens { out.append("Input tokens (first LLM call): p50 \(tokens)") }
         out.append("")
         out.append("Domain            pass   rate")
         let prevDomains = Dictionary(uniqueKeysWithValues: (previous?.domains ?? []).map { ($0.domain, $0.rate) })

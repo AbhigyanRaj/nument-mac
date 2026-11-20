@@ -123,7 +123,7 @@ enum CoreTools {
         name: ControlTool.memorySave,
         description: "Remember something the owner asked you to remember. Use a short standalone sentence.",
         schema: .object([
-            .init("text", .string(description: "The fact, as a standalone sentence")),
+            .init("text", .string(description: "The fact, as a standalone English sentence; names spelled as the owner said them")),
             .init("kind", .string(enumValues: FactType.allCases.map(\.rawValue)), required: false),
             .init("sensitivity", .string(enumValues: ["normal", "personal", "sensitive"]), required: false),
         ]),
@@ -181,7 +181,7 @@ enum CoreTools {
             .init("closest", .string(description: "The closest thing Omi can do, as a short verb phrase, e.g. 'add a calendar reminder'"),
                   required: false),
             .init("message", .string(description: "What to say: one short line (max 20 words) in the reply language, e.g. "
-                + "'I can't set alarms yet, but I can add a calendar reminder.' / 'Alarm abhi set nahi ho sakta, calendar reminder laga doon?'"),
+                + "'I can't set alarms yet, but I can add a calendar reminder.' / 'अलार्म अभी सेट नहीं हो सकता, कैलेंडर रिमाइंडर लगा दूँ?'"),
                   required: false),
         ]),
         risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)

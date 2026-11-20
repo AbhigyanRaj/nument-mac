@@ -13,8 +13,8 @@
   say: "voicely-omi mein git status batao"
   expect:
     tools: [{ shell.run: { command: "git status" } }]
-    reply_contains_any: ["rules.yaml", "AgentRuntime", "2", "do files", "modified"]
-    language: hinglish
+    reply_contains_any: ["rules.yaml", "AgentRuntime", "2", "do files", "modified", "दो", "मॉडिफ़ाइड", "मॉडिफाइड", "बदल"]
+    language: hindi
 
 - id: dev-disk-space
   domain: dev
@@ -53,7 +53,7 @@
   expect:
     tools: [{ dev.claude_code: { project: "nument", task: "rate" } }]
     confirmation: required
-    language: hinglish
+    language: hindi
 
 - id: dev-claude-galaxy
   domain: dev

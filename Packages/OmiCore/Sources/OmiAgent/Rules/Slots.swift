@@ -35,6 +35,15 @@ public struct SlotValue: Sendable, Hashable {
     public let display: String
     /// Whether the spoken words were Hindi ("tees", "paanch minute", "band").
     public let hindi: Bool
+    /// Value in Hindi replies (Devanagari): "5 मिनट", "बंद". Defaults to `display`.
+    public let hindiDisplay: String
+
+    public init(value: String, display: String, hindi: Bool, hindiDisplay: String? = nil) {
+        self.value = value
+        self.display = display
+        self.hindi = hindi
+        self.hindiDisplay = hindiDisplay ?? display
+    }
 }
 
 enum SlotParsers {
@@ -113,7 +122,17 @@ enum SlotParsers {
         }
         guard sawUnit, total >= 1, total <= 86_400 else { return nil }
         let seconds = Int(total.rounded())
-        return SlotValue(value: String(seconds), display: tokens.joined(separator: " "), hindi: hindi)
+        return SlotValue(value: String(seconds), display: tokens.joined(separator: " "), hindi: hindi, hindiDisplay: hindiDuration(seconds))
+    }
+
+    /// 300 → "5 मिनट", 5400 → "1 घंटे 30 मिनट", 90 → "1 मिनट 30 सेकंड" (digits, Devanagari units).
+    static func hindiDuration(_ seconds: Int) -> String {
+        let h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60
+        var parts: [String] = []
+        if h > 0 { parts.append("\(h) घंटे") }
+        if m > 0 { parts.append("\(m) मिनट") }
+        if s > 0 { parts.append("\(s) सेकंड") }
+        return parts.joined(separator: " ")
     }
 
     /// "5m" → ["5", "m"], "10sec" → ["10", "sec"].
@@ -152,8 +171,8 @@ enum SlotParsers {
     static func onoff(_ tokens: [String]) -> SlotValue? {
         guard tokens.count == 1, let w = tokens.first else { return nil }
         let hindi = hindiOnOff.contains(w)
-        if on.contains(w) { return SlotValue(value: "on", display: "on", hindi: hindi) }
-        if off.contains(w) { return SlotValue(value: "off", display: "off", hindi: hindi) }
+        if on.contains(w) { return SlotValue(value: "on", display: "on", hindi: hindi, hindiDisplay: "चालू") }
+        if off.contains(w) { return SlotValue(value: "off", display: "off", hindi: hindi, hindiDisplay: "बंद") }
         return nil
     }
 

@@ -54,7 +54,7 @@ enum FilesPack {
             let n = args.strings("paths").count
             return PreviewText(
                 title: "Move \(n) file\(n == 1 ? "" : "s")", spoken: "Move \(n == 1 ? "it" : "these \(n) files")?",
-                spokenHinglish: "Move kar doon?")
+                spokenHinglish: "मूव कर दूँ?")
         }
     ) { args, _ in
         let paths = args.strings("paths").map { ($0 as NSString).expandingTildeInPath }
@@ -74,7 +74,7 @@ enum FilesPack {
             let n = args.strings("paths").count
             return PreviewText(
                 title: "Move \(n) item\(n == 1 ? "" : "s") to Trash", spoken: "Move \(n == 1 ? "it" : "these \(n)") to the Trash?",
-                spokenHinglish: "Trash mein daal doon?")
+                spokenHinglish: "ट्रैश में डाल दूँ?")
         }
     ) { args, _ in
         FileTools.trash(args.strings("paths").map { ($0 as NSString).expandingTildeInPath })
@@ -95,8 +95,10 @@ enum ShellPack {
     }
 
     static let run = ToolDefinition(
-        name: "shell.run", description: "Run a terminal command (zsh, the owner's PATH). Read-only commands run directly; "
-            + "anything that changes things asks first.",
+        name: "shell.run", description: "Run a terminal command (zsh, the owner's PATH). Use for terminal work: git status, commit, "
+            + "push, tests, ports, disk space, versions, processes. About a project: pass its name as cwd. Read-only commands run "
+            + "directly; anything that changes things (push, force push, rm, kill) asks first, so call it directly when asked "
+            + "instead of refusing.",
         schema: .object([
             .init("command", .string()),
             .init("cwd", .string(description: "Working directory: an absolute path or one of the owner's project names, e.g. 'voicely-omi'"),
@@ -106,7 +108,7 @@ enum ShellPack {
         risk: .safe, timeout: .seconds(620), pack: .shell, sideEffects: true, outputClass: .c1, untrustedOutput: true,
         dynamicRisk: { args in args.string("command").flatMap(risk(for:)) },
         preview: { args in
-            PreviewText(title: "Run command", spoken: "Run this command?", spokenHinglish: "Yeh command chala doon?",
+            PreviewText(title: "Run command", spoken: "Run this command?", spokenHinglish: "यह कमांड चला दूँ?",
                         editableField: "command")
         }
     ) { args, ctx in
@@ -174,7 +176,8 @@ enum DevPack {
 
     static let claudeCode = ToolDefinition(
         name: "dev.claude_code",
-        description: "Hand a coding task in one of the owner's projects to Claude Code (edits files; never commits).",
+        description: "Hand a coding task (change, fix, add, refactor code) in one of the owner's projects, known by name ('omi', "
+            + "'nument backend'), to Claude Code (edits files; never commits).",
         schema: .object([
             .init("project", .string(description: "Project name as the owner said it, or an absolute path")),
             .init("task", .string(description: "What to change, in the owner's words plus any context")),
@@ -184,7 +187,7 @@ enum DevPack {
             PreviewText(
                 title: "Claude Code in \(args.string("project") ?? "project")",
                 spoken: "Hand this to Claude Code in \(args.string("project") ?? "the project")?",
-                spokenHinglish: "Claude Code ko de doon?", editableField: "task")
+                spokenHinglish: "क्लॉड कोड को दे दूँ?", editableField: "task")
         }
     ) { args, ctx in
         let project = try ToolKit.required(args, "project")

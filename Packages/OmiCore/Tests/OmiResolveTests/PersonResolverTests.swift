@@ -237,7 +237,7 @@ struct PersonResolverBehaviourTests {
 
     @Test func hinglishQuestion() {
         let r = PersonResolverTableTests.resolver.resolve("rahul", context: .init(language: .hi))
-        if case .ask(_, let q) = r { #expect(q.contains(" ya ")) } else { Issue.record("expected ask") }
+        if case .ask(_, let q) = r { #expect(q.contains(" या ")) } else { Issue.record("expected ask") }
     }
 
     @Test func notFoundCopy() {

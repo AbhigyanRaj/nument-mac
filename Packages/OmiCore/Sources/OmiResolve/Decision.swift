@@ -114,15 +114,15 @@ public enum EntityKindWording: Sendable {
     case person, app, project, chromeProfile
 }
 
-/// User-facing lines (Appendix K: short, plain, no apologies, Hinglish when spoken to in Hinglish).
+/// User-facing lines (Appendix K: short, plain, no apologies; Hindi in Devanagari when spoken to in Hindi or Hinglish).
 public enum Copy {
     public static func choiceQuestion(_ names: [String], language: ReplyLanguage) -> String {
         switch (names.count, language) {
         case (0, _): return ""
         case (1, .en): return "Do you mean \(names[0])?"
-        case (1, .hi): return "\(names[0]), sahi?"
+        case (1, .hi): return "\(names[0]), सही?"
         case (_, .en): return names.dropLast().joined(separator: ", ") + " or " + (names.last ?? "") + "?"
-        case (_, .hi): return names.dropLast().joined(separator: ", ") + " ya " + (names.last ?? "") + "?"
+        case (_, .hi): return names.dropLast().joined(separator: ", ") + " या " + (names.last ?? "") + "?"
         }
     }
 
@@ -130,13 +130,13 @@ public enum Copy {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         switch (kind, language) {
         case (.person, .en): return "I don't see anyone called '\(q)'. Who do you mean?"
-        case (.person, .hi): return "'\(q)' naam ka koi nahi mila. Kaun?"
+        case (.person, .hi): return "'\(q)' नाम का कोई नहीं मिला। कौन?"
         case (.app, .en): return "I don't see an app called '\(q)'. Which app?"
-        case (.app, .hi): return "'\(q)' naam ka app nahi mila. Kaunsa app?"
+        case (.app, .hi): return "'\(q)' नाम का ऐप नहीं मिला। कौन सा ऐप?"
         case (.project, .en): return "I don't see a project called '\(q)'. Which one?"
-        case (.project, .hi): return "'\(q)' naam ka project nahi mila. Kaunsa?"
+        case (.project, .hi): return "'\(q)' नाम का प्रोजेक्ट नहीं मिला। कौन सा?"
         case (.chromeProfile, .en): return "I don't see a Chrome profile called '\(q)'. Which one?"
-        case (.chromeProfile, .hi): return "'\(q)' naam ki Chrome profile nahi mili. Kaunsi?"
+        case (.chromeProfile, .hi): return "'\(q)' नाम की Chrome प्रोफ़ाइल नहीं मिली। कौन सी?"
         }
     }
 }

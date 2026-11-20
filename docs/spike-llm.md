@@ -111,3 +111,60 @@ line first and short (C.1), pre-warm on activation, and ask the gateway owners w
 OpenAI models can be disabled.
 
 Generation calls used by the probe and live tests: 84.
+
+## 21 Nov 2026: chat-model benchmark after the prompt shrink (plan B2)
+
+Measured with `python3 Tools/llm-bench/bench.py` (stdlib only, warm keep-alive connection, credentials from
+`.env.local`, never printed). Request = the real `system.md` (v2, about 480 words) + the dynamic `## Now` block +
+the user line, no tools (the `chat` job shape), Luna effort `none`, Gemini `thinkingBudget: 0`. "First sentence" =
+time until the streamed text holds a complete sentence, which is when TTS can start. Times in ms.
+
+Run 1: 5 runs x 2 prompts (English and Hinglish small talk) per model.
+
+| Model | OK | TTFT p50 | TTFT p95 | First sentence p50 | First sentence p95 | Total p50 | Input tok |
+|---|---|---|---|---|---|---|---|
+| gpt-6-luna | 10/10 | 1,026 | 1,079 | 1,026 | 1,079 | 1,026 | 762 |
+| gemini-3.8-flash | 10/10 | 2,497 | 3,969 | 2,497 | 3,969 | 2,497 | 791 |
+| gemini-3.1-flash-lite | 10/10 | 709 | 1,034 | 709 | 1,034 | 710 | 791 |
+| gemini-3.5-flash | 10/10 | 1,236 | 3,361 | 1,236 | 3,361 | 1,236 | 791 |
+| gemini-3.6-flash | 10/10 | 1,045 | 3,425 | 1,045 | 3,425 | 1,045 | 791 |
+| gemini-3.7-flash | 10/10 | 2,337 | 6,165 | 2,337 | 6,165 | 2,337 | 791 |
+| gemini-3.5-flash-lite | 0/10 | http 400 with `thinkingBudget: 0` | | | | | |
+| gemini-flash-lite-latest | 0/10 | http 400 with `thinkingBudget: 0` | | | | | |
+
+Run 2: 2 runs x 5 prompts (small talk EN/HI, a fact question, an emotional chat line, a Hindi opinion question).
+
+| Model | OK | TTFT p50 | TTFT p95 | Total p50 |
+|---|---|---|---|---|
+| gpt-6-luna | 10/10 | 1,037 | 1,421 | 1,038 |
+| gemini-3.1-flash-lite | 10/10 | 858 | 1,050 | 858 |
+| gemini-3.6-flash | 10/10 | 1,182 | 1,957 | 1,182 |
+| gpt-6-luna + core tool schemas (agent shape) | 10/10 | 1,077 | 2,268 | 1,078 |
+| gemini-3.1-flash-lite + core tool schemas | 10/10 | 852 | 1,408 | 853 |
+
+Run 3 (non-reasoning Flash / Flash-Lite, thinking off where accepted): 5 runs x 5 prompts per model.
+
+| Model | Thinking config | OK | TTFT p50 | TTFT p95 | Total p50 | Quality sanity (5 prompts, Hindi in Devanagari) |
+|---|---|---|---|---|---|---|
+| gpt-6-luna | effort none | 25/25 | 1,032 | 1,643 | 1,033 | good |
+| gemini-2.5-flash | budget 0 | 25/25 | 835 | 1,019 | 835 | poor: answered English in Hindi, gendered verb (समझ सकती) |
+| gemini-2.5-flash-lite | budget 0 | 25/25 | 706 | 829 | 706 | poor: Roman Hinglish, leaked its own reasoning |
+| gemini-flash-lite-latest | budget 0 rejected (400), minimal | 25/25 | 627 | 779 | 627 | good |
+| gemini-3.1-flash-lite | budget 0 | 25/25 | 735 | 1,035 | 735 | mixed: non sequiturs, gendered verb, invented facts |
+| gemini-3.1-flash-lite-preview | budget 0 | 25/25 | 726 | 982 | 726 | mixed: non sequiturs |
+| gemini-3.5-flash-lite | budget 0 rejected (400), minimal | 25/25 | 698 | 806 | 698 | good: short, on persona, Devanagari, no gendered verbs; sometimes adds ⁂ details to a chat question |
+
+Findings:
+- For one-line replies every model delivers the whole reply in one or two chunks, so TTFT ≈ first sentence ≈ total;
+  Gemini's real streaming only helps on long replies, which the 20-word spoken line rules out.
+- gemini-3.5-flash-lite and gemini-flash-lite-latest are clearly sub-second (p95 under 820 ms) with acceptable
+  quality. `-latest` is an alias that can change underneath us, so the pinned gemini-3.5-flash-lite is routed
+  (about 70 ms slower at p50).
+- gemini-3.8 / 3.7 Flash think by default and sit at 2.3 to 2.5 s p50.
+
+Decision: `chat` → gemini-3.5-flash-lite (effort `minimal`, first-token timeout 3 s), fallback gpt-6-luna. `agent`
+stays on Luna. `AgentRuntime` uses `chat` for a whole turn only when `ToolRegistry.preselect` finds nothing beyond
+core, there is no selection or page context, and the utterance has no action verb or first-person possessive
+(`ChatRouting`). Core tools stay attached, so a chat turn can still call memory.search, report_unsupported or
+tools.load. Cost: Flash-Lite is 3x Luna's input and 5x its output price, which is about ₹0.002 more per chat
+turn. The prompt shrink also halves a chat request, from about 1,500 to about 760 input tokens.

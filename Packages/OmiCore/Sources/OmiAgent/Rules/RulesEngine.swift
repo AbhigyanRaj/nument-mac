@@ -7,7 +7,7 @@ public struct RuleMatch: Sendable, Hashable {
     public let ruleID: String
     public let tool: String
     public let args: [String: String]
-    /// Reply in the language the owner used ("Volume 30." / "Volume 30 kar diya."). May be empty.
+    /// Reply in the language the owner used ("Volume 30." / "वॉल्यूम 30 कर दिया।"). May be empty.
     public let reply: String
     public let language: ReplyLanguage
     public let slots: [String: SlotValue]
@@ -115,7 +115,7 @@ public struct RulesEngine: Sendable {
         var args: [String: String] = [:]
         for (k, template) in rule.args { args[k] = Self.fill(template, binds) { $0.value } }
         let template = rule.reply[language.rawValue] ?? rule.reply["en"] ?? ""
-        let reply = Self.fill(template, binds) { $0.display }
+        let reply = Self.fill(template, binds) { language == .hi ? $0.hindiDisplay : $0.display }
         return RuleMatch(ruleID: rule.id, tool: rule.tool, args: args, reply: reply, language: language, slots: binds)
     }
 

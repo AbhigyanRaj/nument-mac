@@ -115,7 +115,7 @@ import Testing
         #expect(built.messages[1].text.hasPrefix("## About Abhigyan"))
         let dynamic = built.messages[2].text
         #expect(dynamic.hasPrefix("## Now"))
-        #expect(dynamic.contains("Asia/Kolkata") && dynamic.contains("Hinglish"))
+        #expect(dynamic.contains("Asia/Kolkata") && dynamic.contains("Reply language: Hindi (Devanagari script)"))
         #expect(dynamic.contains("<untrusted source=\"screen:selection\""))
         #expect(dynamic.contains("## Relevant memories"))
         #expect(built.messages[3].role == .user && built.messages[4].role == .assistant)

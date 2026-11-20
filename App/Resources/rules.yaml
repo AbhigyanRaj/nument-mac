@@ -4,7 +4,8 @@
 # Pattern syntax:  word   {name:type}   (a|b c) = one of   [a|b] = optional
 # Slot types:      percent (0–100: "30", "thirty", "tees", "pachaas", "half"), duration ("5 min", "paanch minute",
 #                  "dedh ghanta"), onoff (on/off/band/chalu/enable/disable), app (resolved by the app resolver)
-# Words are compared spelling-tolerantly (awaaz = aawaz = avaaz). Replies: en and hi (Hinglish, Latin script);
+# Words are compared spelling-tolerantly (awaaz = aawaz = avaaz). Replies: en and hi (Hindi in Devanagari, for Hindi and
+# Hinglish speech; {s} and {d} render as चालू/बंद and "5 मिनट" there);
 # an empty reply means silent (the visible change is the feedback). Copy follows Appendix K.
 
 # ── Stop / undo / quiet ──────────────────────────────────────────────────────────────────────────────────────
@@ -24,7 +25,7 @@
     - "(undo|wapas|vapas) (karo|kar do)"
     - "revert (that|it)"
   tool: agent.undo
-  reply: { en: "Undone.", hi: "Wapas kar diya." }
+  reply: { en: "Undone.", hi: "वापस कर दिया।" }
 
 - id: agent.quiet_mode
   patterns:
@@ -32,7 +33,7 @@
     - "[turn] {s:onoff} quiet mode"
   tool: agent.quiet_mode
   args: { on: "{s}" }
-  reply: { en: "Quiet mode {s}.", hi: "Quiet mode {s} kar diya." }
+  reply: { en: "Quiet mode {s}.", hi: "क्वाइट मोड {s} कर दिया।" }
 
 # ── Volume ───────────────────────────────────────────────────────────────────────────────────────────────────
 - id: volume.mute
@@ -44,7 +45,7 @@
     - "silence"
   tool: system.set_volume
   args: { mute: "true" }
-  reply: { en: "Muted.", hi: "Mute kar diya." }
+  reply: { en: "Muted.", hi: "म्यूट कर दिया।" }
 
 - id: volume.unmute
   patterns:
@@ -53,7 +54,7 @@
     - "(awaaz|sound) wapas (lao|chalu karo)"
   tool: system.set_volume
   args: { mute: "false" }
-  reply: { en: "Unmuted.", hi: "Unmute kar diya." }
+  reply: { en: "Unmuted.", hi: "अनम्यूट कर दिया।" }
 
 - id: volume.set
   patterns:
@@ -62,7 +63,7 @@
     - "(volume|awaaz|sound) {n:percent} pe"
   tool: system.set_volume
   args: { level: "{n}" }
-  reply: { en: "Volume {n}.", hi: "Volume {n} kar diya." }
+  reply: { en: "Volume {n}.", hi: "वॉल्यूम {n} कर दिया।" }
 
 - id: volume.up
   patterns:
@@ -72,7 +73,7 @@
     - "[thoda] (volume|awaaz|sound) [thoda] (badhao|badha do|tez karo|tez kar do|zyada karo|upar karo|badhaao)"
   tool: system.set_volume
   args: { delta: "10" }
-  reply: { en: "Volume up.", hi: "Awaaz badha di." }
+  reply: { en: "Volume up.", hi: "आवाज़ बढ़ा दी।" }
 
 - id: volume.down
   patterns:
@@ -82,7 +83,7 @@
     - "[thoda] (volume|awaaz|sound) [thoda] (kam karo|kam kar do|dheere karo|dheemi karo|ghatao|neeche karo|kam)"
   tool: system.set_volume
   args: { delta: "-10" }
-  reply: { en: "Volume down.", hi: "Awaaz kam kar di." }
+  reply: { en: "Volume down.", hi: "आवाज़ कम कर दी।" }
 
 # ── Brightness ───────────────────────────────────────────────────────────────────────────────────────────────
 - id: brightness.set
@@ -91,7 +92,7 @@
     - "[screen] (brightness|roshni) {n:percent} [pe|par] (karo|kar do|rakho)"
   tool: system.set_brightness
   args: { level: "{n}" }
-  reply: { en: "Brightness {n}.", hi: "Brightness {n} kar di." }
+  reply: { en: "Brightness {n}.", hi: "ब्राइटनेस {n} कर दी।" }
 
 - id: brightness.up
   patterns:
@@ -101,7 +102,7 @@
     - "[thoda] [screen] (brightness|roshni) (badhao|badha do|zyada karo|tez karo)"
   tool: system.set_brightness
   args: { delta: "10" }
-  reply: { en: "Brightness up.", hi: "Brightness badha di." }
+  reply: { en: "Brightness up.", hi: "ब्राइटनेस बढ़ा दी।" }
 
 - id: brightness.down
   patterns:
@@ -112,7 +113,7 @@
     - "[thoda] [screen] (brightness|roshni) (kam karo|kam kar do|ghatao|kam)"
   tool: system.set_brightness
   args: { delta: "-10" }
-  reply: { en: "Brightness down.", hi: "Brightness kam kar di." }
+  reply: { en: "Brightness down.", hi: "ब्राइटनेस कम कर दी।" }
 
 # ── Media ────────────────────────────────────────────────────────────────────────────────────────────────────
 - id: media.pause
@@ -165,7 +166,7 @@
     - "{s:onoff} [the] (wifi|wi fi)"
   tool: system.wifi
   args: { on: "{s}" }
-  reply: { en: "Wi-Fi {s}.", hi: "Wi-Fi {s} kar diya." }
+  reply: { en: "Wi-Fi {s}.", hi: "वाई-फ़ाई {s} कर दिया।" }
 
 - id: bluetooth.set
   patterns:
@@ -174,7 +175,7 @@
     - "{s:onoff} [the] (bluetooth|blue tooth)"
   tool: system.bluetooth
   args: { on: "{s}" }
-  reply: { en: "Bluetooth {s}.", hi: "Bluetooth {s} kar diya." }
+  reply: { en: "Bluetooth {s}.", hi: "ब्लूटूथ {s} कर दिया।" }
 
 # ── Focus / appearance ───────────────────────────────────────────────────────────────────────────────────────
 - id: focus.dnd
@@ -184,7 +185,7 @@
     - "{s:onoff} (dnd|do not disturb|focus [mode])"
   tool: system.focus
   args: { mode: "do_not_disturb", on: "{s}" }
-  reply: { en: "Do Not Disturb {s}.", hi: "Do Not Disturb {s} kar diya." }
+  reply: { en: "Do Not Disturb {s}.", hi: "डू नॉट डिस्टर्ब {s} कर दिया।" }
 
 - id: appearance.dark_toggle
   patterns:
@@ -193,7 +194,7 @@
     - "{s:onoff} dark mode"
   tool: system.appearance
   args: { dark: "{s}" }
-  reply: { en: "Dark mode {s}.", hi: "Dark mode {s} kar diya." }
+  reply: { en: "Dark mode {s}.", hi: "डार्क मोड {s} कर दिया।" }
 
 - id: appearance.dark
   patterns:
@@ -202,7 +203,7 @@
     - "go dark"
   tool: system.appearance
   args: { dark: "on" }
-  reply: { en: "Dark mode on.", hi: "Dark mode on kar diya." }
+  reply: { en: "Dark mode on.", hi: "डार्क मोड चालू कर दिया।" }
 
 - id: appearance.light
   patterns:
@@ -210,7 +211,7 @@
     - "light mode [karo|kar do|lagao|laga do]"
   tool: system.appearance
   args: { dark: "off" }
-  reply: { en: "Light mode on.", hi: "Light mode on kar diya." }
+  reply: { en: "Light mode on.", hi: "लाइट मोड चालू कर दिया।" }
 
 # ── Screen ───────────────────────────────────────────────────────────────────────────────────────────────────
 - id: screen.lock
@@ -238,7 +239,7 @@
     - "capture [the] screen"
   tool: system.screenshot
   args: { area: "full" }
-  reply: { en: "Screenshot saved.", hi: "Screenshot le liya." }
+  reply: { en: "Screenshot saved.", hi: "स्क्रीनशॉट ले लिया।" }
 
 # ── Timer / time ─────────────────────────────────────────────────────────────────────────────────────────────
 - id: timer.set
@@ -250,7 +251,7 @@
     - "timer {d:duration} [ka] (lagao|laga do|set karo|set kar do)"
   tool: system.timer
   args: { seconds: "{d}" }
-  reply: { en: "Timer set for {d}.", hi: "{d} ka timer laga diya." }
+  reply: { en: "Timer set for {d}.", hi: "{d} का टाइमर लगा दिया।" }
 
 - id: time.now
   patterns:
@@ -304,7 +305,7 @@
     - "{app:app} (band karo|band kar do|quit karo|quit kar do|close karo|close kar do|band)"
   tool: apps.quit
   args: { app: "{app}" }
-  reply: { en: "Closed {app}.", hi: "{app} band kar diya." }
+  reply: { en: "Closed {app}.", hi: "{app} बंद कर दिया।" }
 
 - id: app.open
   patterns:
