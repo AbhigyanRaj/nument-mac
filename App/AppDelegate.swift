@@ -1,22 +1,113 @@
 import AppKit
 import OmiBridge
 import OmiFoundation
+import OmiInput
+import OmiUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var bridge: BridgeServer?
+    private var panel: PanelController?
+    private let gestures = GestureTap()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        OmiTheme.registerFonts()
+
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Self.barsImage()
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        item.button?.target = self
+        item.button?.action = #selector(statusClicked(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+
+        let panel = PanelController(statusButton: item.button)
+        panel.model.state = .idle(greeting: greeting(), recent: [],
+                                  suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"],
+                                  openLoops: [])
+        panel.model.onCancel = { [weak panel] in panel?.hide() }
+        self.panel = panel
+
         startBridge()
+        startGestures()
+        if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] { showDemo(demo) }
     }
+
+    // MARK: menu bar
+
+    @objc private func statusClicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Talk to Omi  (tap ⌃)", action: #selector(talk), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            statusItem?.menu = menu
+            sender.performClick(nil)
+            statusItem?.menu = nil
+        } else {
+            panel?.toggle()
+        }
+    }
+
+    @objc private func talk() { showListening() }
+
+    // MARK: gestures (Control tap = Omi, double tap = dictation)
+
+    private func startGestures() {
+        if !GestureTap.hasPermission { GestureTap.requestPermission() }
+        guard gestures.start() else {
+            Log.app.info("input monitoring not granted yet; Control-tap disabled")
+            return
+        }
+        Task { [weak self] in
+            guard let signals = self?.gestures.signals else { return }
+            for await signal in signals {
+                guard let self else { return }
+                switch signal {
+                case .gesture(.singleTap): self.showListening()
+                case .gesture(.doubleTap): Log.app.info("dictation gesture (Step 23)")
+                case .gesture(.tapStarted): break   // audio pre-buffer starts here (Step 6)
+                case .escape: self.panel?.hide()
+                case .stop: break
+                }
+            }
+        }
+    }
+
+    private func showListening() {
+        guard let panel else { return }
+        panel.model.state = .listening(final: "", interim: "")
+        panel.show()
+        panel.reposition()
+    }
+
+    /// Debug: OMI_DEMO_STATE=idle|listening|working|confirm|done|choice opens the panel with sample content.
+    private func showDemo(_ name: String) {
+        guard let panel else { return }
+        switch name {
+        case "listening": panel.model.state = .listening(final: "Reply to Rahul and send him last week’s invoices", interim: "from Downloads"); panel.model.level = 0.6
+        case "working": panel.model.state = .working(said: "Reply to Rahul and send him last week’s invoices from Downloads", steps: [
+            StepItem("Found 4 invoices from 10–16 Nov", .done, ms: "120 ms"), StepItem("Opened Rahul’s thread “Q4 invoices”", .done, ms: "80 ms"),
+            StepItem("Writing the reply…", .running, ms: "0.9 s"), StepItem("Attach 4 PDFs and ask before sending", .pending)], footer: "gpt-6-luna · ₹0.03")
+        case "confirm": panel.model.state = .confirm(ConfirmInfo(badge: "Send email · needs OK", question: "Send this reply to Rahul?",
+            fields: [("To", "Rahul Mehta"), ("Subject", "Re: Q4 invoices")], bodyText: "Hi Rahul, attaching last week’s four invoices (10–16 Nov). Let me know if finance needs anything else before Monday.", attachment: "4 invoices · 1.2 MB"))
+        case "done": panel.model.state = .done(summary: "Sent to Rahul, with 4 invoices attached.", steps: [StepItem("Found 4 invoices", .done, ms: "120 ms"), StepItem("Sent, and checked it’s in Sent", .done, ms: "210 ms")], undoLabel: "Undo · 9 s", cost: "₹0.04")
+        case "choice": panel.model.state = .choice(question: "Which Rahul?", options: [ChoiceOption("Rahul Mehta", detail: "WhatsApp · chatted yesterday"), ChoiceOption("Rahul (Office)", detail: "Work email")])
+        default: panel.model.state = .idle(greeting: greeting(), recent: [RecentItem(glyph: "✉︎", text: "Emailed Q4 invoices to Rahul", time: "11:48"), RecentItem(glyph: "⌘", text: "Started dev mode for nument", time: "10:02")], suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"], openLoops: ["Rahul — invoices, due Monday"])
+        }
+        panel.show()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { panel.reposition() }
+    }
+
+    private func greeting() -> String {
+        let h = Calendar.current.component(.hour, from: Date())
+        let part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+        let name = UserDefaults(suiteName: "com.voicely.omi")?.string(forKey: "owner.name") ?? ""
+        return name.isEmpty ? "\(part)." : "\(part), \(name)."
+    }
+
+    // MARK: Chrome bridge
 
     /// Chrome extensions connect here through omi-native-host (implementation.md Step 18).
     private func startBridge() {
