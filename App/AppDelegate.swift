@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gestures = GestureTap()
     private lazy var settingsStore = SettingsStore()
     private lazy var settingsWindow = SettingsWindowController(store: settingsStore)
+    private lazy var onboarding = OnboardingWindowController()
+    private var gesturesRunning = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -33,9 +35,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.panel = panel
 
         startBridge()
-        startGestures()
+        if OnboardingWindowController.isComplete {
+            startGestures()
+        } else {
+            onboarding.onFinished = { [weak self] name in
+                guard let self else { return }
+                if !name.isEmpty { self.settingsStore.update { $0.ownerName = name } }
+                self.startGestures()
+            }
+            onboarding.show()
+            // Start the tap as soon as Input Monitoring is granted, so "Try it" works inside onboarding.
+            Task { [weak self] in
+                while let self, !self.gesturesRunning {
+                    if GestureTap.hasPermission { self.startGestures() }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
         if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] {
-            if demo == "settings" { settingsWindow.show() } else { showDemo(demo) }
+            if demo == "settings" { settingsWindow.show() } else if demo == "onboarding" { onboarding.show() } else { showDemo(demo) }
         }
     }
 
@@ -62,17 +80,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: gestures (Control tap = Omi, double tap = dictation)
 
     private func startGestures() {
-        if !GestureTap.hasPermission { GestureTap.requestPermission() }
-        guard gestures.start() else {
+        guard !gesturesRunning else { return }
+        guard GestureTap.hasPermission, gestures.start() else {
             Log.app.info("input monitoring not granted yet; Control-tap disabled")
             return
         }
+        gesturesRunning = true
         Task { [weak self] in
             guard let signals = self?.gestures.signals else { return }
             for await signal in signals {
                 guard let self else { return }
                 switch signal {
-                case .gesture(.singleTap): self.showListening()
+                case .gesture(.singleTap): self.onboarding.markTried(); self.showListening()
                 case .gesture(.doubleTap): Log.app.info("dictation gesture (Step 23)")
                 case .gesture(.tapStarted): break   // audio pre-buffer starts here (Step 6)
                 case .escape: self.panel?.hide()
