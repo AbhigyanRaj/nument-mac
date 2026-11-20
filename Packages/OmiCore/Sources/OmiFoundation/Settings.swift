@@ -217,8 +217,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
     /// Per-voice options (Settings → Voice library, active voice only). 0.5 = the model's default.
     public var voicePhononExpressiveness = 0.5
     public var voicePocketExpressiveness = 0.5
-    /// Supertonic flow-matching steps (2 fastest … 8 cleanest).
-    public var voiceSupertonicSteps = 5
+    /// Supertonic flow-matching steps (3 fast, 5 balanced, 8 best = upstream default).
+    public var voiceSupertonicSteps = 8
     public var earconVolume = 0.6
     public var bargeIn = true
     /// `builtIn`, `default`, or a device UID.

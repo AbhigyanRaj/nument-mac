@@ -176,11 +176,11 @@ public enum VoiceCatalog {
             LibraryVoice(
                 id: "kokoro:af_heart", name: "Heart", gender: .female, badge: "Most natural",
                 pros: "Warm and very natural; reads names and times well",
-                cons: "Short pause before the first word"),
+                cons: "About 0.4 s before it starts; about 1 GB of memory"),
             LibraryVoice(
                 id: "kokoro:af_bella", name: "Bella", gender: .female, badge: nil,
                 pros: "Bright and friendly; same download as Heart",
-                cons: "Short pause before the first word"),
+                cons: "About 0.4 s before it starts; about 1 GB of memory"),
         ],
         files: VoiceCatalogFiles.kokoro, licence: "Apache-2.0",
         licenceURL: URL(string: "https://huggingface.co/FluidInference/kokoro-82m-coreml")!,
@@ -191,8 +191,8 @@ public enum VoiceCatalog {
         voices: [
             LibraryVoice(
                 id: "pocket:alba", name: "Alba", gender: .female, badge: "Most expressive",
-                pros: "Lively and natural; starts speaking quickly",
-                cons: "Uses the most memory of the extra voices", options: [.expressiveness]),
+                pros: "Lively and natural; starts in about 0.2 s",
+                cons: "Largest download; about 0.8 GB of memory", options: [.expressiveness]),
         ],
         files: VoiceCatalogFiles.pocket, licence: "CC-BY-4.0",
         licenceURL: URL(string: "https://huggingface.co/FluidInference/pocket-tts-coreml")!,
@@ -205,8 +205,8 @@ public enum VoiceCatalog {
         voices: [
             LibraryVoice(
                 id: "supertonic:F1", name: "F1", gender: .female, badge: "Crisp",
-                pros: "Clear and steady; tunable quality",
-                cons: "Waits for each sentence before speaking", options: [.quality]),
+                pros: "Fast, clear and light; adjustable quality",
+                cons: "Less natural than the others", options: [.quality]),
         ],
         files: VoiceCatalogFiles.supertonic, licence: "OpenRAIL-M",
         licenceURL: URL(string: "https://huggingface.co/FluidInference/supertonic-3-coreml")!,

@@ -35,6 +35,22 @@ public final class RoutedSpeechEngine: SpeechEngine, @unchecked Sendable {
                     : library.packs.first { $0.engine == kind }.map { library.isReady($0.id) } ?? false
             },
             appleVoices: { AppleSpeechEngine.installedVoices() })
+        warmUpNewDownloads()
+    }
+
+    /// Right after a pack finishes downloading, load it once so Core ML compiles it for this Mac (Kokoro: about
+    /// a minute, once) while the owner is still in Settings, then drop it again unless it's the active voice.
+    private func warmUpNewDownloads() {
+        let library = library
+        Task.detached(priority: .utility) { [weak self] in
+            for await event in library.events() where event.status == .ready {
+                guard let self, let pack = library.pack(event.pack), let engine = self.routes[pack.engine],
+                      let voice = pack.voices.first?.id
+                else { continue }
+                do { for try await _ in engine.synthesize(SynthesisRequest(text: "Okay.", voice: voice)) {} } catch {}
+                if self.active.withLock({ $0 }) != pack.engine { await engine.unload() }
+            }
+        }
     }
 
     /// Testable core: any engines, any readiness rule.

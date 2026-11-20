@@ -93,7 +93,7 @@ struct VoiceLibrarySlowTests {
     @Test func pocket() async throws {
         guard VoiceLibrary.shared.isReady("pocket-tts") else { return }
         let env = ProcessInfo.processInfo.environment["OMI_POCKET_UNITS"]
-        let e = PocketSpeechEngine(computeUnits: env == "noane" ? .avoidNeuralEngine : env == "gpu" ? .uniform(.cpuAndGPU) : .default)
+        let e = PocketSpeechEngine(computeUnits: env == "ane" ? .default : env == "gpu" ? .uniform(.cpuAndGPU) : PocketSpeechEngine.defaultComputeUnits)
         try await measure("pocket-alba", engine: e, voice: "pocket:alba")
     }
 
@@ -102,6 +102,26 @@ struct VoiceLibrarySlowTests {
         let e = SupertonicSpeechEngine()
         for steps in [3, 5, 8] {
             try await measure("supertonic-f1-\(steps)steps", engine: e, voice: "supertonic:F1", options: VoiceOptions(qualitySteps: steps))
+        }
+    }
+
+    /// Load → speak → unload three times per engine: memory after unload should stay flat (no leak).
+    @Test func unloadCycles() async throws {
+        guard ProcessInfo.processInfo.environment["OMI_VOICE_CYCLES"] == "1" else { return }
+        let engines: [(String, any UnloadableSpeechEngine, VoiceID)] = [
+            ("pocket", PocketSpeechEngine(), "pocket:alba"), ("kokoro", KokoroSpeechEngine(), "kokoro:af_heart"),
+            ("supertonic", SupertonicSpeechEngine(), "supertonic:F1"),
+        ]
+        for (name, e, v) in engines {
+            var line: [Int] = []
+            for _ in 0..<3 {
+                for try await _ in e.synthesize(SynthesisRequest(text: Self.line, voice: v)) {}
+                line.append(Self.footprintMB())
+                await e.unload()
+                try await Task.sleep(for: .seconds(3))
+                line.append(Self.footprintMB())
+            }
+            print("VOICEBENCH cycles \(name) loaded/unloaded MB: \(line.map(String.init).joined(separator: " "))")
         }
     }
 

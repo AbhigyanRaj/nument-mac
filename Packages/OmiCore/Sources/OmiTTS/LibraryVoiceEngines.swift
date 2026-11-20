@@ -131,8 +131,18 @@ public final class KokoroSpeechEngine: LibraryVoiceEngine<KokoroAneManager>, Unl
 
 /// Kyutai Pocket TTS (100M) through FluidAudio's Core ML port: streams 80 ms frames as they're generated.
 public final class PocketSpeechEngine: LibraryVoiceEngine<PocketTtsManager>, UnloadableSpeechEngine, @unchecked Sendable {
+    /// M1: GPU + CPU beats the default ANE routing (first audio 162 vs 257 ms, same RTF 0.69, measured on the Air)
+    /// and avoids the M1-family ANE abort in `flow_decoder_fused` (FluidAudio #881). Newer chips keep the default.
+    public static var defaultComputeUnits: PocketTtsComputeUnits {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var buf = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0)
+        return String(cString: buf).contains("M1") ? .avoidNeuralEngine : .default
+    }
+
     public init(library: VoiceLibrary = .shared, idleTimeout: Duration = .seconds(300),
-                computeUnits: PocketTtsComputeUnits = .default) {
+                computeUnits: PocketTtsComputeUnits = PocketSpeechEngine.defaultComputeUnits) {
         super.init(
             library: library, pack: library.pack(VoiceCatalog.pocket.id) ?? VoiceCatalog.pocket, idleTimeout: idleTimeout,
             load: { dir in
@@ -179,7 +189,8 @@ public final class SupertonicSpeechEngine: LibraryVoiceEngine<SupertonicSpeechEn
         let styles: [String: Supertonic3VoiceStyle]
     }
 
-    public static let defaultSteps = 5
+    /// Upstream's default; even 8 steps start in ~0.15 s on the M1, so "Best" is the default.
+    public static let defaultSteps = 8
     public static let stepRange = 2...8
 
     public init(library: VoiceLibrary = .shared, idleTimeout: Duration = .seconds(300)) {

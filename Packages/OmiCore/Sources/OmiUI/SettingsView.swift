@@ -81,7 +81,7 @@ public final class SettingsModel {
     public var activeVoiceName = ""
     public var phononExpressiveness = 0.5
     public var pocketExpressiveness = 0.5
-    public var supertonicSteps = 5
+    public var supertonicSteps = 8
     /// Library actions: "download", "cancel", "retry", "preview", "use", "delete" with the voice id.
     public var onVoiceLibrary: (_ action: String, _ voiceID: String) -> Void = { _, _ in }
     // Shortcuts

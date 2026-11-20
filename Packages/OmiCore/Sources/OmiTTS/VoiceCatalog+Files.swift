@@ -129,8 +129,9 @@ enum VoiceCatalogFiles {
         ]
     }()
 
-    /// RAM while loaded and speaking, measured on the M1 Air (MB); nil until measured.
-    static let kokoroRAM: Int? = nil
-    static let pocketRAM: Int? = nil
-    static let supertonicRAM: Int? = nil
+    /// Process footprint added while loaded and speaking, measured on the M1 Air (MB). Supertonic's weights sit
+    /// with the Neural Engine service, so Omi's own footprint barely moves (about 10 MB).
+    static let kokoroRAM: Int? = 950
+    static let pocketRAM: Int? = 800
+    static let supertonicRAM: Int? = 10
 }

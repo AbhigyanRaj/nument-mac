@@ -78,7 +78,7 @@ extension SettingsView {
                     Text([r.model, r.size, r.licence].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(OmiTheme.meta(12)).foregroundStyle(OmiTheme.tx4).lineLimit(1)
                 }
-                HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
                     Label(r.pros, systemImage: "plus").labelStyle(TightLabel()).foregroundStyle(OmiTheme.tx3)
                     Label(r.cons, systemImage: "minus").labelStyle(TightLabel()).foregroundStyle(OmiTheme.tx4)
                 }

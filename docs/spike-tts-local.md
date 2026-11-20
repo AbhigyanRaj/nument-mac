@@ -111,3 +111,35 @@ Scripts (outside the repo, session scratch): `…/scratchpad/tts-bakeoff/scripts
 `run_{phonon,kokoro,pocket,supertonic,kitten,mlxaudio}.py`, `asr_check.py`, `publish.py` (WAV → loudness-matched
 MP3/M4A, both index pages, README). Raw 16-bit WAVs, per-voice `*-metrics.json`, `/usr/bin/time -l` logs and
 `asr.json` live next to them. The scratch dir is temporary; copy it if you want to keep the raw WAVs.
+
+## Follow-up: the voice library in Omi (Swift, same evening)
+
+After listening, the owner ranked **Kokoro Heart and Pocket TTS Alba** best, then Phonon Juniper, Kokoro Bella,
+Supertonic F1. Juniper stays built in; the rest are optional downloads (Settings → Voice → Voice library), all through
+**FluidAudio 0.18.4** Core ML ports (Kokoro with its Misaki lexicon + BART G2P, so "Hmm" is right; Pocket TTS streaming
+80 ms frames; Supertonic 3 with an int4 ANE vector estimator). Native Swift, no ONNX Runtime, no espeak, no Python.
+
+Measured in Omi's engines (`VoiceLibrarySlowTests`, OMI_SLOW=1), line "Hmm, let me check. Your meeting with the design
+team starts in ten minutes on Google Meet. Want me to open it?", output resampled to 48 kHz, best of 3 warm runs,
+M1 Air 8 GB, macOS 26.5, other agents' jobs running (load average 20 to 35):
+
+| Voice | Download | First load (fresh process / after Core ML compile) | First audio | RTF | Process footprint while loaded |
+|---|---|---|---|---|---|
+| Phonon Juniper (built in) | 99 MB (installed) | ~13 s / under 1 s | **32 ms** | 0.16 | ~95 MB |
+| Kokoro Heart | 97 MB (shared with Bella) | ~110 s once (ANE compile), then 5 to 8 s | 414 ms (first sentence) | 0.24 | ~0.9 to 1.1 GB |
+| Kokoro Bella | (same) | (same) | 415 ms | 0.23 | (same) |
+| Pocket TTS Alba | 370 MB | ~40 s once, then 3.6 s | **173 ms** (streams) | 0.72 | ~0.75 to 0.8 GB |
+| Supertonic F1, 8 steps (default) | 169 MB | ~60 s once, then 0.5 s | 143 ms (first sentence) | 0.07 | ~10 MB (weights live with the ANE service) |
+| Supertonic F1, 5 / 3 steps | | | 108 / 80 ms | 0.05 / 0.04 | |
+
+- Kokoro and Supertonic render one sentence at a time (Omi splits at sentence ends), so first audio is the first
+  sentence's synthesis time. Pocket TTS streams inside the sentence.
+- Pocket TTS on the M1: GPU + CPU (`avoidNeuralEngine`) beats FluidAudio's default ANE routing (173 vs 257 ms first
+  audio, same RTF), so Omi uses it on M1-family chips. Under heavy contention (load average ~100) Pocket fell to RTF
+  1.7 on the default routing, the only engine to drop below real time; Kokoro stayed at 0.3 to 0.8.
+- Memory after unloading: the first unload returns to the baseline; after a reload Core ML/Metal keep ~0.5 GB of
+  caches in-process (flat over 3 load/unload cycles, not a leak). Only one engine is loaded at a time.
+- FluidAudio flags macOS 26.4 and 26.5 for an Apple BNNS crash in Kokoro (issue #844). A 60-call soak (~180
+  sentences) on this Mac did not crash; Omi still guards every synthesis with a marker file and pauses a pack that
+  took the app down.
+- Kokoro logs one `ANECCompile() FAILED` per load on the M1 (one graph falls back off the ANE); output is fine.
