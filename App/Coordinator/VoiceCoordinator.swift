@@ -4,6 +4,7 @@ import OmiASR
 import OmiAudio
 import OmiFoundation
 import OmiInput
+import OmiTTS
 import OmiUI
 import OmiWake
 
@@ -35,6 +36,12 @@ final class VoiceCoordinator {
     private var sessionOpen = false
     var wakeEnabled = true
     var polisher: DictationPolisher?
+    /// Spoken replies (Step 10). Voice turns speak + show; typed turns only show.
+    private var speech: SpeechQueue?
+    private var speakTask: Task<Void, Never>?
+    private(set) var isSpeaking = false
+    var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
+    var replyStyle: () -> ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
     var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
     var hints: [String] = ["Omi", "Hey Omi", "WhatsApp", "Spotify", "Chrome", "nument", "Devin", "Gmail"]
 
@@ -84,12 +91,46 @@ final class VoiceCoordinator {
     /// Starts the microphone (idle mode) and, if enabled, wake-phrase spotting.
     func start() {
         Task { @AudioActor [engine] in try? engine.start() }
+        setUpSpeech()
         if wakeEnabled { startWakeListening() }
+    }
+
+    private func setUpSpeech() {
+        guard speech == nil else { return }
+        let engine = self.engine, settings = settingsSnapshot()
+        Task { [weak self] in
+            let player = await SpeechPlayer(engine: engine)
+            let debugMute = ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1"
+            if debugMute { Task { @AudioActor in player.volume = 0 } }
+            let tts = AppleSpeechEngine()
+            let queue = SpeechQueue(engine: tts, output: await SpeechPlayerOutput(player: player),
+                                    configuration: SpeechQueueConfiguration(settings: settings))
+            self?.speech = queue
+            if debugMute { Task { for await e in queue.events { print("TTS", e); fflush(stdout) } } }
+            if let v = await queue.voice(for: .english) { await tts.prewarm(voice: v.id) }
+        }
+    }
+
+    /// Rough language mirror for the voice: Roman Hinglish markers or Devanagari in what the owner said.
+    static func spokenLanguage(for said: String) -> SpokenLanguage {
+        if said.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }
+        let markers: Set<String> = ["hai", "kya", "nahi", "karo", "kar", "bhej", "bata", "batao", "mujhe", "mera", "meri", "ko", "ka", "ki",
+                                    "kaise", "kab", "kahan", "abhi", "yaar", "bhai", "chalao", "bajao", "dekho", "haan", "acha", "accha", "thoda"]
+        let words = said.lowercased().split { !$0.isLetter }.map(String.init)
+        let hits = words.filter(markers.contains).count
+        return hits >= 2 || (words.count <= 4 && hits >= 1) ? .hinglish : .english
+    }
+
+    private func stopSpeaking() {
+        speakTask?.cancel(); speakTask = nil
+        isSpeaking = false
+        if let speech { Task { await speech.stop(fadeMs: 60) } }
     }
 
     // MARK: Omi (Option tap / wake phrase)
 
     func toggleOmi() {
+        if isSpeaking, mode == .idle { stopSpeaking(); beginListening(prefill: ""); return }
         switch mode {
         case .idle: beginListening(prefill: "")
         case .listening where !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty: endOfTurn()
@@ -141,6 +182,11 @@ final class VoiceCoordinator {
         run(said, source: .voice)
     }
 
+    /// Debug: run a request as if spoken (OMI_ASK_VOICE).
+    func submitAsVoice(_ text: String) {
+        stopWakeListening(); openSessionIfNeeded(); run(text, source: .voice)
+    }
+
     func submitTyped(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         stopFeeding()
@@ -159,13 +205,26 @@ final class VoiceCoordinator {
         panel.model.state = .thinking(said: said)
         panel.reposition()
         let live = LiveContextCapture.capture()
+        stopSpeaking()
+        var voiceOut: AsyncStream<String>.Continuation?
+        if source == .voice, replyStyle() == .speakAndShow, let speech {
+            let (stream, cont) = AsyncStream.makeStream(of: String.self)
+            voiceOut = cont
+            isSpeaking = true
+            let language = Self.spokenLanguage(for: said)
+            speakTask = Task { [weak self] in
+                _ = await speech.speak(stream, language: language).outcome()
+                self?.isSpeaking = false
+            }
+        }
         turnTask = Task { [weak self] in
             var spoken = "", display = ""
             var steps: [StepItem] = []
+            defer { voiceOut?.finish() }
             for await e in await runtime.handle(AgentInput(said, source: source, live: live)) {
                 guard let self else { return }
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
+                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
@@ -189,6 +248,8 @@ final class VoiceCoordinator {
                 case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
                 case .done(let outcome):
                     let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
+                    if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(outSpoken) }
+                    voiceOut?.finish()
                     if !steps.isEmpty, outcome.status != .failed {
                         self.panel.model.state = .done(summary: outSpoken.isEmpty ? "Done." : outSpoken, steps: steps, undoLabel: nil, cost: nil)
                     } else if !outSpoken.isEmpty {
@@ -228,6 +289,7 @@ final class VoiceCoordinator {
 
     func cancelAll() {
         silenceTimer?.cancel()
+        stopSpeaking()
         turnTask?.cancel()
         Task { await runtime?.cancel() }
         stopFeeding()
@@ -325,6 +387,7 @@ final class VoiceCoordinator {
             let feeder = Task { for await f in await processor.frames(size: 1_600) { await wl.feed(f.samples) } }
             for await p in partials {
                 if let hit = spotter.spot(p.text) {
+                    if await MainActor.run(body: { self?.isSpeaking == true }) { continue }   // Omi's own voice
                     feeder.cancel()
                     await wl.stop()
                     await MainActor.run {

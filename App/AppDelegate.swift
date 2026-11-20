@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         print("POLISH \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(out ?? "(fallback)")"); fflush(stdout)
                     }
                 }
+                voice.settingsSnapshot = { prefsStore.snapshot }
                 voice.polishSettings = { (prefsStore.snapshot.dictationPolish, prefsStore.snapshot.dictationHindiScript) }
                 do {
                     if let bridge = self.bridge {
@@ -88,6 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if OnboardingWindowController.isComplete { voice.start() }
                 self.voice = voice
+                if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
+                }
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel.show(); voice.submitTyped(ask) }
                 }
