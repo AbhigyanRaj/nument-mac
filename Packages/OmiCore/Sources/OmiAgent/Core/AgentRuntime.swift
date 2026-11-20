@@ -353,7 +353,9 @@ public actor AgentRuntime {
         let notebook = await coreNotebookText()
         var packs = ToolRegistry.preselect(text: text, frontmostApp: run.input.live.frontmostApp).union(loadedPacks)
         // Small talk and general questions use the faster `chat` route for the whole turn (same tools, same context).
-        let job: Job = ChatRouting.isConversational(text, packs: packs, live: run.input.live) ? .chat : .agent
+        // Routing looks at the words only: the front app (Terminal, an editor) adds tools but doesn't make small talk a task.
+        let wordPacks = ToolRegistry.preselect(text: text, frontmostApp: nil).union(loadedPacks)
+        let job: Job = ChatRouting.isConversational(text, packs: wordPacks, live: run.input.live) ? .chat : .agent
         let systemPrompt = try deps.prompts.render(.system, ["owner_name": config.ownerName])
         let input = ContextInput(
             systemPrompt: systemPrompt, ownerName: config.ownerName, coreNotebook: notebook,

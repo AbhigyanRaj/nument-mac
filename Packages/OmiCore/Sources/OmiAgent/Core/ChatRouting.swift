@@ -10,9 +10,10 @@ public enum ChatRouting {
     public static func isConversational(_ text: String, packs: Set<ToolPack>, live: LiveContext) -> Bool {
         guard packs == [.core] else { return false }
         if let s = live.selection, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
-        if live.pageTitle != nil || live.pageURL != nil { return false }
         let words = Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
         guard !words.isEmpty else { return false }
+        // An open page only matters when the owner points at it ("this", "isko", "page").
+        if live.pageTitle != nil || live.pageURL != nil, !words.isDisjoint(with: deicticWords) { return false }
         return words.isDisjoint(with: actionWords) && words.isDisjoint(with: personalWords) && words.isDisjoint(with: closingWords)
     }
 
@@ -40,6 +41,7 @@ public enum ChatRouting {
         "लिखो", "पढ़ो", "याद",
     ]
 
+    static let deicticWords: Set<String> = ["this", "that", "it", "page", "here", "screen", "isko", "iska", "iski", "yeh", "ye", "yahan", "इसको", "इसका", "यह", "ये", "यहाँ"]
     /// Questions about the owner's own life need memory.search and the agent's judgement.
     static let personalWords: Set<String> = [
         "my", "mine", "our", "mera", "meri", "mere", "mujhe", "maine", "hamara", "hamari", "hamare",
