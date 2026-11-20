@@ -6,8 +6,8 @@ let v6: [SwiftSetting] = [.swiftLanguageMode(.v6)]
 func lib(_ name: String, _ deps: [Target.Dependency] = [], resources: [Resource]? = nil) -> Target {
     .target(name: name, dependencies: deps, resources: resources, swiftSettings: v6)
 }
-func tests(_ name: String, _ deps: [Target.Dependency] = []) -> Target {
-    .testTarget(name: "\(name)Tests", dependencies: [.byName(name: name)] + deps, swiftSettings: v6)
+func tests(_ name: String, _ deps: [Target.Dependency] = [], exclude: [String] = []) -> Target {
+    .testTarget(name: "\(name)Tests", dependencies: [.byName(name: name)] + deps, exclude: exclude, swiftSettings: v6)
 }
 
 let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiASR",
@@ -33,7 +33,7 @@ let package = Package(
         lib("OmiInput", ["OmiFoundation"]),
         lib("OmiAudio", ["OmiFoundation"]),
         lib("OmiVAD", ["OmiAudio"]),
-        lib("OmiWake", ["OmiAudio"]),
+        lib("OmiWake", ["OmiAudio"], resources: [.copy("Resources/WakeEmbedding.mlmodelc"), .copy("Resources/WakeHead.json"), .copy("Resources/WakeHead.bin")]),
         lib("OmiLLM", ["OmiFoundation", "OmiSecrets"]),
         // transcribe.cpp C API (vendored header + dlopen shim; the dylib comes from Scripts/build-qwen-asr.sh).
         .target(name: "CTranscribe"),
@@ -48,5 +48,5 @@ let package = Package(
         lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
         lib("OmiEvalKit", ["OmiAgent", "Yams"]),
-    ] + modules.map { tests($0) }
+    ] + modules.map { tests($0, exclude: $0 == "OmiWake" ? ["Fixtures"] : []) }
 )
