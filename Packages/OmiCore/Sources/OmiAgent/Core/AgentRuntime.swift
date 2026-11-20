@@ -419,7 +419,7 @@ public actor AgentRuntime {
     private func streamStep(_ request: LLMRequest, _ run: TurnRun) async throws -> LLMCompletion {
         var completion = LLMCompletion()
         var unmasker = mask.streamingUnmasker()
-        var splitter = ReplySplitter()
+        var splitter = ReplySplitter(spokenWordBudget: 20)
         var first = true
         func emitText(_ raw: String) {
             guard !raw.isEmpty else { return }

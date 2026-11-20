@@ -136,9 +136,16 @@ struct FakeMail: MailService {
     func inbox(query: String, max: Int) async throws -> [GmailClient.Message] {
         let q = query.lowercased()
         let unreadOnly = q.contains("is:unread")
-        let words = q.split(separator: " ").map(String.init).filter { !$0.contains(":") && !$0.hasPrefix("-") }
+        let tokens = q.split(separator: " ").map(String.init)
+        let words = tokens.filter { !$0.contains(":") && !$0.hasPrefix("-") }
+        func operand(_ op: String) -> [String] {
+            tokens.filter { $0.hasPrefix(op + ":") }.map { String($0.dropFirst(op.count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: "\"'()")) }
+        }
+        let from = operand("from"), subject = operand("subject")
         return world.inbox.filter { m in
             if unreadOnly && !m.unread { return false }
+            if !from.isEmpty && !from.contains(where: { m.from.lowercased().contains($0) }) { return false }
+            if !subject.isEmpty && !subject.contains(where: { m.subject.lowercased().contains($0) }) { return false }
             guard !words.isEmpty else { return true }
             let hay = (m.from + " " + m.subject + " " + m.snippet).lowercased()
             return words.contains { hay.contains($0.trimmingCharacters(in: CharacterSet(charactersIn: "\"'()"))) }
@@ -267,7 +274,8 @@ public enum DryRunTools {
             let words = s("query").lowercased().split(separator: " ").map(String.init).filter { !$0.isEmpty }
             let kind = args.string("kind")?.lowercased()
             let after = args.string("modified_after").flatMap { RelativeTime(now: world.now).parse($0) }
-            let found = world.files.filter { f in
+            let folders = world.projects.map { EvalWorld.File(name: $0.name, path: $0.path, kind: "folder", used: nil, content: "") }
+            let found = (world.files + folders).filter { f in
                 let hay = (f.name + " " + f.content).lowercased()
                 guard words.allSatisfy({ hay.contains($0) }) else { return false }
                 if let kind, let fk = f.kind {
@@ -353,7 +361,8 @@ public enum DryRunTools {
         let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
             .filter { $0.count > 2 && !stop.contains($0) }
         if words.isEmpty { return true }
-        return words.contains { w in hay.contains(w) || (w.count > 4 && hay.contains(String(w.prefix(w.count - 1)))) }
+        // Like full-text search with stemming: "preference" finds "prefers".
+        return words.contains { w in hay.contains(w) || (w.count >= 5 && hay.contains(String(w.prefix(5)))) }
     }
 
     static func iso(_ d: Date) -> String {

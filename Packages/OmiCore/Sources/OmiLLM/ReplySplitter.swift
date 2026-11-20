@@ -17,8 +17,16 @@ public struct ReplySplitter: Sendable {
     private var pendingWhitespace = ""
     public private(set) var spokenText = ""
     public private(set) var displayText = ""
+    /// Voice stays short even when the model forgets `⁂`: once the spoken part has this many words, the next
+    /// sentence end acts as the marker and the rest goes to the screen. nil = no limit.
+    public let spokenWordBudget: Int?
+    private var spokenWords = 0
+    private var inWord = false
+    private var afterTerminator = false
 
-    public init() {}
+    public init(spokenWordBudget: Int? = nil) {
+        self.spokenWordBudget = spokenWordBudget
+    }
 
     /// True once the marker has been seen.
     public var reachedDisplay: Bool { mode != .spoken }
@@ -33,12 +41,23 @@ public struct ReplySplitter: Sendable {
                     pendingWhitespace = ""
                     mode = .afterMarker
                 } else if ch.isWhitespace {
+                    inWord = false
+                    if afterTerminator, let budget = spokenWordBudget, spokenWords >= budget {
+                        pendingWhitespace = ""
+                        afterTerminator = false
+                        mode = .afterMarker
+                        continue
+                    }
+                    afterTerminator = false
                     // Hold back: it may be the newline before the marker. Leading whitespace is dropped.
                     if !(spokenText.isEmpty && spoken.isEmpty) { pendingWhitespace.append(ch) }
                 } else {
                     spoken += pendingWhitespace
                     pendingWhitespace = ""
                     spoken.append(ch)
+                    if (ch.isLetter || ch.isNumber) && !inWord { spokenWords += 1 }
+                    inWord = ch.isLetter || ch.isNumber || ch == "'" || ch == "\u{2019}"
+                    afterTerminator = ".?!।".contains(ch)
                 }
             case .afterMarker:
                 if ch.isWhitespace { continue }

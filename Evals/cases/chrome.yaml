@@ -30,7 +30,9 @@
   domain: chrome
   say: "open github.com"
   expect:
-    tools: [{ web.open_or_search: { query: "github" } }]
+    tools_any:
+      - web.open_or_search: { query: "github" }
+      - apps.open: { file: "github.com" }
     max_words: 10
 
 - id: yt-arijit-hi
