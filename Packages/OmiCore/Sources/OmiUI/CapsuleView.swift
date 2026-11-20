@@ -36,8 +36,6 @@ public struct CapsuleView: View {
         .background(Color(hex: 0x161618), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
         .clipShape(Capsule())
-        .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
-        .padding(16)
         .animation(.easeOut(duration: 0.15), value: model.phase)
     }
 

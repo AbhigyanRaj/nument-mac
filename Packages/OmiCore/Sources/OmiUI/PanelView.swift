@@ -107,9 +107,8 @@ public struct PanelView: View {
         .frame(width: OmiTheme.panelWidth)
         .background(OmiTheme.bg)
         .clipShape(RoundedRectangle(cornerRadius: OmiTheme.panelRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: OmiTheme.panelRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
-        .shadow(color: .black.opacity(0.55), radius: 40, y: 22)
-        .padding(30)  // room for the shadow inside the transparent window
+        .overlay(RoundedRectangle(cornerRadius: OmiTheme.panelRadius, style: .continuous).strokeBorder(OmiTheme.line2.opacity(0.6), lineWidth: 0.5))
+        // No SwiftUI shadow: the window draws a native shadow that follows the rounded shape (no clipped edges).
         .animation(OmiTheme.morphAnimation, value: model.state)
     }
 
@@ -139,7 +138,7 @@ public struct PanelView: View {
         case .listening:
             HStack(spacing: 6) { LevelBars(level: model.level); Text("Listening").font(OmiTheme.label(12.5)) }
                 .foregroundStyle(OmiTheme.tx2).padding(.horizontal, 11).frame(height: 26)
-                .background(.white.opacity(0.7), in: Capsule())
+                .background(OmiTheme.card.opacity(0.75), in: Capsule())
         case .thinking: Badge("Thinking…", tone: .gray)
         case .working: Badge("Working", tone: .indigo)
         case .confirm(let c): Badge(c.badge, tone: c.critical ? .red : .orange)
@@ -151,7 +150,7 @@ public struct PanelView: View {
         case .idle, .answer:
             HStack(spacing: 6) { Circle().fill(OmiTheme.success).frame(width: 7, height: 7); Text(model.quietMode ? "Quiet" : "Ready") }
                 .font(OmiTheme.label(12.5)).foregroundStyle(OmiTheme.tx2)
-                .padding(.horizontal, 11).frame(height: 26).background(.white.opacity(0.7), in: Capsule())
+                .padding(.horizontal, 11).frame(height: 26).background(OmiTheme.card.opacity(0.75), in: Capsule())
         }
     }
 

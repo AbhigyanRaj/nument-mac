@@ -14,7 +14,7 @@ final class OmiPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = false
+        hasShadow = true
         isMovable = false
     }
     override var canBecomeKey: Bool { true }
@@ -28,7 +28,7 @@ final class PanelController {
     private weak var statusButton: NSStatusBarButton?
     private var hosting: NSHostingView<PanelView>?
     /// Transparent margin around the visible panel (room for the SwiftUI shadow).
-    private let inset: CGFloat = 30
+    private let inset: CGFloat = 0
 
     init(statusButton: NSStatusBarButton?) {
         self.statusButton = statusButton
@@ -77,5 +77,6 @@ final class PanelController {
         let x = vf.maxX - size.width + inset - 12          // 12 pt from the right edge (visible panel)
         let y = vf.maxY - size.height + inset - 8           // 8 pt below the menu bar
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        panel.invalidateShadow()
     }
 }

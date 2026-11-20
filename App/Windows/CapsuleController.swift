@@ -17,7 +17,7 @@ final class CapsuleController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = false
+        panel.hasShadow = true
         host = NSHostingView(rootView: CapsuleView(model: model))
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
@@ -36,6 +36,7 @@ final class CapsuleController {
         }
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
+        panel.invalidateShadow()
     }
 
     func hide(after delay: TimeInterval = 0) {
