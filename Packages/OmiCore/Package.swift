@@ -41,7 +41,7 @@ let package = Package(
         lib("OmiAX", ["OmiFoundation"]),
         lib("OmiBridge", ["OmiFoundation"]),
         lib("OmiTools", ["OmiAX", "OmiStore", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiLLM", "OmiInput"]),
-        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMemory", "OmiPrivacy", "OmiResolve", "Yams"]),
+        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
         lib("OmiEvalKit", ["OmiAgent", "Yams"]),
     ] + modules.map { tests($0) }

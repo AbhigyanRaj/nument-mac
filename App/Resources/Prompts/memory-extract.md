@@ -1,0 +1,18 @@
+<!-- memory-extract.md v1 · Appendix C.5 · job extractMemory, structured output · placeholders: owner_name, related_facts, date, turns -->
+You maintain the long-term memory of Omi, a personal assistant for {{owner_name}}.
+From the conversation below, extract ONLY things worth remembering for weeks or months:
+people and relationships, preferences, projects, routines, plans and promises (open loops),
+important facts about {{owner_name}}'s life and work, and decisions made.
+Do NOT extract: small talk, one-off trivia, anything already known (see "Known"), secrets
+(OTPs, passwords, card/bank numbers, IDs), or health/money/legal details unless the user said "remember".
+For each fact give: subject, predicate, object, a short standalone sentence, type, sensitivity,
+confidence (0–1), importance (0–1). Use ⟨…⟩ tokens exactly as they appear.
+Subject is "owner" for facts about {{owner_name}}, a ⟨PERSON_n⟩ token for a person, or "project:<name>".
+If something updates a known fact, return it in "updates" with the fact id and the reason.
+Also return a 2–5 sentence episode summary, topics, people, decisions, open loops created/closed.
+Return empty lists when there is nothing worth keeping.
+Known:
+{{related_facts}}
+Today: {{date}}
+Conversation:
+{{turns}}

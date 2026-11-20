@@ -1,0 +1,158 @@
+import Foundation
+import OmiLLM
+import OmiTools
+
+/// System controls (Step 16.2).
+enum SystemPack {
+    static let all: [ToolDefinition] = [setVolume, changeVolume, mute, battery, screenshot, darkMode, sleepDisplay, now]
+
+    static let setVolume = ToolDefinition(
+        name: "system.set_volume", description: "Set the Mac's output volume (0–100).",
+        schema: .object([.init("level", .integer(minimum: 0, maximum: 100))]), risk: .reversible, timeout: .seconds(5),
+        pack: .system
+    ) { args, _ in
+        guard let level = args.int("level") else { throw ToolError.badArguments("level") }
+        return SystemTools.setVolume(level)
+    }
+
+    static let changeVolume = ToolDefinition(
+        name: "system.change_volume", description: "Turn the volume up or down by a step (e.g. 10 or -10).",
+        schema: .object([.init("delta", .integer(minimum: -100, maximum: 100))]), risk: .reversible, timeout: .seconds(5),
+        pack: .system
+    ) { args, _ in
+        guard let delta = args.int("delta") else { throw ToolError.badArguments("delta") }
+        return SystemTools.changeVolume(by: delta)
+    }
+
+    static let mute = ToolDefinition(
+        name: "system.mute", description: "Mute or unmute the Mac's sound.",
+        schema: .object([.init("on", .boolean(description: "true = mute"))]), risk: .reversible, timeout: .seconds(5),
+        pack: .system
+    ) { args, _ in
+        let on = args.bool("on") ?? true
+        return SystemTools.setMuted(on) ? .ok(on ? "Muted." : "Unmuted.") : .fail("Couldn't change mute.")
+    }
+
+    static let battery = ToolDefinition(
+        name: "system.battery", description: "Battery level and charging state.", schema: .object([]), risk: .safe,
+        timeout: .seconds(3), pack: .system
+    ) { _, _ in SystemTools.battery() }
+
+    static let screenshot = ToolDefinition(
+        name: "system.screenshot", description: "Take a screenshot (saved to Desktop/Screenshots).",
+        schema: .object([.init("mode", .string(enumValues: ["full", "window", "selection"]), required: false)]),
+        risk: .reversible, timeout: .seconds(60), pack: .system
+    ) { args, _ in
+        let mode = args.string("mode") ?? args.string("area") ?? "full"
+        return SystemTools.screenshot(mode: mode)
+    }
+
+    static let darkMode = ToolDefinition(
+        name: "system.dark_mode", description: "Turn dark mode on or off.",
+        schema: .object([.init("on", .boolean(description: "true = dark"))]), risk: .reversible, timeout: .seconds(8),
+        pack: .system
+    ) { args, _ in
+        await SystemTools.setDarkMode(args.bool("on") ?? true)
+    }
+
+    static let sleepDisplay = ToolDefinition(
+        name: "system.sleep_display", description: "Turn the display off now.", schema: .object([]), risk: .safe,
+        timeout: .seconds(5), pack: .system, sideEffects: true
+    ) { _, _ in SystemTools.sleepDisplay() }
+
+    /// Rules-only ("what time is it"): the model already has the time in "Now".
+    static let now = ToolDefinition(
+        name: "system.now", description: "Current time or date.",
+        schema: .object([.init("what", .string(enumValues: ["time", "date"]), required: false)]), risk: .safe,
+        timeout: .seconds(1), pack: .hidden
+    ) { args, ctx in
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_IN")
+        f.timeZone = TimeZone(identifier: "Asia/Kolkata")
+        if args.string("what") == "date" {
+            f.dateFormat = "EEEE, d MMMM"
+            return .ok("It's \(f.string(from: ctx.clock.now)).")
+        }
+        f.dateFormat = "h:mm a"
+        return .ok("It's \(f.string(from: ctx.clock.now)).")
+    }
+}
+
+/// Apps and windows (Step 16.3). `apps.open` is core.
+enum AppsPack {
+    static let all: [ToolDefinition] = [open, quit, hide, arrange]
+
+    static let open = ToolDefinition(
+        name: "apps.open", description: "Open (or switch to) an app, optionally with a file.",
+        schema: .object([
+            .init("app", .string(description: "App name as the owner said it, or a bundle ID")),
+            .init("file", .string(description: "Absolute path of a file to open with it"), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(10), pack: .core, sideEffects: true
+    ) { args, ctx in
+        let query = try ToolKit.required(args, "app")
+        switch await ToolKit.bundleID(for: query, ctx) {
+        case .failure(let f): return f.result
+        case .success(let app):
+            let file = args.string("file").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            var result = await AppTools.open(bundleID: app.id, file: file)
+            if result.ok { result.summary = "Opened \(app.name)." }
+            return result
+        }
+    }
+
+    static let quit = ToolDefinition(
+        name: "apps.quit", description: "Quit an app. force = force quit (asks first).",
+        schema: .object([.init("app", .string()), .init("force", .boolean(), required: false)]), risk: .reversible,
+        timeout: .seconds(5), pack: .apps,
+        dynamicRisk: { args in args.bool("force") == true ? DynamicRisk(.risky, reason: "Force quit loses unsaved work") : nil },
+        preview: { args in
+            PreviewText(
+                title: "Force quit \(args.string("app") ?? "app")", spoken: "Force quit \(args.string("app") ?? "it")?",
+                spokenHinglish: "\(args.string("app") ?? "Isko") force quit kar doon?")
+        }
+    ) { args, ctx in
+        let query = try ToolKit.required(args, "app")
+        switch await ToolKit.bundleID(for: query, ctx) {
+        case .failure(let f): return f.result
+        case .success(let app):
+            let force = args.bool("force") ?? false
+            var result = await AppTools.quit(bundleID: app.id, force: force)
+            if result.ok, result.summary != "It wasn't running." { result.summary = "Closed \(app.name)." }
+            return result
+        }
+    }
+
+    static let hide = ToolDefinition(
+        name: "apps.hide", description: "Hide an app's windows.", schema: .object([.init("app", .string())]), risk: .safe,
+        timeout: .seconds(5), pack: .apps, sideEffects: true
+    ) { args, ctx in
+        let query = try ToolKit.required(args, "app")
+        switch await ToolKit.bundleID(for: query, ctx) {
+        case .failure(let f): return f.result
+        case .success(let app): return await AppTools.hide(bundleID: app.id)
+        }
+    }
+
+    static let arrange = ToolDefinition(
+        name: "windows.arrange", description: "Move/resize an app's front window (frontmost app if none given).",
+        schema: .object([
+            .init("app", .string(), required: false),
+            .init("layout", .string(enumValues: AppTools.Layout.allCases.map(\.rawValue))),
+        ]),
+        risk: .reversible, timeout: .seconds(5), pack: .apps
+    ) { args, ctx in
+        guard let layout = args.string("layout").flatMap(AppTools.Layout.init(rawValue:)) else {
+            throw ToolError.badArguments("layout")
+        }
+        var bundle: String?
+        if let query = args.string("app") {
+            switch await ToolKit.bundleID(for: query, ctx) {
+            case .failure(let f): return f.result
+            case .success(let app): bundle = app.id
+            }
+        }
+        let target = bundle
+        return await AppTools.arrange(bundleID: target, layout: layout)
+    }
+}
