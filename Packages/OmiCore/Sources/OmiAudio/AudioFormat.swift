@@ -13,7 +13,7 @@ public enum AudioFormat {
     /// Level-meter block (20 ms).
     public static let levelBlockSize = 320
     /// Ring-buffer capacity (30 s).
-    public static let ringCapacitySeconds = 30
+    public static let ringCapacitySeconds = 120
     /// Earcons are synthesized and played at 48 kHz mono.
     public static let earconSampleRate: Double = 48_000
 

@@ -758,7 +758,10 @@ final class VoiceCoordinator {
             let prefs = self.polishSettings()
             let style = DictationStyle.forApp(bundleID: self.dictationTarget)
             let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
-            let q = apple.isEmpty ? nil : await self.qwenTranscript(deadline: .milliseconds(2_500))
+            // Qwen takes ~0.1 s per second of audio on M1: allow for long dictations (cap 8 s), else Apple's text.
+            let seconds = Double(self.engine.ring.endIndex - self.captureStart) / 16_000
+            let budget = min(8.0, max(2.5, seconds * 0.11))
+            let q = apple.isEmpty ? nil : await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)))
             var text: String
             if let q, q.language == .english || prefs.script != .roman {
                 // Qwen's words; Devanagari kept when the owner wants it.
