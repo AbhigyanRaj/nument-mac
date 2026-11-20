@@ -565,12 +565,12 @@ final class VoiceCoordinator {
         prepareAudio()
         guard let setup = speechSetup else { return }
         let name = settingsSnapshot().ownerName.split(separator: " ").first.map(String.init) ?? ""
-        let line = hinglish ? "Haan \(name), main Omi. Bolo, kya karna hai?" : "Hi \(name), it's Omi. This is how I'll sound."
+        let line = hinglish ? VoiceCatalog.hindiPreviewLine : "Hi \(name), it's Omi. This is how I'll sound."
         stopSpeaking()
         Task {
             let speech = await setup.value
             await speech.stop(fadeMs: 30)
-            _ = await speech.speak(line, language: hinglish ? .hinglish : .english, voice: id.isEmpty ? nil : VoiceID(id)).outcome()
+            _ = await speech.speak(line, language: hinglish ? .hindi : .english, voice: id.isEmpty ? nil : VoiceID(id)).outcome()
         }
     }
 
