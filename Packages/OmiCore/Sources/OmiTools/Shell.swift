@@ -1,0 +1,258 @@
+import Darwin
+import Foundation
+import OmiBridge
+import OmiFoundation
+
+// MARK: - Command risk (Step 17.2)
+
+public enum CommandClass: Int, Sendable, Comparable {
+    case readOnly = 0, write, critical, refused
+    public static func < (a: CommandClass, b: CommandClass) -> Bool { a.rawValue < b.rawValue }
+    public var risk: RiskLevel? {
+        switch self { case .readOnly: .safe; case .write: .risky; case .critical: .critical; case .refused: nil }
+    }
+}
+
+public enum CommandRisk {
+    static let readOnly: Set<String> = ["ls", "pwd", "cat", "head", "tail", "wc", "rg", "grep", "egrep", "which", "whoami", "date",
+                                        "df", "du", "ps", "uptime", "echo", "printf", "file", "stat", "tree", "less", "more", "env",
+                                        "node", "bun", "python3", "uname", "sw_vers", "lsof", "top", "diff", "sort", "uniq", "cut", "jq"]
+    static let gitRead: Set<String> = ["status", "log", "diff", "show", "branch", "remote", "rev-parse", "blame", "shortlog", "describe", "ls-files"]
+    static let pkgManagers: Set<String> = ["npm", "pnpm", "yarn", "bun", "bunx", "npx", "pip", "pip3", "brew", "cargo", "go", "swift", "make"]
+
+    /// Classifies a full command line (pipes, &&, ;, subshells). Overall = max over parts.
+    public static func classify(_ line: String) -> CommandClass {
+        let lower = line.lowercased()
+        // Hard refusals first (match on the raw text).
+        let refusePatterns = [#"rm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)[a-z]*\s+(/|~|\$home)(\s|/?$)"#, #":\(\)\s*\{\s*:\|:&\s*\}"#,
+                              #"\bmkfs\b"#, #"\bdd\b[^\n]*\bof=/dev/"#, #"chmod\s+-r\s+777\s+/(\s|$)"#,
+                              #"(curl|wget)[^|]*\|\s*(sudo\s+)?(sh|bash|zsh)\b"#]
+        for p in refusePatterns where lower.range(of: p, options: .regularExpression) != nil { return .refused }
+
+        var worst = CommandClass.readOnly
+        for part in split(line) {
+            worst = max(worst, classifySimple(part))
+            if worst == .refused { break }
+        }
+        // Output redirection to a file is a write.
+        if line.range(of: #"(^|[^>&2])>>?\s*[^&\s]"#, options: .regularExpression) != nil { worst = max(worst, .write) }
+        return worst
+    }
+
+    static func classifySimple(_ tokens: [String]) -> CommandClass {
+        guard var cmd = tokens.first else { return .readOnly }
+        var args = Array(tokens.dropFirst())
+        // Strip env assignments and `command`/`time` prefixes.
+        while cmd.contains("=") || ["command", "time", "nohup"].contains(cmd), let next = args.first { cmd = next; args.removeFirst() }
+        let base = (cmd as NSString).lastPathComponent
+        switch base {
+        case "sudo", "su", "doas": return .critical
+        case "launchctl", "diskutil", "csrutil", "nvram", "systemsetup", "spctl": return .critical
+        case "defaults": return args.first == "read" ? .readOnly : (args.contains { $0.hasPrefix("/Library") || $0 == "-globalDomain" } ? .critical : .write)
+        case "git":
+            let sub = args.first { !$0.hasPrefix("-") } ?? ""
+            if sub == "push" && args.contains(where: { $0 == "--force" || $0 == "-f" || $0.hasPrefix("--force") }) { return .critical }
+            if sub == "branch" && args.contains(where: { ["-d", "-D", "-m", "-M", "--delete"].contains($0) }) { return .write }
+            return gitRead.contains(sub) ? .readOnly : .write
+        case "find": return args.contains(where: { ["-delete", "-exec", "-execdir", "-ok"].contains($0) }) ? .write : .readOnly
+        case "curl":
+            let mutating = args.enumerated().contains { i, a in
+                (a == "-X" || a == "--request") && i + 1 < args.count && args[i + 1].uppercased() != "GET"
+                    || a == "-d" || a.hasPrefix("--data") || a == "-F" || a == "--form" || a == "-T" || a == "-o" || a == "-O"
+            }
+            return mutating ? .write : .readOnly
+        case "node", "bun", "python3", "python":
+            // Bare `node -v` style checks are read-only; running scripts is a write.
+            return args.allSatisfy { $0.hasPrefix("-") } && !args.isEmpty && args.allSatisfy { ["-v", "--version", "-V"].contains($0) } ? .readOnly
+                : (pkgManagers.contains(base) && ["test", "--version", "-v"].contains(args.first ?? "") ? .readOnly : .write)
+        case "npm", "pnpm", "yarn":
+            let sub = args.first ?? ""
+            return ["--version", "-v", "ls", "list", "outdated", "view", "why"].contains(sub) ? .readOnly : .write
+        case "rm", "rmdir", "mv", "cp", "touch", "mkdir", "chmod", "chown", "ln", "kill", "killall", "pkill", "ssh", "scp", "rsync",
+             "tee", "truncate", "open", "osascript", "shutdown", "reboot":
+            return .write
+        default:
+            return readOnly.contains(base) ? .readOnly : .write   // unknown → ask
+        }
+    }
+
+    /// Splits on |, ||, &&, ;, newlines, $( ) and backticks; tokenizes with quote handling.
+    static func split(_ line: String) -> [[String]] {
+        var parts: [[String]] = []
+        var cur: [String] = []
+        var tok = ""
+        var quote: Character?
+        var i = line.startIndex
+        func endToken() { if !tok.isEmpty { cur.append(tok); tok = "" } }
+        func endPart() { endToken(); if !cur.isEmpty { parts.append(cur); cur = [] } }
+        while i < line.endIndex {
+            let c = line[i]
+            if let q = quote {
+                if c == q { quote = nil } else if c == "\\" && q == "\"", line.index(after: i) < line.endIndex { i = line.index(after: i); tok.append(line[i]) } else { tok.append(c) }
+            } else if c == "'" || c == "\"" { quote = c }
+            else if c == "\\" && line.index(after: i) < line.endIndex { i = line.index(after: i); tok.append(line[i]) }
+            else if c == " " || c == "\t" { endToken() }
+            else if "|;&\n`()".contains(c) { endPart() }
+            else if c == "$" && line.index(after: i) < line.endIndex && line[line.index(after: i)] == "(" { endPart() }
+            else { tok.append(c) }
+            i = line.index(after: i)
+        }
+        endPart()
+        return parts
+    }
+}
+
+// MARK: - Runner
+
+public struct ShellOutput: Sendable, Equatable {
+    public var exitCode: Int32
+    public var stdout: String
+    public var stderr: String
+    public var timedOut: Bool
+    public var durationMs: Int
+}
+
+public enum ShellRunner {
+    /// The owner's login-shell environment (PATH from Homebrew, Bun, nvm…), captured once.
+    public static func loginEnvironment() -> [String: String] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-lic", "env -0"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return ProcessInfo.processInfo.environment }
+        let deadline = Date().addingTimeInterval(3)
+        while p.isRunning && Date() < deadline { usleep(20_000) }
+        if p.isRunning { p.terminate(); return ProcessInfo.processInfo.environment }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        var env: [String: String] = [:]
+        for entry in data.split(separator: 0) {
+            guard let s = String(data: Data(entry), encoding: .utf8), let eq = s.firstIndex(of: "=") else { continue }
+            env[String(s[..<eq])] = String(s[s.index(after: eq)...])
+        }
+        return env.isEmpty ? ProcessInfo.processInfo.environment : env
+    }
+
+    /// Runs `/bin/zsh -c command` in its own process group; kills the group on timeout/cancel. Output is capped.
+    public static func run(_ command: String, cwd: String? = nil, env: [String: String]? = nil,
+                           timeout: Duration = .seconds(60), maxBytes: Int = 200_000) async -> ShellOutput {
+        let start = Date()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-c", command]
+        if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: (cwd as NSString).expandingTildeInPath) }
+        if let env { p.environment = env }
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch {
+            return ShellOutput(exitCode: -1, stdout: "", stderr: error.localizedDescription, timedOut: false, durationMs: 0)
+        }
+        let pid = p.processIdentifier
+        setpgid(pid, pid)
+        let outBuf = CappedBuffer(max: maxBytes), errBuf = CappedBuffer(max: maxBytes / 4)
+        out.fileHandleForReading.readabilityHandler = { h in outBuf.append(h.availableData) }
+        err.fileHandleForReading.readabilityHandler = { h in errBuf.append(h.availableData) }
+
+        var timedOut = false
+        let deadline = start.addingTimeInterval(timeout.timeInterval)
+        while p.isRunning {
+            if Task.isCancelled || Date() > deadline {
+                timedOut = !Task.isCancelled
+                kill(-pid, SIGTERM)
+                try? await Task.sleep(for: .seconds(2))
+                if p.isRunning { kill(-pid, SIGKILL) }
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        p.waitUntilExit()
+        out.fileHandleForReading.readabilityHandler = nil
+        err.fileHandleForReading.readabilityHandler = nil
+        outBuf.append(out.fileHandleForReading.readDataToEndOfFile())
+        errBuf.append(err.fileHandleForReading.readDataToEndOfFile())
+        return ShellOutput(exitCode: p.terminationStatus, stdout: outBuf.text, stderr: errBuf.text, timedOut: timedOut,
+                           durationMs: Int(Date().timeIntervalSince(start) * 1000))
+    }
+
+    /// Keeps the first 20% and last 80% of output when it overflows; strips ANSI escapes.
+    final class CappedBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var head = Data(), tail = Data()
+        private var total = 0
+        let max: Int
+        init(max: Int) { self.max = max }
+        func append(_ d: Data) {
+            guard !d.isEmpty else { return }
+            lock.lock(); defer { lock.unlock() }
+            total += d.count
+            let headCap = max / 5
+            if head.count < headCap { let take = min(headCap - head.count, d.count); head.append(d.prefix(take)); tail.append(d.dropFirst(take)) }
+            else { tail.append(d) }
+            if tail.count > max - headCap { tail = tail.suffix(max - headCap) }
+        }
+        var text: String {
+            lock.lock(); defer { lock.unlock() }
+            let truncated = total > head.count + tail.count
+            let s = String(decoding: head, as: UTF8.self) + (truncated ? "\n…(output truncated)…\n" : "") + String(decoding: tail, as: UTF8.self)
+            return s.replacingOccurrences(of: #"\u{1B}\[[0-9;?]*[ -/]*[@-~]"#, with: "", options: .regularExpression)
+        }
+    }
+}
+
+// MARK: - Claude Code stream-json (Step 17.6)
+
+public enum ClaudeCodeEvent: Sendable, Equatable {
+    case started(sessionID: String?)
+    case step(String)              // "Reading auth.ts", "Editing auth.ts", "Running tests"
+    case text(String)
+    case finished(summary: String, isError: Bool, costUSD: Double?, durationMs: Int?)
+}
+
+public enum ClaudeCodeStream {
+    /// Parses one line of `claude -p --output-format stream-json --verbose`.
+    public static func parse(_ line: String) -> [ClaudeCodeEvent] {
+        guard let data = line.data(using: .utf8), let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return [] }
+        switch json["type"]?.stringValue {
+        case "system": return json["subtype"]?.stringValue == "init" ? [.started(sessionID: json["session_id"]?.stringValue)] : []
+        case "assistant":
+            return (json["message"]?["content"]?.arrayValue ?? []).compactMap { c in
+                switch c["type"]?.stringValue {
+                case "text": return c["text"]?.stringValue.map { .text($0) }
+                case "tool_use": return .step(describe(tool: c["name"]?.stringValue ?? "", input: c["input"] ?? .null))
+                default: return nil
+                }
+            }
+        case "result":
+            return [.finished(summary: json["result"]?.stringValue ?? "", isError: json["is_error"]?.boolValue ?? false,
+                              costUSD: json["total_cost_usd"]?.doubleValue, durationMs: json["duration_ms"]?.intValue)]
+        default: return []
+        }
+    }
+
+    static func describe(tool: String, input: JSONValue) -> String {
+        let file = (input["file_path"]?.stringValue ?? input["path"]?.stringValue).map { ($0 as NSString).lastPathComponent }
+        switch tool {
+        case "Read": return "Reading \(file ?? "a file")"
+        case "Edit", "MultiEdit": return "Editing \(file ?? "a file")"
+        case "Write": return "Writing \(file ?? "a file")"
+        case "Grep", "Glob": return "Searching the code"
+        case "Bash":
+            let cmd = input["command"]?.stringValue ?? ""
+            return cmd.contains("test") ? "Running tests" : "Running \(String(cmd.prefix(40)))"
+        case "TodoWrite": return "Planning"
+        default: return tool
+        }
+    }
+
+    /// Arguments for a safe headless run (verified flags: Step 0.5).
+    public static func arguments(task: String, maxTurns: Int = 40) -> [String] {
+        ["-p", task, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
+         "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash(npm test:*)", "Bash(npm run test:*)",
+         "Bash(npm run lint:*)", "Bash(bun test:*)", "Bash(git diff:*)", "Bash(git status:*)",
+         "--disallowedTools", "Bash(git push:*)", "Bash(git commit:*)", "Bash(rm:*)",
+         "--max-turns", String(maxTurns)]
+    }
+}
