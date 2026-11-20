@@ -1,4 +1,5 @@
 import AppKit
+import OmiAX
 import OmiBridge
 import OmiFoundation
 import OmiInput
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let menu = NSMenu()
             menu.addItem(withTitle: "Talk to Omi  (tap ⌃)", action: #selector(talk), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+            menu.addItem(withTitle: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem?.menu = menu
@@ -77,6 +79,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func talk() { showListening() }
     @objc private func openSettings() { settingsWindow.show() }
+
+    /// Writes accessibility maps of the owner's main apps (values truncated to 20 chars) for building tools (Step 2.9).
+    @objc private func dumpAXMaps() {
+        guard AXIsProcessTrusted() else { onboarding.show(); return }
+        let apps = ["net.whatsapp.WhatsApp": "whatsapp", "com.google.Chrome": "chrome", "com.spotify.client": "spotify",
+                    "com.apple.Terminal": "terminal", "com.apple.Preview": "preview", "com.apple.Notes": "notes"]
+        let dir = AppPaths.standard.debug.appendingPathComponent("ax-maps", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var saved: [String] = []
+        for app in NSWorkspace.shared.runningApplications {
+            guard let id = app.bundleIdentifier else { continue }
+            let name = apps[id] ?? (app.localizedName?.lowercased() == "devin" ? "devin" : nil)
+            guard let name else { continue }
+            let text = AXDump.dump(AXNode.app(pid: app.processIdentifier))
+            try? text.write(to: dir.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+            saved.append(name)
+        }
+        Log.app.info("saved AX maps: \(saved.joined(separator: ","), privacy: .public)")
+        NSWorkspace.shared.activateFileViewerSelecting([dir])
+    }
 
     // MARK: gestures (Control tap = Omi, double tap = dictation)
 
