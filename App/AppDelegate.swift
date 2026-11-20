@@ -333,6 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "confirm": panel.model.state = .confirm(ConfirmInfo(badge: "Send email · needs OK", question: "Send this reply to Rahul?",
             fields: [("To", "Rahul Mehta"), ("Subject", "Re: Q4 invoices")], bodyText: "Hi Rahul, attaching last week’s four invoices (10–16 Nov). Let me know if finance needs anything else before Monday.", attachment: "4 invoices · 1.2 MB"))
         case "done": panel.model.state = .done(summary: "Sent to Rahul, with 4 invoices attached.", steps: [StepItem("Found 4 invoices", .done, ms: "120 ms"), StepItem("Sent, and checked it’s in Sent", .done, ms: "210 ms")], undoLabel: "Undo · 9 s", cost: "₹0.04")
+        case "answer": panel.model.state = .answer(said: "how are you?", reply: "Pretty good, thanks! Quiet afternoon on my side. How's yours going?", details: nil); panel.model.followUp = true; panel.model.level = 0.3
+        case "problem": panel.model.state = .problem(title: "I can't reach the AI right now. Check your internet and try again.", detail: "", options: ["Try again"])
         case "choice": panel.model.state = .choice(question: "Which Rahul?", options: [ChoiceOption("Rahul Mehta", detail: "WhatsApp · chatted yesterday"), ChoiceOption("Rahul (Office)", detail: "Work email")])
         default: panel.model.state = .idle(greeting: greeting(), recent: [RecentItem(glyph: "✉︎", text: "Emailed Q4 invoices to Rahul", time: "11:48"), RecentItem(glyph: "⌘", text: "Started dev mode for nument", time: "10:02")], suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"], openLoops: ["Rahul, invoices, due Monday"])
         }

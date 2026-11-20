@@ -145,7 +145,8 @@ public struct PanelView: View {
         case .working: Badge("Working", tone: .indigo)
         case .confirm(let c): Badge(c.badge, tone: c.critical ? .red : .orange)
         case .done: Badge("Done", tone: .green)
-        case .problem, .choice: Badge("Needs a choice", tone: .yellow)
+        case .problem: Badge("Didn't work", tone: .yellow)
+        case .choice: Badge("Needs a choice", tone: .yellow)
         case .unsupported: Badge("Not yet", tone: .gray)
         case .permission: Badge("Permission needed", tone: .yellow)
         case .offline: Badge("Offline", tone: .gray)
@@ -238,7 +239,7 @@ public struct PanelView: View {
                 }.padding(16)
             }
         case .problem(_, let detail, _):
-            card { Text(detail).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx3).padding(14) }
+            if !detail.isEmpty { card { Text(detail).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx3).padding(14) } }
         case .choice(_, let options):
             card {
                 ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
