@@ -149,6 +149,10 @@ final class TapProcessor: @unchecked Sendable {
 
     let earconNode = AVAudioPlayerNode()
     let speechNode = AVAudioPlayerNode()
+    /// Speaking speed without pitch change (Settings → Speaking speed), for every voice engine.
+    let speechSpeed = AVAudioUnitTimePitch()
+    /// 0.5…2.0; 1 = the voice's natural pace.
+    public var speechRate: Float = 1 { didSet { speechSpeed.rate = min(max(speechRate, 0.5), 2) } }
 
     private var engine: AVAudioEngine?
     /// Idle-mode capture (voice processing off).
@@ -331,8 +335,12 @@ final class TapProcessor: @unchecked Sendable {
 
         engine.attach(earconNode)
         engine.attach(speechNode)
+        engine.attach(speechSpeed)
+        speechSpeed.rate = min(max(speechRate, 0.5), 2)
+        speechSpeed.overlap = 12   // smoother voice at small speed-ups
         engine.connect(earconNode, to: engine.mainMixerNode, format: earconFormat)
-        engine.connect(speechNode, to: engine.mainMixerNode, format: speechFormat)
+        engine.connect(speechNode, to: speechSpeed, format: speechFormat)
+        engine.connect(speechSpeed, to: engine.mainMixerNode, format: speechFormat)
         engine.prepare()
         do {
             try engine.start()
@@ -343,6 +351,7 @@ final class TapProcessor: @unchecked Sendable {
             }
             engine.detach(earconNode)
             engine.detach(speechNode)
+            engine.detach(speechSpeed)
             throw OmiError(.micUnavailable, underlying: error, context: ["stage": "start"])
         }
         do {
@@ -351,6 +360,7 @@ final class TapProcessor: @unchecked Sendable {
             engine.stop()
             engine.detach(earconNode)
             engine.detach(speechNode)
+            engine.detach(speechSpeed)
             throw error
         }
 
@@ -383,6 +393,7 @@ final class TapProcessor: @unchecked Sendable {
         }
         if earconNode.engine === engine { engine.detach(earconNode) }
         if speechNode.engine === engine { engine.detach(speechNode) }
+        if speechSpeed.engine === engine { engine.detach(speechSpeed) }
         self.engine = nil
         usesEngineInput = false
         inputFormat = nil

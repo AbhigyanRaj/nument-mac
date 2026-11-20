@@ -125,6 +125,8 @@ final class VoiceCoordinator {
             let player = await SpeechPlayer(engine: engine)
             let debugMute = ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1"
             if debugMute { Task { @AudioActor in player.volume = 0 } }
+            let rate = Float(settings.voiceRate)
+            Task { @AudioActor in engine.speechRate = rate }
             let tts = RoutedSpeechEngine()
             let queue = SpeechQueue(engine: tts, output: await SpeechPlayerOutput(player: player),
                                     configuration: Self.speechConfiguration(settings))
@@ -138,6 +140,7 @@ final class VoiceCoordinator {
     /// Settings → queue config. Phonon Juniper is the default for English and Roman Hinglish when installed.
     static func speechConfiguration(_ s: SettingsSnapshot) -> SpeechQueueConfiguration {
         var c = SpeechQueueConfiguration(settings: s)
+        c.rate = 1   // speed is applied in the audio graph (pitch-preserving) for every engine
         // Robotic legacy Apple voices (Eloquence/MacinTalk) picked before the voice library existed: use the default.
         let robotic = { (v: VoiceID?) in v.map { $0.rawValue.lowercased().contains("eloquence") || $0.rawValue.contains("com.apple.speech.synthesis.voice.") } ?? false }
         if robotic(c.englishVoice) { c.englishVoice = nil }
@@ -357,6 +360,8 @@ final class VoiceCoordinator {
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
         if let speech { let c = Self.speechConfiguration(snapshot); Task { await speech.update(configuration: c) } }
+        let rate = Float(snapshot.voiceRate)
+        Task { @AudioActor [engine] in engine.speechRate = rate }
         let wake = snapshot.wakeHeyEnabled || snapshot.wakePlainEnabled
         if wake != wakeEnabled {
             wakeEnabled = wake
