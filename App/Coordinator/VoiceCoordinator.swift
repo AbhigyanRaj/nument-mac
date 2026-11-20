@@ -65,12 +65,15 @@ final class VoiceCoordinator {
     var inCall: () -> Bool = { false }
     /// Only the owner wakes Omi and drives follow-ups (Voice ID; fail-open when not enrolled or off).
     var voiceID: VoiceIDService?
+    /// Trained "Omi"/"Hey Omi" detector (runs alongside the transcript spotter; either one wakes Omi).
+    private lazy var wakeModel: WakeWordModel? = try? WakeWordModel()
+    private var modelWakeTask: Task<Void, Never>?
     /// "That was wrong" / "report a problem": save a report for the tester.
     var onReport: ((String) -> Void)?
     private var speakTask: Task<Void, Never>?
     private(set) var isSpeaking = false
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
-    var replyStyle: () -> ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
+    var replyStyle: () -> OmiFoundation.ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
     var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
     var hints: [String] = ["Omi", "Hey Omi", "WhatsApp", "Spotify", "Chrome", "nument", "Devin", "Gmail"]
 
@@ -468,7 +471,7 @@ final class VoiceCoordinator {
             if !caughtUp { _ = await withDeadline(.milliseconds(200)) { await live.finish(); return true } }
             await Task.yield(); await Task.yield()
             guard let self else { return }
-            let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
+            var said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
             self.stopFeeding()
             if ProblemReporter.isReportPhrase(said) {
                 self.mode = .idle
@@ -476,6 +479,7 @@ final class VoiceCoordinator {
                 self.endConversation(say: "Got it, I saved a report so this gets fixed.")
                 return
             }
+            if let hit = self.spotter.spot(said), !hit.remainder.isEmpty { said = hit.remainder }
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
             // Voice ID on the whole utterance: someone else talking in the room is ignored.
@@ -495,6 +499,14 @@ final class VoiceCoordinator {
         if let voiceID { let strict = VoiceIDStrictness(onlyMyVoice: snapshot.voiceIDEnabled); Task { await voiceID.setStrictness(strict) } }
         EarconPlayerShared.volume = Float(snapshot.earconVolume)
         spotter.plainOmiEnabled = snapshot.wakePlainEnabled
+        if let wakeModel {
+            var c = wakeModel.configuration
+            c.heyEnabled = snapshot.wakeHeyEnabled
+            c.omiEnabled = snapshot.wakePlainEnabled
+            c.heySensitivity = Float(snapshot.wakeHeySensitivity)
+            c.omiSensitivity = Float(snapshot.wakePlainSensitivity)
+            wakeModel.configuration = c
+        }
         if let runtime { let quiet = snapshot.quietMode; Task { await runtime.setQuietMode(quiet) } }
         if let speech { let c = Self.speechConfiguration(snapshot); Task { await speech.update(configuration: c) } }
         let rate = Float(snapshot.voiceRate)
@@ -910,8 +922,31 @@ final class VoiceCoordinator {
 
     // MARK: Wake phrase (v1: spotting over on-device live transcription)
 
+    /// Wake fired (transcript spotter or trained model): checks, then ting + listen.
+    private func wakeFired(remainder: String) {
+        guard mode == .idle else { return }
+        stopWakeListening()
+        EarconPlayerShared.play()
+        beginListening(prefill: remainder)
+    }
+
     func startWakeListening() {
         guard wakeEnabled, wakeTask == nil, mode == .idle else { return }
+        // Trained detector: ~1% CPU on 80 ms frames. Voice ID still decides whether it's the owner.
+        if let model = wakeModel, modelWakeTask == nil {
+            model.reset()
+            let processor = self.processor
+            modelWakeTask = Task { [weak self] in
+                for await f in await processor.frames(size: AudioFormat.wakeFrameSize) {
+                    if Task.isCancelled { return }
+                    guard model.process(f) != nil else { continue }
+                    if await MainActor.run(body: { self?.isSpeaking == true || self?.inCall() == true || self?.mode != .idle }) { continue }
+                    if let check = await MainActor.run(body: { self?.ownerCheck(lastSeconds: 2.0) }), await check() == .ignore { continue }
+                    await MainActor.run { self?.wakeFired(remainder: "") }
+                    return
+                }
+            }
+        }
         let processor = self.processor, wl = self.wakeListener, spotter = self.spotter
         wakeTask = Task { [weak self] in
             guard let partials = try? await wl.start(hints: ["Omi", "Hey Omi"]) else { return }
@@ -938,13 +973,7 @@ final class VoiceCoordinator {
                     if await MainActor.run(body: { self?.isSpeaking == true || self?.inCall() == true }) { continue }   // own voice / in a call
                     if let check = await MainActor.run(body: { self?.ownerCheck(lastSeconds: 2.5) }), await check() == .ignore { continue }
                     feeder.cancel()
-                    await wl.stop()
-                    await MainActor.run {
-                        guard let self else { return }
-                        self.wakeTask = nil
-                        EarconPlayerShared.play()
-                        self.beginListening(prefill: hit.remainder)
-                    }
+                    await MainActor.run { self?.wakeFired(remainder: hit.remainder) }
                     return
                 }
             }
@@ -955,6 +984,8 @@ final class VoiceCoordinator {
     func stopWakeListening() {
         wakeTask?.cancel()
         wakeTask = nil
+        modelWakeTask?.cancel()
+        modelWakeTask = nil
         Task { [wakeListener] in await wakeListener.stop() }
     }
 
