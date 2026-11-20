@@ -65,6 +65,17 @@ final class VoiceCoordinator {
     var inCall: () -> Bool = { false }
     /// Only the owner wakes Omi and drives follow-ups (Voice ID; fail-open when not enrolled or off).
     var voiceID: VoiceIDService?
+    /// Personal wake-word calibration from the owner's own "Hey Omi…" recordings (Voice ID enrolment).
+    /// Lowers the threshold only for windows that sound like the owner, so "Omi" from you is caught reliably
+    /// while other voices keep the normal threshold. Returns the calibration to persist.
+    func calibrateWake(with clips: [[Float]]) -> WakeCalibration? {
+        guard let model = wakeModel, let c = try? model.calibrate(with: clips) else { return nil }
+        model.calibration = c
+        return c
+    }
+
+    func applyWakeCalibration(_ c: WakeCalibration) { wakeModel?.calibration = c }
+
     /// Trained "Omi"/"Hey Omi" detector (runs alongside the transcript spotter; either one wakes Omi).
     private lazy var wakeModel: WakeWordModel? = try? WakeWordModel()
     private var modelWakeTask: Task<Void, Never>?

@@ -8,6 +8,7 @@ import OmiInput
 import OmiMemory
 import OmiStore
 import OmiUI
+import OmiWake
 import OmiVoiceID
 import ServiceManagement
 
@@ -138,6 +139,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let vid = VoiceIDService.live(secrets: env.secrets)
                 self.voiceID = vid
                 voice.voiceID = vid
+                if let json = try? env.secrets.get("wake.calibration"), let cal = try? JSONDecoder().decode(WakeCalibration.self, from: Data(json.utf8)) {
+                    voice.applyWakeCalibration(cal)
+                }
                 voice.applySettings(settingsStore.snapshot)
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
@@ -436,6 +440,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             m.enrollMessage = "Learning your voice…"
             do {
                 _ = try await voiceID.enroll(enrollClips, mic: VoiceCoordinator.currentMicKind())
+                // The same recordings tune the wake word to how the owner says "Omi".
+                if let cal = voice.calibrateWake(with: enrollClips), let data = try? JSONEncoder().encode(cal) {
+                    try? env?.secrets.set("wake.calibration", String(decoding: data, as: UTF8.self))
+                }
                 m.enrollMessage = "Done. Only you can wake Omi now."
                 settingsStore.update { $0.voiceIDEnabled = true }
                 voice.applySettings(settingsStore.snapshot)
