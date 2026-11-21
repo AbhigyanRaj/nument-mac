@@ -135,22 +135,34 @@ enum GmailPack {
 /// Google Calendar (Step 19.5).
 enum CalendarPack {
     static let all: [ToolDefinition] = [agenda, createEvent]
-    static let notConnected = "Google Calendar isn't connected. Sign in to Google in Settings → Google."
+    static let notConnected = "No calendar is connected. Sign in to Google in Settings → Google, or allow Calendars for Omi."
 
     static let agenda = ToolDefinition(
-        name: "calendar.agenda", description: "Events between two times (default: the rest of today).",
+        name: "calendar.agenda", description: "Events between two times (default: the rest of today). Google Calendar when "
+            + "connected, else the Mac's Calendar app.",
         schema: .object([
             .init("from", .string(description: "ISO date-time"), required: false),
             .init("to", .string(description: "ISO date-time"), required: false),
         ]),
         risk: .safe, timeout: .seconds(15), pack: .calendar, outputClass: .c2, untrustedOutput: true
     ) { args, ctx in
-        guard let cal = await ctx.services.calendar?() else { return .fail(notConnected) }
+        let google = await ctx.services.calendar?()
+        guard google != nil || ctx.services.localCalendar != nil else { return .fail(notConnected) }
         let from = ToolKit.date(args.string("from")) ?? ctx.clock.now
         var tz = Calendar(identifier: .gregorian)
         tz.timeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current
         let endOfDay = tz.date(byAdding: .day, value: 1, to: tz.startOfDay(for: from)) ?? from.addingTimeInterval(86_400)
         let to = ToolKit.date(args.string("to")) ?? endOfDay
+        guard let cal = google else {
+            // No Google: the Mac's own calendars (EventKit), which also show iCloud and other accounts added to Calendar.
+            guard let ek = ctx.services.localCalendar else { return .fail(notConnected) }
+            let events = try await ek.events(from: from, to: to)
+            let data = BridgeJSON.array(events.map { e -> BridgeJSON in
+                ["id": .string(e.id), "title": .string(e.title), "start": ToolKit.iso(e.start), "end": ToolKit.iso(e.end),
+                 "all_day": .bool(e.allDay), "calendar": .string(e.calendar), "meet": e.link.map { .string($0) } ?? .null]
+            })
+            return .ok(events.isEmpty ? "Nothing on the calendar." : "\(events.count) event\(events.count == 1 ? "" : "s").", data: data)
+        }
         let events = try await cal.agenda(from: from, to: to, calendar: "primary")
         let data = BridgeJSON.array(events.map { e -> BridgeJSON in
             ["id": .string(e.id), "title": .string(e.title), "start": ToolKit.iso(e.start), "end": ToolKit.iso(e.end),
@@ -160,7 +172,8 @@ enum CalendarPack {
     }
 
     static let createEvent = ToolDefinition(
-        name: "calendar.create_event", description: "Create an event. Attendees get invites (the owner confirms first).",
+        name: "calendar.create_event", description: "Create an event. Attendees get invites (the owner confirms first). Google "
+            + "Calendar when connected, else the Mac's Calendar app (no invites there).",
         schema: .object([
             .init("title", .string()), .init("start", .string(description: "ISO date-time")),
             .init("end", .string(description: "ISO date-time; default start + 30 min"), required: false),
@@ -176,10 +189,16 @@ enum CalendarPack {
                         spokenHinglish: "इवेंट बनाकर इनवाइट भेज दूँ?")
         }
     ) { args, ctx in
-        guard let cal = await ctx.services.calendar?() else { return .fail(notConnected) }
+        let google = await ctx.services.calendar?()
         guard let start = ToolKit.date(args.string("start")) else { throw ToolError.badArguments("start") }
         let end = ToolKit.date(args.string("end")) ?? start.addingTimeInterval(1_800)
         let title = try ToolKit.required(args, "title")
+        guard let cal = google else {
+            guard let ek = ctx.services.localCalendar else { return .fail(notConnected) }
+            let id = try await ek.createEvent(title: title, start: start, end: end, location: nil, notes: nil)
+            let note = args.strings("attendees").isEmpty ? "" : " Invites need Google Calendar, so none were sent."
+            return .ok("Added \(title) to your Calendar.\(note)", data: ["id": .string(id)], verified: ek.eventExists(id))
+        }
         let id = try await cal.create(
             title: title, start: start, end: end, attendees: args.strings("attendees"), addMeet: args.bool("add_meet") ?? false,
             reminderMinutes: nil, calendar: "primary")

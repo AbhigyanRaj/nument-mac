@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import OmiBridge
 import OmiLLM
@@ -31,7 +32,7 @@ extension WhatsAppService {
 
 /// WhatsApp (Step 20). Names resolve against WhatsApp's own chat list ("maa" → "Mom ❤️").
 enum WhatsAppPack {
-    static let all: [ToolDefinition] = [unread, read, send, call]
+    static let all: [ToolDefinition] = [unread, read, send, reply, call]
     static let notReady = "WhatsApp isn't available. Open WhatsApp and turn on Accessibility for Omi."
 
     /// Fuzzy, relationship-aware match of a spoken name to a chat display name.
@@ -99,14 +100,17 @@ enum WhatsAppPack {
     }
 
     static let read = ToolDefinition(
-        name: "whatsapp.read_chat", description: "Read the latest messages in one WhatsApp chat (opening it marks them read).",
-        schema: .object([.init("chat", .string(description: "Name as the owner said it, e.g. 'maa', 'Rahul'")), .init("limit", .integer(), required: false)]),
+        name: "whatsapp.read_chat",
+        description: "Read the last messages in one WhatsApp chat or group (opening it marks them read). 'Last 5 messages "
+            + "from Gupta family' → limit 5.",
+        schema: .object([.init("chat", .string(description: "Name as the owner said it, e.g. 'maa', 'Rahul'")),
+                         .init("limit", .integer(description: "How many recent messages, default 15, at most 25"), required: false)]),
         risk: .safe, timeout: .seconds(20), pack: .whatsapp, outputClass: .c2, untrustedOutput: true
     ) { args, ctx in
         guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
         let name = try ToolKit.required(args, "chat")
         let target = try resolve(name, in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
-        let msgs = try await wa.read(target, limit: min(args.int("limit") ?? 15, 15))
+        let msgs = try await wa.read(target, limit: max(1, min(args.int("limit") ?? 15, 25)))
         let text = msgs.map { "\($0.fromMe ? "Me" : ($0.sender ?? target)): \(Minimizer.truncate($0.text, max: 300))" }.joined(separator: "\n")
         // An empty read means the conversation wasn't readable, not that the chat is empty.
         guard !text.isEmpty else { return .fail("I opened \(target) but couldn't read its messages.") }
@@ -126,6 +130,26 @@ enum WhatsAppPack {
         preview: { args in
             let to = args.string("to") ?? "them"
             return PreviewText(title: "WhatsApp \(to)", spoken: "Send this to \(to)?", spokenHinglish: "\(to) को भेज दूँ?", editableField: "text")
+        },
+        precheck: resolveRecipient
+    ) { args, ctx in
+        guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
+        let target = try resolve(try ToolKit.required(args, "to"), in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
+        return try await wa.send(try ToolKit.required(args, "text"), to: target)
+    }
+
+    /// "Reply to Gupta family: on my way" → the chat is resolved from the list before the card, which says "Reply to …".
+    static let reply = ToolDefinition(
+        name: "whatsapp.reply",
+        description: "Reply in an existing WhatsApp chat or group ('reply to Gupta family: on my way', 'usko reply karo ki…'); "
+            + "the owner confirms first. If they ask what was said, read it with whatsapp.read_chat before drafting.",
+        schema: .object([.init("to", .string(description: "The chat as the owner said it ('Gupta family', 'maa')")),
+                         .init("text", .string(description: "The reply in the owner's voice, words, language and script"))]),
+        risk: .risky, timeout: .seconds(30), pack: .whatsapp, sendsContent: true, outputClass: .c2,
+        preview: { args in
+            let to = args.string("to") ?? "them"
+            return PreviewText(title: "Reply to \(to)", spoken: "Send this reply to \(to)?", spokenHinglish: "\(to) को जवाब भेज दूँ?",
+                               editableField: "text")
         },
         precheck: resolveRecipient
     ) { args, ctx in
@@ -155,15 +179,75 @@ enum WhatsAppPack {
 
 /// Chrome, web and YouTube (Step 18.7).
 enum ChromePack {
-    static let all: [ToolDefinition] = [open, readPage, switchTab, youtube, media]
+    static let all: [ToolDefinition] = [open, readPage, switchTab, youtube, media, profiles, openWindow]
     static let notConnected = "Chrome isn't connected. Load the Omi extension in Chrome (Settings → Chrome)."
 
-    static func profile(_ name: String?) -> OmiTools.ChromeProfile? {
-        guard let n = name?.lowercased(), !n.isEmpty else { return nil }
-        let all = ChromeProfiles.list()
+    static func profile(_ name: String?) -> OmiTools.ChromeProfile? { profile(name, in: ChromeProfiles.list()) }
+
+    /// A spoken profile ("college", "personal", a name, an email, "Profile 2") among Chrome's profiles.
+    static func profile(_ name: String?, in all: [OmiTools.ChromeProfile]) -> OmiTools.ChromeProfile? {
+        guard let n = name?.lowercased().trimmingCharacters(in: .whitespaces), !n.isEmpty else { return nil }
+        if let exact = all.first(where: { $0.directory.lowercased() == n || $0.name.lowercased() == n || $0.email.lowercased() == n }) {
+            return exact
+        }
         if ["college", "iiitd", "iiit"].contains(where: n.contains) { return all.first { $0.email.contains("iiitd") || $0.name.lowercased().contains("iiitd") } }
         if ["personal", "main", "default"].contains(where: n.contains) { return all.first { $0.directory == "Default" } }
-        return all.first { $0.name.lowercased().contains(n) || $0.email.lowercased().contains(n) }
+        if let hit = all.first(where: { $0.name.lowercased().contains(n) || $0.email.lowercased().contains(n) }) { return hit }
+        // "work profile", "my rahul profile": any spoken word that names one profile.
+        let words = n.split(separator: " ").map(String.init).filter { $0.count > 2 && !["profile", "chrome", "the", "my", "account"].contains($0) }
+        let hits = all.filter { p in words.contains { p.name.lowercased().contains($0) || p.email.lowercased().contains($0) } }
+        return hits.count == 1 ? hits[0] : nil
+    }
+
+    static let profiles = ToolDefinition(
+        name: "chrome.profiles", description: "List the Chrome profiles on this Mac (name, email) and which ones Omi's extension is connected in.",
+        schema: .object([]), risk: .safe, timeout: .seconds(5), pack: .chrome
+    ) { _, ctx in
+        let all = ChromeProfiles.list()
+        guard !all.isEmpty else { return .fail("I couldn't find Chrome profiles. Is Google Chrome installed?") }
+        let connected = ChromeProfiles.connected(all, sessionEmails: ctx.services.chrome?.connectedEmails ?? [])
+        let lines = all.map { p in
+            "\(p.name)\(p.email.isEmpty ? "" : " (\(p.email))")\(connected.contains(p.directory) ? ", connected" : "")"
+        }
+        let data = BridgeJSON.array(all.map { p -> BridgeJSON in
+            ["name": .string(p.name), "email": .string(p.email), "directory": .string(p.directory), "connected": .bool(connected.contains(p.directory))]
+        })
+        return .ok("\(all.count) Chrome profile\(all.count == 1 ? "" : "s"): " + lines.joined(separator: "; "), data: data)
+    }
+
+    static let openWindow = ToolDefinition(
+        name: "chrome.open",
+        description: "Open a new Chrome window in a profile ('college', 'personal', a name or email), optionally incognito and "
+            + "with a page. Works even when Chrome has no window open. For just a website in the current window use web.open_or_search.",
+        schema: .object([
+            .init("profile", .string(description: "Profile as the owner said it; omit for the last used one"), required: false),
+            .init("url", .string(description: "Page or search text to open"), required: false),
+            .init("incognito", .boolean(), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
+    ) { args, _ in
+        var target: OmiTools.ChromeProfile?
+        if let spoken = args.string("profile") {
+            let all = ChromeProfiles.list()
+            guard let p = profile(spoken, in: all) else {
+                let names = all.map(\.name).joined(separator: ", ")
+                return .fail("I couldn't find a Chrome profile called \(spoken).\(names.isEmpty ? "" : " Profiles: \(names).")")
+            }
+            target = p
+        }
+        let url = args.string("url").map(ChromeTools.urlFor)
+        let incognito = args.bool("incognito") ?? false
+        guard ChromeProfiles.openWindow(profileDirectory: target?.directory, url: url, incognito: incognito) else {
+            return .fail("Couldn't open Chrome.")
+        }
+        var front = false
+        for _ in 0..<30 {
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.google.Chrome" { front = true; break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let where_ = target.map { " in \($0.name)" } ?? ""
+        return .ok("Opened a\(incognito ? "n incognito" : " new") Chrome window\(where_).",
+                   data: ["profile": target.map { .string($0.directory) } ?? .null], verified: front)
     }
 
     static let open = ToolDefinition(

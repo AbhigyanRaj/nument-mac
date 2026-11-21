@@ -8,6 +8,12 @@ public struct ChromeProfile: Sendable, Equatable {
     public var directory: String   // "Default", "Profile 1"
     public var name: String        // "Abhigyan", "Abhigyan (iiitd.ac.in)"
     public var email: String
+
+    public init(directory: String, name: String, email: String) {
+        self.directory = directory
+        self.name = name
+        self.email = email
+    }
 }
 
 public enum ChromeProfiles {
@@ -48,6 +54,26 @@ public enum ChromeProfiles {
         let anonymous = profiles.filter { $0.email.isEmpty }
         if sessionEmails.contains(where: \.isEmpty), anonymous.count == 1 { out.insert(anonymous[0].directory) }
         return out
+    }
+
+    /// `/usr/bin/open` arguments for a new Chrome window: a profile, an incognito window, a first page. Chrome forwards
+    /// them to the running instance, so this works whether or not Chrome (or that profile) has a window.
+    public static func openArguments(profileDirectory: String?, url: String?, incognito: Bool) -> [String] {
+        var args = ["-na", "Google Chrome", "--args"]
+        if let dir = profileDirectory, !dir.isEmpty { args.append("--profile-directory=\(dir)") }
+        args.append(incognito ? "--incognito" : "--new-window")
+        if let url, !url.isEmpty { args.append(url) }
+        return args
+    }
+
+    /// Opens a new Chrome window (see `openArguments`). False when `open` failed.
+    @discardableResult
+    public static func openWindow(profileDirectory: String?, url: String?, incognito: Bool) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = openArguments(profileDirectory: profileDirectory, url: url, incognito: incognito)
+        p.standardError = FileHandle.nullDevice
+        do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
     }
 
     /// Opens a URL in a specific profile (works even if that profile has no open window).
@@ -206,7 +232,7 @@ public struct ChromeTools: Sendable {
                            data: ["tabs": .number(Double(paused.count))]))
     }
 
-    static func urlFor(_ text: String) -> String {
+    public static func urlFor(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.hasPrefix("http://") || t.hasPrefix("https://") { return t }
         if !t.contains(" "), t.contains("."), t.split(separator: ".").last.map({ $0.count >= 2 && $0.allSatisfy(\.isLetter) }) == true { return "https://\(t)" }

@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import OmiComputer
 import OmiFoundation
 import OmiLLM
 import OmiResolve
@@ -7,7 +9,7 @@ import Synchronization
 
 /// Files (Step 16.4). `files.find` is core.
 enum FilesPack {
-    static let all: [ToolDefinition] = [find, move, trash]
+    static let all: [ToolDefinition] = [find, move, trash, createFolder, rename, open, reveal]
 
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
 
@@ -61,6 +63,90 @@ enum FilesPack {
         let paths = args.strings("paths").map { ($0 as NSString).expandingTildeInPath }
         let folder = (try ToolKit.required(args, "to_folder") as NSString).expandingTildeInPath
         return FileTools.move(paths, to: folder)
+    }
+
+    /// "here" means the front Finder folder only when Finder is the app in front.
+    static func finderFolderIfFront() async -> String? {
+        guard AppTargeting.frontmost()?.bundleID == "com.apple.finder" else { return nil }
+        return await FileTools.frontFinderFolder()
+    }
+
+    /// A path argument: absolute or ~ path, or a project name ("omi").
+    static func path(_ args: ToolArguments, _ key: String, _ ctx: ToolContext) async throws -> String {
+        let raw = try ToolKit.required(args, key)
+        return await ProjectDiscovery.directory(raw, ctx) ?? (raw as NSString).expandingTildeInPath
+    }
+
+    static let createFolder = ToolDefinition(
+        name: "files.create_folder",
+        description: "Create a new folder (no screen needed). location: 'desktop', 'documents', 'downloads', a path, or 'here' "
+            + "(the folder open in Finder); default: the Finder folder in front, else the Desktop. Undo moves it to the Trash.",
+        schema: .object([
+            .init("name", .string(description: "Folder name as the owner said it, e.g. 'Invoices 2026'")),
+            .init("location", .string(description: "Where: 'desktop', 'documents', 'downloads', 'here', or a path"), required: false),
+        ]),
+        risk: .reversible, timeout: .seconds(10), pack: .files,
+        dynamicRisk: { args in
+            let loc = args.string("location") ?? ""
+            return loc.hasPrefix("/") && outsideHome(loc) ? DynamicRisk(.risky, reason: "Outside your home folder") : nil
+        },
+        preview: { args in
+            PreviewText(title: "Create folder \(args.string("name") ?? "")", spoken: "Create this folder?", spokenHinglish: "फ़ोल्डर बना दूँ?")
+        }
+    ) { args, _ in
+        guard let name = FileTools.sanitizeName(try ToolKit.required(args, "name")) else { return .fail("That name can't be used for a folder.") }
+        let location = args.string("location")
+        let finder = await finderFolderIfFront()
+        guard let parent = FileTools.resolveFolder(location, home: home, finderFolder: finder) else {
+            return .fail("I don't know where \(location ?? "that") is. Desktop, Documents, Downloads, or a path?")
+        }
+        return FileTools.createFolder((parent as NSString).appendingPathComponent(name))
+    }
+
+    static let rename = ToolDefinition(
+        name: "files.rename",
+        description: "Rename a file or folder (find it with files.find first). Keeps the extension if the new name has none. Undo renames it back.",
+        schema: .object([
+            .init("path", .string(description: "Absolute path of the file or folder")),
+            .init("new_name", .string(description: "Just the new name, not a path")),
+        ]),
+        risk: .reversible, timeout: .seconds(10), pack: .files,
+        dynamicRisk: { args in
+            (args.string("path")).map { outsideHome($0) ? DynamicRisk(.risky, reason: "Outside your home folder") : nil } ?? nil
+        },
+        preview: { args in
+            PreviewText(title: "Rename to \(args.string("new_name") ?? "")", spoken: "Rename it?", spokenHinglish: "नाम बदल दूँ?")
+        }
+    ) { args, ctx in
+        FileTools.rename(try await path(args, "path", ctx), to: try ToolKit.required(args, "new_name"))
+    }
+
+    static let open = ToolDefinition(
+        name: "files.open",
+        description: "Open a file or folder with its default app, or with a named app (find it with files.find first).",
+        schema: .object([
+            .init("path", .string(description: "Absolute path, or a project name")),
+            .init("app", .string(description: "App to open it with, if not the default"), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(10), pack: .files, sideEffects: true
+    ) { args, ctx in
+        let target = try await path(args, "path", ctx)
+        var appURL: URL?
+        if let appName = args.string("app") {
+            switch await ToolKit.bundleID(for: appName, ctx) {
+            case .failure(let f): return f.result
+            case .success(let app): appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.id)
+            }
+        }
+        return await FileTools.open(target, appURL: appURL)
+    }
+
+    static let reveal = ToolDefinition(
+        name: "files.reveal", description: "Show a file or folder in Finder (selected in its folder).",
+        schema: .object([.init("path", .string(description: "Absolute path, or a project name"))]),
+        risk: .safe, timeout: .seconds(10), pack: .files, sideEffects: true
+    ) { args, ctx in
+        await FileTools.reveal(try await path(args, "path", ctx))
     }
 
     static let trash = ToolDefinition(

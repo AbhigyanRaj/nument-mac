@@ -1,10 +1,42 @@
+import AppKit
 import Foundation
 import OmiLLM
 import OmiTools
 
 /// System controls (Step 16.2).
 enum SystemPack {
-    static let all: [ToolDefinition] = [setVolume, changeVolume, mute, battery, screenshot, darkMode, sleepDisplay, now]
+    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, openSettings, now]
+
+    static let getVolume = ToolDefinition(
+        name: "system.get_volume", description: "The Mac's current output volume (0–100) and whether it's muted.",
+        schema: .object([]), risk: .safe, timeout: .seconds(3), pack: .system
+    ) { _, _ in
+        guard let level = SystemTools.outputVolume() else { return .fail("I can't read the volume of this output device.") }
+        let muted = SystemTools.isMuted() == true
+        return .ok(muted ? "Volume is \(level), but sound is muted." : "Volume is \(level).",
+                   data: ["level": .number(Double(level)), "muted": .bool(muted)])
+    }
+
+    static let openSettings = ToolDefinition(
+        name: "system.open_settings",
+        description: "Open a System Settings pane directly: wifi, bluetooth, sound, displays, battery, notifications, focus, "
+            + "keyboard, privacy (or a permission: accessibility, screen recording, microphone), software update, storage, "
+            + "login items, wallpaper, lock screen… Only opens it; changing a setting there needs computer.do.",
+        schema: .object([.init("pane", .string(description: "The pane as the owner said it, e.g. 'bluetooth', 'screen recording'"))]),
+        risk: .safe, timeout: .seconds(10), pack: .system, sideEffects: true
+    ) { args, _ in
+        let pane = try ToolKit.required(args, "pane")
+        let link = SettingsLinks.url(for: pane)
+        let target = link ?? URL(fileURLWithPath: "/System/Applications/System Settings.app")
+        guard NSWorkspace.shared.open(target) else { return .fail("Couldn't open System Settings.") }
+        for _ in 0..<30 {
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+        let summary = link == nil ? "Opened System Settings (I don't know a \(pane) page)." : "Opened \(pane) settings."
+        return .ok(summary, verified: front && link != nil)
+    }
 
     static let setVolume = ToolDefinition(
         name: "system.set_volume", description: "Set the Mac's output volume (0–100).",

@@ -219,6 +219,8 @@ public struct ToolServices: Sendable {
     public var watchers: ProactiveStore?
     /// Computer-use agent for `computer.do` / `screen.read` (nil → those tools say it isn't set up).
     public var computer: ComputerAgent?
+    /// The Mac's own Calendar and Reminders (EventKit). nil outside the app (no usage strings) → those tools say so.
+    public var localCalendar: AppleEventKit?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
@@ -227,8 +229,10 @@ public struct ToolServices: Sendable {
         claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,
         secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
         chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil,
-        meetings: MeetingStore? = nil, watchers: ProactiveStore? = nil, computer: ComputerAgent? = nil
+        meetings: MeetingStore? = nil, watchers: ProactiveStore? = nil, computer: ComputerAgent? = nil,
+        localCalendar: AppleEventKit? = AppleEventKit.shared
     ) {
+        self.localCalendar = localCalendar
         self.watchers = watchers
         self.meetings = meetings
         self.computer = computer
