@@ -30,6 +30,10 @@ final class ScriptedProvider: LLMProvider {
     enum Step: Sendable {
         case events([LLMEvent])
         case dynamic(@Sendable (LLMRequest) -> [LLMEvent])
+        /// The provider fails before any event (fault injection: 503, offline).
+        case failure(LLMError)
+        /// The provider never answers until the caller gives up (fault injection: quit mid-call).
+        case hang
     }
 
     let id: ProviderID = .openAI
@@ -48,6 +52,15 @@ final class ScriptedProvider: LLMProvider {
         switch step {
         case .events(let e): events = e
         case .dynamic(let f): events = f(request)
+        case .failure(let error): return AsyncThrowingStream { $0.finish(throwing: error) }
+        case .hang:
+            return AsyncThrowingStream { c in
+                let waiter = Task {
+                    try? await Task.sleep(for: .seconds(120))
+                    c.finish(throwing: LLMError.timeout(.firstToken))
+                }
+                c.onTermination = { _ in waiter.cancel() }
+            }
         }
         return AsyncThrowingStream { c in
             for e in events { c.yield(e) }
