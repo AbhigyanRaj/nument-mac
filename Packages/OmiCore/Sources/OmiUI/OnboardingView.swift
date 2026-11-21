@@ -12,6 +12,8 @@ public final class OnboardingModel {
     public var requestScreen: () -> Void = {}
     public var triedIt = false
     public var name = ""
+    /// "Send error reports" (off unless the owner ticks it on the last step).
+    public var sendErrorReports = false
     // Voice
     public struct VoiceOption: Identifiable, Sendable, Equatable {
         public let id: String, name: String, detail: String
@@ -220,6 +222,14 @@ public struct OnboardingView: View {
                 tip("Tap Control", "Dictate into any app; tap again to insert. Double-tap to paste your last dictation.")
                 tip("“That was wrong”", "Saves a report so it gets fixed.")
                 tip("Settings", "Voices, speed, memory and privacy. Right-click the menu-bar icon.")
+                Toggle(isOn: $model.sendErrorReports) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Send error reports").font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
+                        Text("When a task fails or gets stuck: timings and error codes, names masked. Never audio or messages.")
+                            .font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.checkbox).padding(.top, 4)
                 Button("Start using Omi") { model.finish(model.name) }.buttonStyle(InkButtonStyle()).padding(.top, 6)
             }
         }

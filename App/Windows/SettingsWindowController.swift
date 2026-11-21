@@ -19,6 +19,7 @@ final class SettingsWindowController {
     }
     private var chromePoll: Timer?
     var onReport: () -> Void = {}
+    var onExportErrorReports: () -> Void = {}
     var onReteachVoice: () -> Void = {}
     private static let meetingNames: [(MeetingsMode, String)] = [(.ask, "Ask each time"), (.always, "Always"), (.never, "Never")]
     private static let listeningNames: [(ListeningMode, String)] = [(.smart, "Smart"), (.always, "Always"), (.keyOnly, "Key only")]
@@ -50,6 +51,7 @@ final class SettingsWindowController {
                 ChromeSetup.copyExtensionPath()
             case "report": self?.onReport()
             case "voiceid.reteach": self?.onReteachVoice()
+            case "errorReports.export": self?.onExportErrorReports()
             case "reports.open":
                 try? FileManager.default.createDirectory(at: ProblemReporter.folder, withIntermediateDirectories: true)
                 NSWorkspace.shared.open(ProblemReporter.folder)
@@ -133,6 +135,7 @@ final class SettingsWindowController {
         model.listeningMode = Self.listeningNames.first { $0.0 == s.listeningMode }?.1 ?? "Smart"
         model.voiceLab = s.voiceLabEnabled
         model.codingEngine = s.devCodingEngine.displayName
+        model.errorReports = s.privacyErrorReports
         loadProactive(s)
     }
 
@@ -296,6 +299,7 @@ final class SettingsWindowController {
             if s.voiceLabEnabled && !m.voiceLab { VoiceLab.deleteAll() }
             s.voiceLabEnabled = m.voiceLab
             s.devCodingEngine = CodingEngine.allCases.first { $0.displayName == m.codingEngine } ?? .claude
+            s.privacyErrorReports = m.errorReports
             Self.saveProactive(m, into: &s)
         }
         let snap = store.snapshot
