@@ -284,13 +284,13 @@ public struct SettingsView: View {
             }
         case .proactive:
             card {
-                row("Morning brief", "Calendar, important mail, WhatsApp and what's due, on your first minute at the Mac") {
+                row("Morning brief", "Calendar, reminders, important mail, unread WhatsApp and promises due, on your first minute at the Mac") {
                     HStack(spacing: 10) {
                         if model.briefEnabled { timePicker($model.briefMinutes) }
                         Toggle("", isOn: $model.briefEnabled).toggleStyle(.switch)
                     }
                 }
-                row("Nudges", "Meetings 5 minutes before, things due today, replies you promised") {
+                row("Nudges", "Meetings 5 minutes before (who, and what you last discussed), and promises you made (at most 2 a day; say “done” or “later”)") {
                     Toggle("", isOn: $model.nudgesEnabled).toggleStyle(.switch)
                 }
                 row("At most", "\(model.maxNudgesPerHour) nudges an hour") {

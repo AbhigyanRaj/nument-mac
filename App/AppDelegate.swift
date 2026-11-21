@@ -168,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 proactive.isBusy = { [weak voice] in voice.map { $0.mode != .idle || $0.isSpeaking || $0.inCall() } ?? true }
                 proactive.speak = { [weak voice] line in voice?.speakNotice(line) }
                 voice.onActivity = { [weak proactive] in proactive?.noteActivity() }
+                voice.interceptUtterance = { [weak proactive] said in proactive?.interceptUtterance(said) }
                 if OnboardingWindowController.isComplete { proactive.start() }
                 self.proactive = proactive
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }

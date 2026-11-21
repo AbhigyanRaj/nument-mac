@@ -126,12 +126,18 @@ public struct ProactiveSources: Sendable {
     public var shell: any ShellExecuting
     /// Contacts for masking the brief before it goes to the model.
     public var knownEntities: @Sendable () async -> [KnownEntity]
+    /// The Mac's own calendars (EventKit), only when access was already given. nil → Google (`calendar`).
+    public var localEvents: (@Sendable (Date, Date) async -> [CalendarClient.Event]?)?
+    /// Open Apple Reminders items, only when access was already given. nil → not shown.
+    public var reminders: (@Sendable () async -> [AppleEventKit.Reminder]?)?
 
     public init(
         calendar: (@Sendable () async -> (any CalendarService)?)? = nil, gmail: (@Sendable () async -> (any MailService)?)? = nil,
         whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil, whatsappReady: @escaping @Sendable () async -> Bool = { false },
         memory: MemoryStore? = nil, shell: any ShellExecuting = LoginShellExecutor(),
-        knownEntities: @escaping @Sendable () async -> [KnownEntity] = { [] }
+        knownEntities: @escaping @Sendable () async -> [KnownEntity] = { [] },
+        localEvents: (@Sendable (Date, Date) async -> [CalendarClient.Event]?)? = nil,
+        reminders: (@Sendable () async -> [AppleEventKit.Reminder]?)? = nil
     ) {
         self.calendar = calendar
         self.gmail = gmail
@@ -140,6 +146,14 @@ public struct ProactiveSources: Sendable {
         self.memory = memory
         self.shell = shell
         self.knownEntities = knownEntities
+        self.localEvents = localEvents
+        self.reminders = reminders
+    }
+
+    /// An EventKit event in the calendar shape the engine uses.
+    public static func event(_ e: AppleEventKit.Event) -> CalendarClient.Event {
+        CalendarClient.Event(id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay, meetLink: e.link,
+                             attendees: e.attendees, declined: e.declined)
     }
 }
 
@@ -224,7 +238,10 @@ public actor ProactiveEngine {
         case .watcher, .reminder:
             if let id = card.watcherID { try? await store.setStatus(id, .fired) }
         case .openLoop, .replyNudge:
-            for id in card.loopIDs { try? await sources.memory?.markNudged(id) }
+            for id in card.loopIDs {
+                try? await sources.memory?.markNudged(id)
+                try? await store.setState(Self.laterKey(id), "")
+            }
         case .meeting:
             break
         }
@@ -252,6 +269,11 @@ public actor ProactiveEngine {
         case "loop_done":
             if let memory = sources.memory { for id in card.loopIDs { try? await memory.closeLoop(id) } }
             return .notice("Marked done.")
+        case "loop_later":
+            // Again in a few hours (still within the daily limit, never in quiet hours).
+            let at = clock.now.addingTimeInterval(Self.laterDelay)
+            for id in card.loopIDs { try? await store.setState(Self.laterKey(id), String(at.timeIntervalSince1970)) }
+            return .notice("Okay, I'll remind you later.")
         case "snooze":
             let now = clock.now
             let at = now.addingTimeInterval(10 * 60)
@@ -287,6 +309,10 @@ public actor ProactiveEngine {
         var mail: [GmailClient.Message]?
         var chats: [WhatsAppUI.ChatRow]?
         var loops: [OpenLoop] = []
+        /// Apple Reminders due today or overdue; nil = no access.
+        var reminders: [AppleEventKit.Reminder]?
+        /// One thing learned yesterday (a fact or a conversation summary).
+        var yesterday: String?
     }
 
     func gatherBrief(_ now: Date) async -> BriefData {
@@ -294,19 +320,52 @@ public actor ProactiveEngine {
         async let events = Self.briefEvents(sources, clock, from: now, to: end)
         async let mail = Self.briefMail(sources, clock)
         async let chats = Self.briefChats(sources, clock)
-        var data = BriefData(events: await events, mail: await mail, chats: await chats)
+        async let reminders = Self.briefReminders(sources, clock, dueBy: end)
+        var data = BriefData(events: await events, mail: await mail, chats: await chats, reminders: await reminders)
         if let loops = try? await sources.memory?.openLoops() {
             data.loops = Array(loops.filter { $0.ownerSide == "me" && ($0.dueAt.map { $0 <= end } ?? false) }.prefix(5))
         }
+        data.yesterday = await yesterdayMemory(now)
         return data
     }
 
-    /// nil = not connected; [] = connected, nothing there (or too slow).
+    /// nil = not connected; [] = connected, nothing there (or too slow). The Mac's calendars first, then Google.
     static func briefEvents(_ sources: ProactiveSources, _ clock: any OmiClock, from: Date, to: Date) async -> [CalendarClient.Event]? {
+        await fetchEvents(sources, clock, from: from, to: to, timeout: .seconds(6))
+    }
+
+    /// Events from the Mac's calendars (EventKit) when allowed, else Google Calendar when connected.
+    static func fetchEvents(_ sources: ProactiveSources, _ clock: any OmiClock, from: Date, to: Date, timeout: Duration)
+        async -> [CalendarClient.Event]?
+    {
+        if let local = sources.localEvents,
+           let found = await Race.run(timeout: timeout, clock: clock, { await local(from, to) }), let found {
+            return found
+        }
         guard let calendar = await sources.calendar?() else { return nil }
-        return await Race.run(timeout: .seconds(6), clock: clock) {
+        return await Race.run(timeout: timeout, clock: clock) {
             (try? await calendar.agenda(from: from, to: to, calendar: "primary")) ?? []
         } ?? []
+    }
+
+    static func briefReminders(_ sources: ProactiveSources, _ clock: any OmiClock, dueBy end: Date) async -> [AppleEventKit.Reminder]? {
+        guard let source = sources.reminders else { return nil }
+        guard let found = await Race.run(timeout: .seconds(4), clock: clock, { await source() }), let found else { return nil }
+        return found.filter { !$0.completed && ($0.due.map { $0 < end } ?? false) }
+    }
+
+    /// The most useful thing learned yesterday: an important fact, else the biggest conversation. Never sensitive ones.
+    func yesterdayMemory(_ now: Date) async -> String? {
+        guard let memory = sources.memory else { return nil }
+        let today = startOfDay(now)
+        let yesterday = today.addingTimeInterval(-86_400)
+        let facts = ((try? await memory.factsLearned(since: yesterday, limit: 30)) ?? []).map(\.fact)
+            .filter { $0.createdAt < today && $0.sensitivity == .normal && !$0.tentative }
+        if let best = facts.max(by: { $0.importance < $1.importance }) { return best.text }
+        let episodes = (try? await memory.recentEpisodes(from: yesterday, to: today, limit: 10)) ?? []
+        guard let best = episodes.filter({ $0.startedAt < today }).max(by: { $0.importance < $1.importance }),
+              !best.summary.isEmpty else { return nil }
+        return Self.firstSentence(best.summary)
     }
 
     static func briefMail(_ sources: ProactiveSources, _ clock: any OmiClock) async -> [GmailClient.Message]? {
@@ -339,14 +398,21 @@ public actor ProactiveEngine {
             }
         }
         if let chats = data.chats, !chats.isEmpty {
+            // Names and counts only: message text is never read for the brief.
             let names = chats.prefix(4).map { "\($0.name) (\($0.unread))" }.joined(separator: ", ")
-            rows.append(.init(id: "whatsapp", glyph: "💬", text: names, detail: "WhatsApp"))
+            rows.append(.init(id: "whatsapp", glyph: "💬", text: names, detail: "WhatsApp, \(Self.unreadTotal(chats)) unread"))
+        }
+        for r in (data.reminders ?? []).prefix(3) {
+            rows.append(.init(id: "reminder:" + r.id, glyph: "☑", text: r.title, detail: r.due.map { clockText($0) }))
         }
         for loop in data.loops.prefix(3) {
-            rows.append(.init(id: "loop:\(loop.id)", glyph: "☐", text: loop.text, detail: "Due"))
+            rows.append(.init(id: "loop:\(loop.id)", glyph: "☐", text: loop.text, detail: "You promised"))
+        }
+        if let memory = data.yesterday {
+            rows.append(.init(id: "yesterday", glyph: "✦", text: memory, detail: "From yesterday"))
         }
         if data.events == nil && data.mail == nil {
-            rows.append(.init(id: "google", glyph: "ⓘ", text: "Connect Google in Settings to see your calendar and mail here."))
+            rows.append(.init(id: "google", glyph: "ⓘ", text: "Allow Calendars for Omi, or connect Google in Settings, to see your day here."))
         }
         let line = await briefLine(data, now: now) ?? fallbackLine(data, now: now)
         return ProactiveCard(
@@ -379,8 +445,14 @@ public actor ProactiveEngine {
             let list = chats.prefix(6).map { m($0.name) + " (\($0.unread))" }
             lines.append("WhatsApp unread: " + (list.isEmpty ? "none" : list.joined(separator: ", ")))
         }
+        if let reminders = data.reminders, !reminders.isEmpty {
+            lines.append("Reminders due today: " + reminders.prefix(5).map { m($0.title) }.joined(separator: "; "))
+        }
         if !data.loops.isEmpty {
-            lines.append("Due: " + data.loops.map { m($0.text) }.joined(separator: "; "))
+            lines.append("Promises due: " + data.loops.map { m($0.text) }.joined(separator: "; "))
+        }
+        if let memory = data.yesterday {
+            lines.append("From yesterday: " + m(memory))
         }
         let request = LLMRequest(
             job: .chat, messages: [.system(system), .user(lines.joined(separator: "\n"))], maxOutputTokens: 160,
@@ -407,6 +479,7 @@ public actor ProactiveEngine {
         if let n = data.mail?.count, n > 0 { waiting.append(n == 1 ? "1 important email" : "\(n) important emails") }
         if let n = data.chats?.count, n > 0 { waiting.append(n == 1 ? "1 WhatsApp chat" : "\(n) WhatsApp chats") }
         if !waiting.isEmpty { parts.append(waiting.joined(separator: " and ") + " waiting.") }
+        if let n = data.reminders?.count, n > 0 { parts.append(n == 1 ? "One reminder today." : "\(n) reminders today.") }
         if !data.loops.isEmpty { parts.append(data.loops.count == 1 ? "One promise is due today." : "\(data.loops.count) promises are due today.") }
         let greeting = Self.minuteOfDay(now, timeZone) < 12 * 60 ? "Good morning!" : "Hi!"
         return ([greeting] + (parts.isEmpty ? ["The day looks clear."] : parts)).joined(separator: " ")
@@ -417,50 +490,172 @@ public actor ProactiveEngine {
     static let nudgeKinds = [ProactiveCard.Kind.meeting, .openLoop, .replyNudge].map(\.rawValue)
 
     func nudges(_ now: Date) async -> [ProactiveCard] {
+        var out = await meetingNudges(now)
+        out += await promiseNudges(now)
+        return out
+    }
+
+    // MARK: Before-meeting nudge
+
+    /// About 5 minutes before a meeting (an event with other people or a call link; not all-day, not declined):
+    /// one line of who and what from memory, with Join when there's a link.
+    func meetingNudges(_ now: Date) async -> [ProactiveCard] {
         var out: [ProactiveCard] = []
-        for e in await todayEvents(now) where !e.allDay {
+        for e in await todayEvents(now) where Self.isMeeting(e) {
             guard let start = e.start else { continue }
             let lead = start.timeIntervalSince(now)
-            guard lead > 30, lead <= 6 * 60 else { continue }
+            guard lead > 30, lead <= 5 * 60 + 45 else { continue }
             let key = "meeting:\(e.id):\(Int(start.timeIntervalSince1970))"
             if (try? await store.lastShown(key: key)) != nil { continue }
             let minutes = max(1, Int((lead / 60).rounded()))
+            let who = Self.peopleLine(e.attendees, title: e.title)
+            let note = await meetingMemory(e.attendees)
+            let title = Self.meetingTitle(e.title, who: who, minutes: minutes)
+            var spoken = title
+            if let note { spoken += " Last time: " + Self.lowerFirst(Self.sentence(note)) }
+            if e.meetLink != nil { spoken += " Join?" }
+            var rows: [ProactiveCard.Row] = [.init(id: "event", glyph: "◷", text: e.title, detail: clockText(start))]
+            if let note { rows.append(.init(id: "memory", glyph: "↺", text: note, detail: "Last time")) }
             out.append(ProactiveCard(
-                id: key, kind: .meeting, badge: "Meeting", title: Self.meetingTitle(e.title, minutes: minutes),
-                spoken: Self.meetingTitle(e.title, minutes: minutes) + (e.meetLink != nil ? " Open it?" : ""),
-                rows: [.init(id: "event", glyph: "◷", text: e.title, detail: clockText(start))],
-                actions: e.meetLink != nil ? [.init("open", "Open", primary: true), .init("dismiss", "Later")] : [.init("dismiss", "OK", primary: true)],
+                id: key, kind: .meeting, badge: "Meeting", title: title, spoken: spoken, rows: rows,
+                actions: e.meetLink != nil ? [.init("open", "Join", primary: true), .init("dismiss", "Later")] : [.init("dismiss", "OK", primary: true)],
                 url: e.meetLink))
-        }
-        guard let memory = sources.memory, let loops = try? await memory.openLoops() else { return out }
-        let day = dayKey(now)
-        let end = endOfDay(now)
-        func fresh(_ l: OpenLoop) -> Bool { l.nudgedAt.map { now.timeIntervalSince($0) >= 86_400 } ?? true }
-        let due = loops.filter { $0.ownerSide == "me" && fresh($0) && ($0.dueAt.map { $0 <= end } ?? false) }
-        if !due.isEmpty, (try? await store.lastShown(key: "loops:" + day)) == nil {
-            let title = due.count == 1 ? "Due today: " + Self.sentence(due[0].text) : "\(due.count) things are due today."
-            out.append(ProactiveCard(
-                id: "loops:" + day, kind: .openLoop, badge: "Due today", title: title, spoken: title,
-                rows: due.prefix(4).map { .init(id: "loop:\($0.id)", glyph: "☐", text: $0.text, detail: $0.dueAt.map { clockText($0) }) },
-                actions: [.init("loop_done", "Done", primary: true), .init("dismiss", "Later")], loopIDs: due.map(\.id)))
-        }
-        if let reply = loops.first(where: { l in
-            l.ownerSide == "me" && l.dueAt == nil && fresh(l) && now.timeIntervalSince(l.createdAt) >= 4 * 3_600 && Self.isReplyPromise(l.text)
-        }) {
-            let key = "reply:\(reply.id):" + day
-            if (try? await store.lastShown(key: key)) == nil {
-                let title = "You said you'd " + Self.lowerFirst(Self.sentence(reply.text))
-                out.append(ProactiveCard(
-                    id: key, kind: .replyNudge, badge: "Reminder", title: title, spoken: title,
-                    rows: [.init(id: "loop:\(reply.id)", glyph: "↩", text: reply.text)],
-                    actions: [.init("loop_done", "Done", primary: true), .init("dismiss", "Later")], loopIDs: [reply.id]))
-            }
         }
         return out
     }
 
-    static func meetingTitle(_ title: String, minutes: Int) -> String {
-        "\(title) starts in \(minutes) \(minutes == 1 ? "minute" : "minutes")."
+    static func isMeeting(_ e: CalendarClient.Event) -> Bool {
+        !e.allDay && !e.declined && e.start != nil && (!e.attendees.isEmpty || e.meetLink != nil)
+    }
+
+    /// "Standup with Rahul in 5 minutes." (the names are left out when the title already has them).
+    static func meetingTitle(_ title: String, who: String?, minutes: Int) -> String {
+        let when = "in \(minutes) \(minutes == 1 ? "minute" : "minutes")"
+        guard let who, !who.isEmpty else { return "\(title) \(when)." }
+        return "\(title) with \(who) \(when)."
+    }
+
+    /// "Rahul", "Rahul and Priya", "Rahul and 3 others"; nil when there's no one or the title already names them.
+    static func peopleLine(_ attendees: [String], title: String) -> String? {
+        let names = attendees.map(firstName).filter { !$0.isEmpty }
+        guard let first = names.first else { return nil }
+        let lower = title.lowercased()
+        if names.count == 1, lower.contains(first.lowercased()) { return nil }
+        switch names.count {
+        case 1: return first
+        case 2: return "\(first) and \(names[1])"
+        default: return "\(first) and \(names.count - 1) others"
+        }
+    }
+
+    /// "Rahul Mehta" → "Rahul"; "rahul.mehta@x.com" → "Rahul".
+    static func firstName(_ s: String) -> String {
+        var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let at = t.firstIndex(of: "@") {
+            t = String(t[..<at]).replacingOccurrences(of: "_", with: ".")
+            t = t.split(separator: ".").first.map(String.init) ?? t
+            t = t.filter(\.isLetter)
+            return t.prefix(1).uppercased() + t.dropFirst().lowercased()
+        }
+        return t.split(separator: " ").first.map(String.init) ?? t
+    }
+
+    /// One line from memory about the first attendee Omi knows something about: an open promise (theirs or the
+    /// owner's), else the latest conversation about them, else a fact. Sensitive facts are never used.
+    func meetingMemory(_ attendees: [String]) async -> String? {
+        guard let memory = sources.memory else { return nil }
+        let loops = (try? await memory.openLoops()) ?? []
+        for person in attendees.prefix(4) {
+            let name = Self.firstName(person)
+            guard name.count >= 3 else { continue }
+            let lower = name.lowercased()
+            if let loop = loops.first(where: { $0.text.lowercased().contains(lower) || ($0.counterpart?.lowercased().contains(lower) ?? false) }) {
+                return loop.text
+            }
+            if let episode = ((try? await memory.searchEpisodes(name, limit: 3)) ?? []).map(\.0)
+                .filter({ $0.summary.lowercased().contains(lower) }).max(by: { $0.startedAt < $1.startedAt }) {
+                return Self.firstSentence(episode.summary)
+            }
+            if let fact = ((try? await memory.searchFacts(name, limit: 5)) ?? []).map(\.0)
+                .first(where: { $0.sensitivity == .normal && $0.text.lowercased().contains(lower) }) {
+                return fact.text
+            }
+        }
+        return nil
+    }
+
+    // MARK: Promises tracker
+
+    static let promiseKinds = [ProactiveCard.Kind.openLoop, .replyNudge].map(\.rawValue)
+    /// At most this many promise nudges a day, and this many per promise in all.
+    static let maxPromiseNudgesPerDay = 2
+    static let maxNudgesPerPromise = 3
+    /// "Later" asks again after this long.
+    static let laterDelay: TimeInterval = 3 * 3_600
+    static func laterKey(_ id: Int64) -> String { "promise.later.\(id)" }
+
+    /// When to first nudge about a promise: the morning it's due (9:30), or the next day at 10:00 when it has no
+    /// date. Never sooner than 2 hours after it was made.
+    func promiseNudgeTime(_ loop: OpenLoop) -> Date {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let soonest = loop.createdAt.addingTimeInterval(2 * 3_600)
+        if let due = loop.dueAt {
+            let morning = cal.date(bySettingHour: 9, minute: 30, second: 0, of: due) ?? due
+            return max(morning, soonest)
+        }
+        let nextDay = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: loop.createdAt)) ?? loop.createdAt
+        return max(cal.date(bySettingHour: 10, minute: 0, second: 0, of: nextDay) ?? nextDay, soonest)
+    }
+
+    /// Promises the owner made ("I'll send Rahul the deck by Friday"): one card each, at a sensible time, at most
+    /// two a day. Done closes the loop; Later asks again in a few hours.
+    func promiseNudges(_ now: Date) async -> [ProactiveCard] {
+        guard let memory = sources.memory, let loops = try? await memory.openLoops() else { return [] }
+        let shownToday = (try? await store.shownCount(kinds: Self.promiseKinds, since: startOfDay(now))) ?? 0
+        let budget = Self.maxPromiseNudgesPerDay - shownToday
+        guard budget > 0 else { return [] }
+        var out: [ProactiveCard] = []
+        // Never-nudged promises first, then the longest-waiting, so one promise can't starve the others.
+        let ordered = loops.filter { $0.ownerSide == "me" }.enumerated()
+            .sorted { ($0.element.nudgedAt ?? .distantPast, $0.offset) < ($1.element.nudgedAt ?? .distantPast, $1.offset) }.map(\.element)
+        for loop in ordered {
+            guard now >= promiseNudgeTime(loop) else { continue }
+            if let last = loop.nudgedAt {
+                let later = (try? await store.state(Self.laterKey(loop.id))).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+                if let later, later > last {
+                    guard now >= later else { continue }
+                } else if now.timeIntervalSince(last) < 20 * 3_600 {
+                    continue
+                }
+            }
+            let prefix = "promise:\(loop.id):"
+            guard ((try? await store.shownCount(keyPrefix: prefix)) ?? 0) < Self.maxNudgesPerPromise else { continue }
+            out.append(promiseCard(loop, now: now, key: prefix + dayKey(now)))
+            if out.count >= budget { break }
+        }
+        return out
+    }
+
+    func promiseCard(_ loop: OpenLoop, now: Date, key: String) -> ProactiveCard {
+        let said = "You said you'd " + Self.lowerFirst(Self.sentence(Self.stripPromisePrefix(loop.text)))
+        var badge = "Promise"
+        if let due = loop.dueAt {
+            if due < startOfDay(now) { badge = "Overdue" } else if due < endOfDay(now) { badge = "Due today" }
+        }
+        return ProactiveCard(
+            id: key, kind: .openLoop, badge: badge, title: said, spoken: said + " Done yet?",
+            rows: [.init(id: "loop:\(loop.id)", glyph: "☐", text: loop.text, detail: loop.dueAt.map { "Due " + Self.shortDay($0, timeZone) })],
+            actions: [.init("loop_done", "Done", primary: true), .init("loop_later", "Later")], loopIDs: [loop.id])
+    }
+
+    /// "I'll send Rahul the deck" → "send Rahul the deck" (extraction sometimes keeps the owner's words).
+    static func stripPromisePrefix(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for p in ["I'll ", "I will ", "I’ll ", "Will ", "Owner will ", "To "] where t.lowercased().hasPrefix(p.lowercased()) {
+            return String(t.dropFirst(p.count))
+        }
+        return t
     }
 
     static func isReplyPromise(_ text: String) -> Bool {
@@ -471,13 +666,8 @@ public actor ProactiveEngine {
     private func todayEvents(_ now: Date) async -> [CalendarClient.Event] {
         let day = dayKey(now)
         if let e = events, e.day == day, now.timeIntervalSince(e.fetched) < calendarInterval { return e.list }
-        guard let calendar = await sources.calendar?() else { return [] }
-        let start = Calendar.current.date(byAdding: .hour, value: -1, to: now) ?? now
-        let end = endOfDay(now)
-        let clock = self.clock
-        let list = await Race.run(timeout: .seconds(8), clock: clock) {
-            try? await calendar.agenda(from: start, to: end, calendar: "primary")
-        } ?? nil
+        let start = now.addingTimeInterval(-3_600)
+        let list = await Self.fetchEvents(sources, clock, from: start, to: endOfDay(now), timeout: .seconds(8))
         guard let list else { return events?.list ?? [] }
         events = (now, day, list)
         return list
@@ -657,6 +847,32 @@ public actor ProactiveEngine {
         return from.trimmingCharacters(in: CharacterSet(charactersIn: " <>\""))
     }
 
+    func startOfDay(_ date: Date) -> Date {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        return cal.startOfDay(for: date)
+    }
+
+    static func unreadTotal(_ chats: [WhatsAppUI.ChatRow]) -> Int { chats.reduce(0) { $0 + $1.unread } }
+
+    /// "Fri 27 Nov".
+    static func shortDay(_ date: Date, _ tz: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_IN")
+        f.timeZone = tz
+        f.dateFormat = "EEE d MMM"
+        return f.string(from: date)
+    }
+
+    /// The first sentence, at most ~140 characters.
+    static func firstSentence(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        var out = t
+        if let r = t.range(of: #"[.!?](\s|$)"#, options: .regularExpression) { out = String(t[..<r.lowerBound]) + "." }
+        if out.count > 140 { out = String(out.prefix(137)).trimmingCharacters(in: .whitespaces) + "…" }
+        return out
+    }
+
     static func sentence(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = t.last else { return t }
@@ -671,5 +887,30 @@ public actor ProactiveEngine {
         return ["Reply", "Send", "Call", "Message", "Text", "Email", "Get", "Respond", "Write", "Check", "Pay", "Book", "Finish", "Share",
                 "Review", "Buy", "Ask", "Tell", "Answer", "Revert", "Submit", "Fix", "Follow"].contains(String(word))
             ? first.lowercased() + s.dropFirst() : s
+    }
+}
+
+/// What the owner said back to a promise nudge: "done" / "ho gaya" closes it, "later" / "baad mein" asks again in a
+/// few hours. Only short replies count, so a real request ("done with the deck, now email Rahul") still goes to the agent.
+public enum PromiseReply {
+    static let later = ["later", "remind me later", "not now", "not yet", "not done", "baad mein", "baad me", "snooze",
+                        "remind me tomorrow", "tomorrow", "in a bit", "abhi nahi"]
+    static let done = ["done", "its done", "it is done", "already done", "all done", "did it", "i did it", "sent it", "finished",
+                       "completed", "ho gaya", "ho gya", "kar diya", "kar dia", "mark done", "mark it done", "yes done", "haan ho gaya"]
+
+    /// "loop_done", "loop_later", or nil when it isn't a reply.
+    public static func action(for said: String) -> String? {
+        var t = said.lowercased().replacingOccurrences(of: "’", with: "").replacingOccurrences(of: "'", with: "")
+        t = t.unicodeScalars.map { CharacterSet.letters.contains($0) || $0 == " " ? String($0) : " " }.joined()
+        var words = t.split(separator: " ").map(String.init)
+        while let first = words.first, ["hey", "omi", "ok", "okay", "yeah", "yes", "haan", "ha", "please"].contains(first),
+              words.count > 1 {
+            words.removeFirst()
+        }
+        guard !words.isEmpty, words.count <= 5 else { return nil }
+        let text = " " + words.joined(separator: " ") + " "
+        if later.contains(where: { text.contains(" \($0) ") }) { return "loop_later" }
+        if done.contains(where: { text.contains(" \($0) ") }) { return "loop_done" }
+        return nil
     }
 }

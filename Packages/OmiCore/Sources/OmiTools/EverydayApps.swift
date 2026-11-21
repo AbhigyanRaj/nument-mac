@@ -18,8 +18,13 @@ public final class AppleEventKit: @unchecked Sendable {
         public var calendar: String
         /// A Zoom / Meet / Teams / Slack link from the event's URL, location or notes.
         public var link: String?
+        /// Other people invited (name or email; the owner left out).
+        public var attendees: [String]
+        /// The owner declined it, or it was cancelled.
+        public var declined: Bool
 
-        public init(id: String, title: String, start: Date, end: Date, allDay: Bool, calendar: String, link: String?) {
+        public init(id: String, title: String, start: Date, end: Date, allDay: Bool, calendar: String, link: String?,
+                    attendees: [String] = [], declined: Bool = false) {
             self.id = id
             self.title = title
             self.start = start
@@ -27,6 +32,8 @@ public final class AppleEventKit: @unchecked Sendable {
             self.allDay = allDay
             self.calendar = calendar
             self.link = link
+            self.attendees = attendees
+            self.declined = declined
         }
     }
 
@@ -69,6 +76,10 @@ public final class AppleEventKit: @unchecked Sendable {
         }
     }
 
+    /// Calendars / Reminders access was already given (proactive polls never ask; tools do).
+    public static var calendarAuthorized: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
+    public static var remindersAuthorized: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
+
     public static let noCalendarAccess = "Turn on Calendars for Omi in System Settings, Privacy and Security, Calendars."
     public static let noRemindersAccess = "Turn on Reminders for Omi in System Settings, Privacy and Security, Reminders."
 
@@ -79,8 +90,13 @@ public final class AppleEventKit: @unchecked Sendable {
         }
         return found.sorted { $0.startDate < $1.startDate }.map { e in
             let text = [e.url?.absoluteString, e.location, e.notes].compactMap { $0 }.joined(separator: " ")
+            let people = e.attendees ?? []
+            let others = people.filter { !$0.isCurrentUser && $0.participantType != .room && $0.participantType != .resource }
+                .map { p in p.name ?? p.url.absoluteString.replacingOccurrences(of: "mailto:", with: "") }
+            let declined = e.status == .canceled || people.first(where: \.isCurrentUser)?.participantStatus == .declined
             return Event(id: e.eventIdentifier ?? e.calendarItemIdentifier, title: e.title ?? "(no title)", start: e.startDate,
-                         end: e.endDate, allDay: e.isAllDay, calendar: e.calendar?.title ?? "", link: MeetingLinks.first(in: text))
+                         end: e.endDate, allDay: e.isAllDay, calendar: e.calendar?.title ?? "", link: MeetingLinks.first(in: text),
+                         attendees: others, declined: declined)
         }
     }
 
