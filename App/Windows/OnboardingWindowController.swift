@@ -384,6 +384,10 @@ final class SetupWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape() }
+    override func keyDown(with event: NSEvent) {
+        // Nothing focused handled Esc (the first step has no Back button): treat it as cancel.
+        if event.keyCode == 53 { onEscape() } else { super.keyDown(with: event) }
+    }
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .keyDown: onUserAction()
