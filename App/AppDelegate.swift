@@ -215,6 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] {
+            // OMI_DEMO_APPEARANCE=light|dark forces the look for mock screenshots.
+            if let look = ProcessInfo.processInfo.environment["OMI_DEMO_APPEARANCE"] {
+                NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+            }
             if demo == "settings" { settingsWindow.show(page: ProcessInfo.processInfo.environment["OMI_SETTINGS_PAGE"].flatMap(SettingsPage.init(rawValue:))) } else if demo == "onboarding" { configureOnboarding(); if let raw = ProcessInfo.processInfo.environment["OMI_ONBOARDING_STEP"].flatMap(Int.init), let st = OnboardingModel.Step(rawValue: raw) { onboarding.model.step = st }; onboarding.show() } else if demo == "capsule" { capsule.model.level = 0.7; capsule.model.preview = "Shipping the build tonight, QA signed off"; capsule.show() } else { showDemo(demo) }
         }
     }
@@ -422,7 +426,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.reposition()
     }
 
-    /// Debug: OMI_DEMO_STATE=idle|listening|working|confirm|done|choice opens the panel with sample content.
+    /// Debug: OMI_DEMO_STATE=idle|listening|thinking|speaking|followup|working|confirm|critical|done|report|choice|
+    /// problem|unsupported|permission|offline|brief|nudge opens the panel with sample content.
     private func showDemo(_ name: String) {
         guard let panel else { return }
         switch name {
@@ -433,9 +438,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "confirm": panel.model.state = .confirm(ConfirmInfo(badge: "Send email · needs OK", question: "Send this reply to Rahul?",
             fields: [("To", "Rahul Mehta"), ("Subject", "Re: Q4 invoices")], bodyText: "Hi Rahul, attaching last week’s four invoices (10–16 Nov). Let me know if finance needs anything else before Monday.", attachment: "4 invoices · 1.2 MB"))
         case "done": panel.model.state = .done(summary: "Sent to Rahul, with 4 invoices attached.", steps: [StepItem("Found 4 invoices", .done, ms: "120 ms"), StepItem("Sent, and checked it’s in Sent", .done, ms: "210 ms")], undoLabel: "Undo · 9 s", cost: "₹0.04")
-        case "answer": panel.model.state = .answer(said: "how are you?", reply: "Pretty good, thanks! Quiet afternoon on my side. How's yours going?", details: nil); panel.model.followUp = true; panel.model.level = 0.3
-        case "problem": panel.model.state = .problem(title: "I can't reach the AI right now. Check your internet and try again.", detail: "", options: ["Try again"])
+        case "answer", "speaking": panel.model.state = .answer(said: "how far is the moon?", reply: "About 384,400 km on average. Light makes the trip in a little over a second.", details: nil); panel.model.speaking = true; panel.model.level = 0.3
+        case "followup": panel.model.state = .answer(said: "how are you?", reply: "Pretty good, thanks! Quiet afternoon on my side. How's yours going?", details: nil); panel.model.followUp = true; panel.model.level = 0.45
+        case "thinking": panel.model.state = .thinking(said: "What's on my calendar this afternoon?")
+        case "critical": panel.model.state = .confirm(ConfirmInfo(badge: "Delete files", question: "Move 38 files in Downloads to the Bin?",
+            fields: [("From", "~/Downloads"), ("Older than", "30 days")], bodyText: "Installers, zips and screenshots. Nothing in Documents or Desktop is touched.", primary: "Move to Bin", critical: true))
+        case "problem": panel.model.state = .problem(title: "I can't reach the AI right now.", detail: "Check your internet and try again.", options: ["Try again"])
+        case "report": panel.model.state = .done(summary: "Got it, I saved a report so this gets fixed.", steps: [], undoLabel: nil, cost: nil)
         case "choice": panel.model.state = .choice(question: "Which Rahul?", options: [ChoiceOption("Rahul Mehta", detail: "WhatsApp · chatted yesterday"), ChoiceOption("Rahul (Office)", detail: "Work email")])
+        case "unsupported": panel.model.state = .unsupported(message: "I can't book cabs yet.", alternative: "Open Uber in Chrome so you can book it yourself.")
+        case "permission": panel.model.state = .permission(title: "Add your AI provider.", why: "Settings → Providers. Simple commands and dictation still work.")
+        case "offline": panel.model.state = .offline(abilities: ["Open apps and change volume", "Dictation", "Timers and reminders"])
+        case "brief": panel.model.state = .card(CardInfo(id: "brief", badge: "Morning brief", title: "Good morning. Three things today.", rows: [
+            .init(id: "e1", glyph: "◷", text: "Design review with Priya", detail: "11:30 · Google Meet"),
+            .init(id: "m1", glyph: "✉", text: "Q4 invoices: Rahul replied", detail: "Important"),
+            .init(id: "l1", glyph: "☐", text: "Send the deck to Ankit", detail: "Due today")],
+            actions: [.init(id: "later", label: "Later"), .init(id: "read", label: "Read it to me", primary: true)]))
+        case "nudge": panel.model.state = .card(CardInfo(id: "nudge", badge: "Reminder", title: "Standup in 5 minutes", rows: [
+            .init(id: "e", glyph: "◷", text: "Daily standup", detail: "10:00 · Zoom", actions: [.init(id: "join", label: "Join")])],
+            actions: [.init(id: "snooze", label: "Snooze"), .init(id: "ok", label: "Got it", primary: true)]))
         default: panel.model.state = .idle(greeting: greeting(), recent: [RecentItem(glyph: "✉︎", text: "Emailed Q4 invoices to Rahul", time: "11:48"), RecentItem(glyph: "⌘", text: "Started dev mode for nument", time: "10:02")], suggestions: ["Summarize my inbox", "What's next today?", "Play lo-fi", "Clean up Downloads"], openLoops: ["Rahul, invoices, due Monday"])
         }
         panel.show()

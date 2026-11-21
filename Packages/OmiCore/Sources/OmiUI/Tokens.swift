@@ -92,29 +92,49 @@ public struct OmiMark: View {
     }
 }
 
+/// Primary action: accent-filled capsule (system look).
 public struct InkButtonStyle: ButtonStyle {
-    public init() {}
+    var tint: Color?
+    public init(tint: Color? = nil) { self.tint = tint }
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(OmiTheme.label(14))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).frame(height: 34)
-            .background(LinearGradient(colors: [OmiTheme.inkTop, OmiTheme.inkBottom], startPoint: .top, endPoint: .bottom), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
-            .scaleEffect(configuration.isPressed ? 0.975 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        InkBody(configuration: configuration, tint: tint)
+    }
+    private struct InkBody: View {
+        let configuration: ButtonStyleConfiguration
+        let tint: Color?
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(minHeight: 28)
+                .background((tint ?? Color.accentColor).gradient, in: Capsule())
+                .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 }
 
+/// Secondary action: quiet tinted capsule.
 public struct SoftButtonStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(OmiTheme.label(13))
-            .foregroundStyle(OmiTheme.tx)
-            .padding(.horizontal, 13).frame(height: 30)
-            .background(OmiTheme.soft, in: Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+        SoftBody(configuration: configuration)
+    }
+    private struct SoftBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12).frame(minHeight: 28)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.08), in: Capsule())
+                .opacity(enabled ? 1 : 0.45)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 }
 
@@ -124,17 +144,18 @@ public struct Badge: View {
     let tone: Tone
     public init(_ text: String, tone: Tone) { self.text = text; self.tone = tone }
     public var body: some View {
-        let (fg, bg): (Color, Color) = switch tone {
-        case .orange: (Color(hex: 0xB45309), Color(hex: 0xFFF4EA))
-        case .green: (OmiTheme.success, OmiTheme.successSoft)
-        case .yellow: (OmiTheme.warning, OmiTheme.warningSoft)
-        case .indigo: (OmiTheme.accent, OmiTheme.accentSoft)
-        case .gray: (OmiTheme.tx3, OmiTheme.soft)
-        case .red: (OmiTheme.danger, OmiTheme.dangerSoft)
+        let c: Color = switch tone {
+        case .orange: OmiColor.orange
+        case .green: OmiColor.green
+        case .yellow: OmiColor.orange
+        case .indigo: Color.accentColor
+        case .gray: OmiColor.gray
+        case .red: OmiColor.red
         }
-        Text(text).font(OmiTheme.label(12)).foregroundStyle(fg)
-            .padding(.horizontal, 9).frame(height: 22)
-            .background(bg, in: Capsule())
+        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(tone == .gray ? OmiColor.secondary : c)
+            .padding(.horizontal, 8).frame(height: 20)
+            .background(c.opacity(tone == .gray ? 0.14 : 0.15), in: Capsule())
+            .lineLimit(1)
     }
 }
 
@@ -142,9 +163,9 @@ public struct KeyCap: View {
     let text: String
     public init(_ text: String) { self.text = text }
     public var body: some View {
-        Text(text).font(.system(size: 11.5)).foregroundStyle(OmiTheme.tx3)
-            .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 20)
-            .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(OmiTheme.line2))
+        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 18)
+            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
     }
 }
