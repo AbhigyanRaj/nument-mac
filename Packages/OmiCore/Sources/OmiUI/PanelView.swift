@@ -1,3 +1,4 @@
+import AppKit
 import Observation
 import SwiftUI
 
@@ -119,286 +120,582 @@ public final class PanelModel {
 
 // MARK: - Panel view
 
+/// The Omi panel: one Liquid Glass sheet that drops from the menu-bar icon. Content morphs between states.
 public struct PanelView: View {
     @Bindable var model: PanelModel
     @FocusState private var typing: Bool
+    @State private var copied = false
     public init(model: PanelModel) { self.model = model }
+
+    public static let width: CGFloat = 400
+    static let radius: CGFloat = 26
+    static let side: CGFloat = 20
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                headline
-            }
-            .background(alignment: .top) {
-                Glow(mode: glowMode, level: model.level)
-                    .frame(height: 230).padding(.horizontal, -60).offset(y: -70)
-            }
-            .clipped()
-            bodySection
+            header
+            content
+                .padding(.horizontal, Self.side)
+                .padding(.top, 10)
+                .padding(.bottom, hasFooter ? 14 : 20)
+                .transition(.opacity)
+                .id(stateKind)
             footer
         }
-        .frame(width: OmiTheme.panelWidth)
-        .background(OmiTheme.bg)
-        .clipShape(RoundedRectangle(cornerRadius: OmiTheme.panelRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: OmiTheme.panelRadius, style: .continuous).strokeBorder(OmiTheme.line2.opacity(0.6), lineWidth: 0.5))
-        // No SwiftUI shadow: the window draws a native shadow that follows the rounded shape (no clipped edges).
-        .animation(OmiTheme.morphAnimation, value: model.state)
+        .frame(width: Self.width, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .omiGlass(in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+        .animation(OmiMotion.morph, value: stateKind)
+        .animation(OmiMotion.quick, value: model.followUp)
+        .animation(OmiMotion.quick, value: model.speaking)
     }
 
-    private var glowMode: Glow.Mode {
+    /// Coarse state identity: content cross-fades when this changes, and morphs smoothly otherwise.
+    private var stateKind: String {
         switch model.state {
-        case .listening: .live
-        case .done: .cool
-        case .problem, .unsupported, .permission, .offline: .warm
-        default: .calm
+        case .idle: "idle"
+        case .listening: "listening"
+        case .thinking: "thinking"
+        case .answer: "answer"
+        case .working: "working"
+        case .confirm: "confirm"
+        case .done: "done"
+        case .problem: "problem"
+        case .choice: "choice"
+        case .unsupported: "unsupported"
+        case .permission: "permission"
+        case .offline: "offline"
+        case .card(let c): "card-" + c.id
         }
     }
 
     // MARK: header
 
+    private var orbMode: VoiceOrb.Mode {
+        if model.followUp { return .listening }
+        switch model.state {
+        case .listening: return .listening
+        case .thinking, .working: return .thinking
+        case .answer: return model.speaking ? .speaking : .idle
+        case .done: return model.speaking ? .speaking : .success
+        case .problem, .permission, .offline, .unsupported: return .alert
+        default: return model.speaking ? .speaking : .idle
+        }
+    }
+
+    private var status: String {
+        if model.speaking { return "Speaking" }
+        if model.followUp { return "Listening" }
+        switch model.state {
+        case .idle: return model.quietMode ? "Quiet" : "Ready"
+        case .listening: return "Listening"
+        case .thinking: return "Thinking"
+        case .answer: return ""
+        case .working: return "Working"
+        case .confirm(let c): return c.badge
+        case .done: return "Done"
+        case .problem: return "Didn't work"
+        case .choice: return "Needs a choice"
+        case .unsupported: return "Not yet"
+        case .permission: return "Permission needed"
+        case .offline: return "Offline"
+        case .card(let c): return c.badge
+        }
+    }
+
+    /// Listening and thinking show a big orb in the content, so the header drops its small one.
+    private var heroOrb: Bool {
+        switch model.state {
+        case .listening, .thinking: !model.followUp
+        default: false
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
-            OmiMark(height: 12)
-            Text("omi").font(.custom(OmiTheme.figtree, size: 17).weight(.bold)).tracking(-0.6).foregroundStyle(OmiTheme.tx)
-            Spacer()
-            chip
-        }
-        .padding(.horizontal, 18).padding(.top, 16)
-    }
-
-    @ViewBuilder private var chip: some View {
-        switch model.state {
-        case .listening:
-            HStack(spacing: 6) { LevelBars(level: model.level); Text("Listening").font(OmiTheme.label(12.5)) }
-                .foregroundStyle(OmiTheme.tx2).padding(.horizontal, 11).frame(height: 26)
-                .background(OmiTheme.card.opacity(0.75), in: Capsule())
-        case .thinking: Badge("Thinking…", tone: .gray)
-        case .working: Badge("Working", tone: .indigo)
-        case .confirm(let c): Badge(c.badge, tone: c.critical ? .red : .orange)
-        case .done: Badge("Done", tone: .green)
-        case .problem: Badge("Didn't work", tone: .yellow)
-        case .choice: Badge("Needs a choice", tone: .yellow)
-        case .unsupported: Badge("Not yet", tone: .gray)
-        case .permission: Badge("Permission needed", tone: .yellow)
-        case .offline: Badge("Offline", tone: .gray)
-        case .card(let c): Badge(c.badge, tone: .indigo)
-        case .idle, .answer:
-            HStack(spacing: 6) { Circle().fill(OmiTheme.success).frame(width: 7, height: 7); Text(model.quietMode ? "Quiet" : "Ready") }
-                .font(OmiTheme.label(12.5)).foregroundStyle(OmiTheme.tx2)
-                .padding(.horizontal, 11).frame(height: 26).background(OmiTheme.card.opacity(0.75), in: Capsule())
-        }
-    }
-
-    // MARK: headline (serif)
-
-    @ViewBuilder private var headline: some View {
-        switch model.state {
-        case .idle(let greeting, _, _, _):
-            VStack(alignment: .leading, spacing: 10) {
-                serif(Text(greeting))
-                HStack(spacing: 6) {
-                    Text("Say “Hey Omi”, tap").foregroundStyle(OmiTheme.tx3)
-                    KeyCap("⌥")
-                    Text("or type").foregroundStyle(OmiTheme.tx3)
-                }.font(OmiTheme.body(14))
-                TextField("Ask or tell Omi to do something…", text: $model.typed)
-                    .textFieldStyle(.plain).font(OmiTheme.body(15)).focused($typing)
-                    .padding(.horizontal, 16).frame(height: 44)
-                    .background(OmiTheme.card, in: Capsule())
-                    .overlay(Capsule().strokeBorder(typing ? OmiTheme.accent : OmiTheme.line2, lineWidth: typing ? 1.5 : 1))
-                    .onSubmit { let t = model.typed; model.typed = ""; model.onSubmitText(t) }
+            if !heroOrb { VoiceOrb(mode: orbMode, level: model.level, size: 20).transition(.scale.combined(with: .opacity)) }
+            Text("Omi").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            if !status.isEmpty {
+                Text(status).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                    .contentTransition(.opacity)
             }
-            .padding(.horizontal, 22).padding(.top, 16).padding(.bottom, 18)
-        case .listening(let final, let interim):
-            serif(Text(final) + Text(interim.isEmpty ? "" : " " + interim).foregroundColor(OmiTheme.tx4))
-                .padding(.horizontal, 22).padding(.vertical, 18)
-        case .thinking(let said), .working(let said, _, _):
-            serif(Text(said)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .answer(_, let reply, _):
-            serif(Text(reply)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .confirm(let c): serif(Text(c.question)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .done(let summary, _, _, _): serif(Text(summary)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .problem(let title, _, _): serif(Text(title)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .choice(let q, _): serif(Text(q)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .unsupported(let m, _): serif(Text(m)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .permission(let t, _): serif(Text(t)).padding(.horizontal, 22).padding(.vertical, 18)
-        case .offline: serif(Text("You're offline.")).padding(.horizontal, 22).padding(.vertical, 18)
-        case .card(let c): serif(Text(c.title)).padding(.horizontal, 22).padding(.vertical, 18)
+            Spacer(minLength: 8)
+            headerTrailing
         }
+        .padding(.horizontal, Self.side - 2).padding(.top, 14).padding(.bottom, 2)
+        .frame(height: 44, alignment: .bottom)
     }
 
-    private func serif(_ t: Text) -> some View {
-        t.font(OmiTheme.spoken(26)).tracking(-0.5).lineSpacing(2).foregroundStyle(OmiTheme.tx)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: body
-
-    @ViewBuilder private var bodySection: some View {
+    @ViewBuilder private var headerTrailing: some View {
         switch model.state {
-        case .idle(_, let recent, let suggestions, let loops):
-            if !recent.isEmpty || !suggestions.isEmpty || !loops.isEmpty {
-                card {
-                    if !loops.isEmpty { section("Open loops"); ForEach(loops, id: \.self) { row(glyph: "◷", $0, trailing: nil) } }
-                    if !recent.isEmpty { section("Recent"); ForEach(recent) { row(glyph: $0.glyph, $0.text, trailing: $0.time) } }
-                    if !suggestions.isEmpty {
-                        section("Try")
-                        FlowChips(items: suggestions, action: model.onSuggestion).padding(.horizontal, 10).padding(.bottom, 10)
-                    }
-                }
-            }
-        case .working(_, let steps, _), .done(_, let steps, _, _):
-            if !steps.isEmpty { card { ForEach(steps) { StepRow(step: $0) } } }
-        case .answer(_, _, let details):
-            if let details, !details.isEmpty {
-                card { Text(details).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx2).padding(14).textSelection(.enabled) }
-            }
+        case .idle:
+            iconButton("gearshape", help: "Settings", action: model.onOpenSettings)
+        case .answer(_, let reply, let details):
+            copyButton(details.map { reply + "\n\n" + $0 } ?? reply)
+        case .done(let summary, _, _, _):
+            copyButton(summary)
         case .confirm(let c):
-            card {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(c.fields.enumerated()), id: \.offset) { _, f in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(f.0).font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).frame(width: 58, alignment: .leading)
-                            Text(f.1).font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx2)
-                        }
-                    }
-                    if !c.fields.isEmpty { Divider().overlay(OmiTheme.line).padding(.vertical, 4) }
-                    Text(c.bodyText).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx2).textSelection(.enabled)
-                    if let a = c.attachment {
-                        Label(a, systemImage: "doc.fill").font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx3)
-                            .padding(.horizontal, 10).padding(.vertical, 6).background(OmiTheme.soft, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                }.padding(16)
-            }
-        case .problem(_, let detail, _):
-            if !detail.isEmpty { card { Text(detail).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx3).padding(14) } }
-        case .choice(_, let options):
-            card {
-                ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
-                    Button { model.onOption(i) } label: {
-                        HStack(spacing: 12) {
-                            Text(String(o.title.prefix(1))).font(OmiTheme.label(14)).frame(width: 30, height: 30)
-                                .background(OmiTheme.accentSoft, in: Circle()).foregroundStyle(OmiTheme.accent)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(o.title).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)
-                                Text(o.detail).font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4)
-                            }
-                            Spacer()
-                            KeyCap("\(i + 1)")
-                        }.padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-            }
-        case .unsupported(_, let alt):
-            if let alt { card { Text(alt).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx2).padding(14) } }
-        case .permission(_, let why):
-            card { Text(why).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx3).padding(14) }
-        case .offline(let abilities):
-            card {
-                section("I can still do")
-                ForEach(abilities, id: \.self) { row(glyph: "✓", $0, trailing: nil) }
-            }
-        case .card(let c):
-            if !c.rows.isEmpty {
-                card {
-                    ForEach(c.rows) { r in
-                        HStack(alignment: .center, spacing: 12) {
-                            Text(r.glyph).font(.system(size: 13)).frame(width: 28, height: 28)
-                                .background(OmiTheme.soft, in: RoundedRectangle(cornerRadius: 9))
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(r.text).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx2).lineLimit(2)
-                                if let d = r.detail { Text(d).font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4).lineLimit(1) }
-                            }
-                            Spacer(minLength: 6)
-                            ForEach(r.actions) { a in
-                                Button(a.label) { model.onCardAction(a.id, r.id) }.buttonStyle(SoftButtonStyle())
-                            }
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                    }
-                }
-            }
-        case .listening, .thinking:
+            if c.critical { Image(systemName: "exclamationmark.shield.fill").foregroundStyle(OmiColor.red).font(.system(size: 14)) }
+        default:
             EmptyView()
         }
     }
 
-    private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(.vertical, 6)
+    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 26, height: 26).contentShape(Circle())
+        }
+        .buttonStyle(HoverCircleStyle())
+        .help(help).accessibilityLabel(help)
+    }
+
+    private func copyButton(_ text: String) -> some View {
+        iconButton(copied ? "checkmark" : "doc.on.doc", help: "Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+        }
+    }
+
+    // MARK: content
+
+    @ViewBuilder private var content: some View {
+        switch model.state {
+        case .idle(let greeting, let recent, let suggestions, let loops):
+            idle(greeting, recent, suggestions, loops)
+        case .listening(let final, let interim):
+            listening(final, interim)
+        case .thinking(let said):
+            thinking(said)
+        case .answer(let said, let reply, let details):
+            VStack(alignment: .leading, spacing: 10) {
+                if !said.isEmpty { heard(said) }
+                Text(reply).font(.system(size: 17)).lineSpacing(3).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let details, !details.isEmpty {
+                    Text(details).font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(2)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        case .working(let said, let steps, _):
+            VStack(alignment: .leading, spacing: 12) {
+                heard(said)
+                if !steps.isEmpty { stepList(steps) }
+            }
+        case .confirm(let c):
+            confirm(c)
+        case .done(let summary, let steps, _, _):
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(OmiColor.green)
+                    Text(summary).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if !steps.isEmpty { stepList(steps) }
+            }
+        case .problem(let title, let detail, _):
+            notice(symbol: "exclamationmark.triangle.fill", color: OmiColor.orange, title: title, detail: detail)
+        case .choice(let question, let options):
+            VStack(alignment: .leading, spacing: 12) {
+                headline(question)
+                VStack(spacing: 2) {
+                    ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
+                        ChoiceRow(index: i, option: o) { model.onOption(i) }
+                    }
+                }
+                .padding(4)
+                .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        case .unsupported(let message, let alt):
+            VStack(alignment: .leading, spacing: 12) {
+                notice(symbol: "questionmark.circle.fill", color: OmiColor.gray, title: message, detail: "")
+                if let alt {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Closest I can do").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        Text(alt).font(.system(size: 13)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        case .permission(let title, let why):
+            notice(symbol: "lock.fill", color: Color.accentColor, title: title, detail: why)
+        case .offline(let abilities):
+            VStack(alignment: .leading, spacing: 12) {
+                notice(symbol: "wifi.slash", color: OmiColor.gray, title: "You're offline.", detail: "")
+                if !abilities.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionLabel("I can still")
+                        ForEach(abilities, id: \.self) { a in
+                            Label { Text(a).font(.system(size: 13)) } icon: {
+                                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(OmiColor.green)
+                            }
+                        }
+                    }
+                }
+            }
+        case .card(let c):
+            card(c)
+        }
+    }
+
+    // MARK: idle
+
+    private func idle(_ greeting: String, _ recent: [RecentItem], _ suggestions: [String], _ loops: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(greeting).font(.system(size: 22, weight: .semibold)).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 5) {
+                    Text("Say \u{201C}Hey Omi\u{201D}, tap")
+                    KeyCap("⌥")
+                    Text("or type.")
+                }
+                .font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            askField
+            if !suggestions.isEmpty {
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(suggestions, id: \.self) { s in
+                        Button(s) { model.onSuggestion(s) }.buttonStyle(ChipStyle())
+                    }
+                }
+            }
+            if !loops.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("Open loops")
+                    ForEach(loops, id: \.self) { listRow(symbol: "circle.dashed", tint: OmiColor.orange, $0, trailing: nil) }
+                }
+            }
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("Recent")
+                    ForEach(recent) { listRow(symbol: Self.symbol(for: $0.glyph), tint: .secondary, $0.text, trailing: $0.time) }
+                }
+            }
+        }
+    }
+
+    private var askField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkle").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            TextField("Ask or tell Omi to do something", text: $model.typed)
+                .textFieldStyle(.plain).font(.system(size: 14)).focused($typing)
+                .onSubmit(submitTyped)
+            if !model.typed.trimmingCharacters(in: .whitespaces).isEmpty {
+                Button(action: submitTyped) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)).foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Send")
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .padding(.leading, 13).padding(.trailing, 7).frame(height: 38)
+        .background(OmiColor.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(typing ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.06), lineWidth: typing ? 1 : 0.5))
+        .animation(OmiMotion.quick, value: model.typed.isEmpty)
+    }
+
+    private func submitTyped() {
+        let t = model.typed
+        guard !t.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        model.typed = ""
+        model.onSubmitText(t)
+    }
+
+    // MARK: listening / thinking
+
+    private func listening(_ final: String, _ interim: String) -> some View {
+        VStack(spacing: 14) {
+            VoiceOrb(mode: .listening, level: model.level, size: 72)
+                .padding(.top, 4)
+            Group {
+                if final.isEmpty && interim.isEmpty {
+                    Text("Listening…").foregroundStyle(.secondary)
+                } else {
+                    Text(final).foregroundStyle(.primary)
+                        + Text(interim.isEmpty ? "" : (final.isEmpty ? "" : " ") + interim).foregroundStyle(.tertiary)
+                }
+            }
+            .font(.system(size: 19, weight: .medium))
+            .lineSpacing(2)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .contentTransition(.interpolate)
+            .animation(.easeOut(duration: 0.15), value: final + interim)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func thinking(_ said: String) -> some View {
+        VStack(spacing: 14) {
+            VoiceOrb(mode: .thinking, size: 44).padding(.top, 2)
+            VStack(spacing: 4) {
+                Text("Heard").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    .textCase(.uppercase).tracking(0.6)
+                Text(said.isEmpty ? "…" : said).font(.system(size: 17, weight: .medium)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.center).lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// "What you said" line above a reply or task.
+    private func heard(_ said: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "quote.opening").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
+            Text(said).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+        }
+    }
+
+    // MARK: confirm / card / notices
+
+    private func confirm(_ c: ConfirmInfo) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            headline(c.question)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(c.fields.enumerated()), id: \.offset) { i, f in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(f.0).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).frame(width: 76, alignment: .leading)
+                        Text(f.1).font(.system(size: 13)).foregroundStyle(.primary).textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 8)
+                    RowDivider()
+                }
+                Text(c.bodyText).font(.system(size: 13)).foregroundStyle(.primary).lineSpacing(2)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
+                if let a = c.attachment {
+                    Label(a, systemImage: "paperclip").font(.system(size: 12)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(OmiColor.fill, in: Capsule())
+                        .padding(.bottom, 10)
+                }
+            }
+            .padding(.horizontal, 12)
+            .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private func card(_ c: CardInfo) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            headline(c.title)
+            if !c.rows.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(c.rows.enumerated()), id: \.element.id) { i, r in
+                        if i > 0 { RowDivider().padding(.leading, 40) }
+                        HStack(alignment: .center, spacing: 10) {
+                            glyphTile(r.glyph)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.text).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(2)
+                                if let d = r.detail { Text(d).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                            }
+                            Spacer(minLength: 6)
+                            ForEach(r.actions) { a in
+                                Button(a.label) { model.onCardAction(a.id, r.id) }.buttonStyle(SoftButtonStyle()).controlSize(.small)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+    }
+
+    private func notice(symbol: String, color: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(color)
+                .frame(width: 32, height: 32)
+                .background(color.opacity(0.15), in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if !detail.isEmpty {
+                    Text(detail).font(.system(size: 13)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+            .padding(.top, 6)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: pieces
+
+    private func headline(_ t: String) -> some View {
+        Text(t).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(OmiTheme.card)
-            .overlay(alignment: .top) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
     }
-    private func section(_ t: String) -> some View {
-        Text(t).font(OmiTheme.label(12.5)).foregroundStyle(OmiTheme.tx4).padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 2)
+
+    private func sectionLabel(_ t: String) -> some View {
+        Text(t).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
     }
-    private func row(glyph: String, _ text: String, trailing: String?) -> some View {
-        HStack(spacing: 12) {
-            Text(glyph).font(.system(size: 13)).frame(width: 28, height: 28).background(OmiTheme.soft, in: RoundedRectangle(cornerRadius: 9))
-            Text(text).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx2).lineLimit(1)
-            Spacer()
-            if let trailing { Text(trailing).font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4) }
-        }.padding(.horizontal, 12).padding(.vertical, 5)
+
+    private func listRow(symbol: String, tint: some ShapeStyle, _ text: String, trailing: String?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 22, height: 22)
+                .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text(text).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1)
+            Spacer(minLength: 6)
+            if let trailing { Text(trailing).font(.system(size: 11.5)).foregroundStyle(.tertiary).monospacedDigit() }
+        }
     }
+
+    private func glyphTile(_ glyph: String) -> some View {
+        Group {
+            if let s = Self.knownSymbol(glyph) {
+                Image(systemName: s).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+            } else {
+                Text(glyph).font(.system(size: 13))
+            }
+        }
+        .frame(width: 28, height: 28)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func stepList(_ steps: [StepItem]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(steps) { StepRow(step: $0) }
+        }
+        .padding(.vertical, 4).padding(.horizontal, 12)
+        .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// Text glyphs from the agent mapped to SF Symbols.
+    static func knownSymbol(_ glyph: String) -> String? {
+        switch glyph.trimmingCharacters(in: .whitespaces) {
+        case "◷": "calendar"
+        case "✉", "✉︎": "envelope.fill"
+        case "💬": "message.fill"
+        case "☐": "circle"
+        case "ⓘ": "info.circle.fill"
+        case "↩": "arrowshape.turn.up.left.fill"
+        case "✓", "✔": "checkmark"
+        case "⌘": "command"
+        case "♪", "🎵": "music.note"
+        default: nil
+        }
+    }
+
+    static func symbol(for glyph: String) -> String { knownSymbol(glyph) ?? "clock" }
 
     // MARK: footer
 
-    @ViewBuilder private var footer: some View {
-        let followUpBar: AnyView? = {
-            if model.speaking, !model.followUp {
-                return AnyView(HStack(spacing: 6) {
-                    Image(systemName: "waveform").font(.system(size: 11, weight: .semibold)).foregroundStyle(OmiTheme.accent)
-                    hint("Talking"); Spacer(); hint("say \u{201C}stop\u{201D} or tap"); KeyCap("⌥")
-                })
-            }
-            guard model.followUp else { return nil }
+    private var hasFooter: Bool { footerKind != nil }
+
+    private enum FooterKind { case speaking, followUp, state }
+
+    private var footerKind: FooterKind? {
+        if model.speaking, !model.followUp { return .speaking }
+        if model.followUp {
             switch model.state {
-            case .answer, .done, .unsupported, .problem:
-                return AnyView(HStack(spacing: 8) {
-                    Circle().fill(OmiTheme.accent).frame(width: 7, height: 7)
-                        .scaleEffect(1 + min(model.level, 1) * 0.8).animation(.easeOut(duration: 0.12), value: model.level)
-                    hint("Listening, just keep talking"); Spacer(); KeyCap("esc"); hint("done")
-                })
-            default: return nil
+            case .answer, .done, .unsupported, .problem: return .followUp
+            default: break
             }
-        }()
-        let stateBar: AnyView? = switch model.state {
+        }
+        switch model.state {
+        case .idle, .listening, .working, .confirm, .permission, .card, .thinking: return .state
+        case .done(_, _, let undo, let cost): return undo != nil || cost != nil ? .state : nil
+        case .problem(_, _, let options): return options.isEmpty ? nil : .state
+        default: return nil
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        if let kind = footerKind {
+            Group {
+                switch kind {
+                case .speaking:
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                        hint("Say \u{201C}stop\u{201D} or tap")
+                        KeyCap("⌥")
+                        Spacer()
+                    }
+                case .followUp:
+                    HStack(spacing: 6) {
+                        LevelBars(level: model.level)
+                        hint("Listening, just keep talking")
+                        Spacer()
+                        KeyCap("esc"); hint("done")
+                    }
+                case .state:
+                    stateFooter
+                }
+            }
+            .padding(.horizontal, Self.side).padding(.bottom, 16)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var stateFooter: some View {
+        switch model.state {
         case .idle:
-            AnyView(HStack { hint("Listening for “Hey Omi”"); Spacer(); Button("Settings", action: model.onOpenSettings).buttonStyle(SoftButtonStyle()) })
+            HStack(spacing: 6) {
+                Circle().fill(model.quietMode ? OmiColor.gray : OmiColor.green).frame(width: 6, height: 6)
+                hint(model.quietMode ? "Quiet mode" : "Listening for \u{201C}Hey Omi\u{201D}")
+                Spacer()
+            }
         case .listening:
-            AnyView(HStack(spacing: 6) { KeyCap("esc"); hint("cancel"); Spacer(); hint("tap"); KeyCap("⌥"); hint("to close") })
+            HStack(spacing: 6) {
+                Spacer()
+                KeyCap("esc"); hint("cancel")
+                Text("·").foregroundStyle(.tertiary)
+                hint("tap"); KeyCap("⌥"); hint("to finish")
+                Spacer()
+            }
+        case .thinking:
+            HStack { Spacer(); KeyCap("esc"); hint("cancel"); Spacer() }
         case .working(_, _, let footer):
-            AnyView(HStack(spacing: 6) { KeyCap("⌘"); KeyCap("."); hint("stop"); Spacer(); hint(footer) })
+            HStack(spacing: 6) {
+                KeyCap("⌘ ."); hint("stop")
+                Spacer()
+                hint(footer).lineLimit(1)
+            }
         case .confirm(let c):
-            AnyView(HStack(spacing: 8) {
+            HStack(spacing: 8) {
                 Button("Edit", action: model.onEdit).buttonStyle(SoftButtonStyle())
-                Button("Cancel", action: model.onCancel).buttonStyle(SoftButtonStyle())
-                Spacer()
-                if !c.critical { hint("or say “yes”") }
-                Button { model.onPrimary() } label: { HStack(spacing: 6) { Text(c.primary); Text("⏎").opacity(0.6) } }
-                    .buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction)
-            })
+                Spacer(minLength: 4)
+                if !c.critical { hint("or say \u{201C}yes\u{201D}") }
+                Button("Cancel", action: model.onCancel).buttonStyle(SoftButtonStyle()).keyboardShortcut(.cancelAction)
+                Button(c.primary, action: model.onPrimary)
+                    .buttonStyle(InkButtonStyle(tint: c.critical ? OmiColor.red : nil)).keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
         case .done(_, _, let undo, let cost):
-            AnyView(HStack(spacing: 8) {
-                if let undo { Button(undo, action: model.onUndo).buttonStyle(SoftButtonStyle()) }
-                Spacer()
-                if let cost { hint(cost) }
-            })
-        case .problem(_, _, let options):
-            AnyView(HStack(spacing: 8) {
-                ForEach(Array(options.enumerated()), id: \.offset) { i, o in
-                    if i == 0 { Button(o) { model.onOption(i) }.buttonStyle(InkButtonStyle()) }
-                    else { Button(o) { model.onOption(i) }.buttonStyle(SoftButtonStyle()) }
+            HStack(spacing: 8) {
+                if let undo {
+                    Button(action: model.onUndo) { Label(undo, systemImage: "arrow.uturn.backward") }.buttonStyle(SoftButtonStyle())
                 }
                 Spacer()
-            })
+                if let cost { hint(cost) }
+            }
+        case .problem(_, _, let options):
+            HStack(spacing: 8) {
+                Spacer()
+                ForEach(Array(options.enumerated()).reversed(), id: \.offset) { i, o in
+                    if i == 0 { Button(o) { model.onOption(i) }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
+                    else { Button(o) { model.onOption(i) }.buttonStyle(SoftButtonStyle()) }
+                }
+            }
         case .permission:
-            AnyView(HStack { Spacer(); Button("Open Settings", action: model.onPrimary).buttonStyle(InkButtonStyle()) })
+            HStack { Spacer(); Button("Open Settings", action: model.onPrimary).buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
         case .card(let c):
-            AnyView(HStack(spacing: 8) {
+            HStack(spacing: 8) {
                 KeyCap("esc"); hint("close")
                 Spacer()
                 ForEach(c.actions.filter { !$0.primary }) { a in
@@ -407,17 +704,13 @@ public struct PanelView: View {
                 ForEach(c.actions.filter(\.primary)) { a in
                     Button(a.label) { model.onCardAction(a.id, nil) }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction)
                 }
-            })
-        default: nil
-        }
-        if let bar = followUpBar ?? stateBar {
-            bar.padding(.horizontal, 16).padding(.vertical, 12)
-                .background(OmiTheme.card)
-                .overlay(alignment: .top) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+            }
+        default:
+            EmptyView()
         }
     }
 
-    private func hint(_ t: String) -> some View { Text(t).font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4) }
+    private func hint(_ t: String) -> some View { Text(t).font(.system(size: 11.5)).foregroundStyle(.secondary) }
 }
 
 // MARK: - Pieces
@@ -425,22 +718,76 @@ public struct PanelView: View {
 struct StepRow: View {
     let step: StepItem
     var body: some View {
-        HStack(spacing: 12) {
-            icon
-            Text(step.text).font(OmiTheme.body(14.5)).foregroundStyle(step.status == .pending ? OmiTheme.tx4 : OmiTheme.tx2)
-            Spacer()
-            if let ms = step.ms { Text(ms).font(OmiTheme.meta()).monospacedDigit().foregroundStyle(OmiTheme.tx4) }
+        HStack(spacing: 10) {
+            icon.frame(width: 18, height: 18)
+            Text(step.text).font(.system(size: 13)).foregroundStyle(step.status == .pending ? .tertiary : .primary)
+                .lineLimit(2)
+            Spacer(minLength: 6)
+            if let ms = step.ms { Text(ms).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.tertiary) }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.vertical, 7)
         .accessibilityElement(children: .combine)
     }
     @ViewBuilder var icon: some View {
         switch step.status {
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(OmiTheme.accent).font(.system(size: 18))
-        case .running: ProgressView().controlSize(.small).frame(width: 18, height: 18)
-        case .pending: Circle().strokeBorder(OmiTheme.line2, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2])).frame(width: 18, height: 18)
-        case .warning: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color(hex: 0xFBBF24)).font(.system(size: 18))
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(OmiTheme.danger).font(.system(size: 18))
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(OmiColor.green).font(.system(size: 15))
+        case .running: ProgressView().controlSize(.small).scaleEffect(0.8)
+        case .pending: Circle().strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2])).frame(width: 14, height: 14)
+        case .warning: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(OmiColor.orange).font(.system(size: 15))
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(OmiColor.red).font(.system(size: 15))
+        }
+    }
+}
+
+/// One numbered option in an ask-user card.
+struct ChoiceRow: View {
+    let index: Int
+    let option: ChoiceOption
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text("\(index + 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    .frame(width: 24, height: 24).background(Color.accentColor.opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.title).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                    if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .background(hover ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .keyboardShortcut(KeyEquivalent(Character("\(min(index + 1, 9))")), modifiers: [])
+    }
+}
+
+struct ChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11).frame(height: 28)
+            .background(Color.primary.opacity(configuration.isPressed ? 0.13 : 0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+    }
+}
+
+struct HoverCircleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { HoverBody(configuration: configuration) }
+    private struct HoverBody: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hover = false
+        var body: some View {
+            configuration.label
+                .background(Color.primary.opacity(configuration.isPressed ? 0.14 : hover ? 0.08 : 0), in: Circle())
+                .onHover { hover = $0 }
         }
     }
 }
@@ -449,28 +796,12 @@ struct LevelBars: View {
     let level: Double
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(0..<6, id: \.self) { i in
-                let base: [Double] = [0.35, 0.7, 1, 0.6, 0.85, 0.3]
-                Capsule().fill(OmiTheme.orange).frame(width: 2.5, height: max(3, 12 * base[i] * (0.3 + 0.7 * level)))
+            ForEach(0..<5, id: \.self) { i in
+                let base: [Double] = [0.45, 0.8, 1, 0.7, 0.4]
+                Capsule().fill(Color.accentColor).frame(width: 2.5, height: max(3, 14 * base[i] * (0.35 + 0.65 * min(level, 1))))
             }
-        }.frame(height: 12)
-    }
-}
-
-struct FlowChips: View {
-    let items: [String]
-    let action: (String) -> Void
-    var body: some View {
-        // Simple wrap: two rows max for v1.
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) { ForEach(items.prefix(2), id: \.self, content: chip) }
-            if items.count > 2 { HStack(spacing: 6) { ForEach(items.dropFirst(2).prefix(2), id: \.self, content: chip) } }
         }
-    }
-    private func chip(_ s: String) -> some View {
-        Button(s) { action(s) }.buttonStyle(.plain)
-            .font(OmiTheme.body(13)).foregroundStyle(OmiTheme.tx2)
-            .padding(.horizontal, 12).frame(height: 30)
-            .background(OmiTheme.card, in: Capsule()).overlay(Capsule().strokeBorder(OmiTheme.line2))
+        .frame(height: 12)
+        .animation(.easeOut(duration: 0.1), value: level)
     }
 }
