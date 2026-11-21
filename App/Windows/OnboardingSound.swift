@@ -121,6 +121,12 @@ final class OnboardingSound {
         }
     }
 
+    /// Stops Omi's guide line (the owner acted first); a voice preview they asked for keeps playing.
+    func stopGuide() {
+        guard speaking, preview == nil else { return }
+        stopSpeaking()
+    }
+
     func stopSpeaking() {
         token += 1
         speakTask?.cancel()

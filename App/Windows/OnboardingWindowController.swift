@@ -28,11 +28,21 @@ final class OnboardingWindowController {
     static var isComplete: Bool {
         OmiIdentifiers.defaults.bool(forKey: "onboarding.completed")
     }
+    /// Where an unfinished setup left off (resumed on the next launch), and the name typed so far.
+    private static let stepKey = "onboarding.step"
+    private static let nameKey = "onboarding.name"
+    private var autoAdvance: DispatchWorkItem?
+    private var fakeKeys: Timer?
 
     init() {
         ChromeSetup.wire(model.chrome)
         model.requestMic = { [weak self] in
-            AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self?.refresh() } }
+            // Asked before and refused: macOS won't ask again, so open the Microphone pane instead.
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self?.refresh() } }
+            } else {
+                Self.openPane("Privacy_Microphone")
+            }
         }
         model.requestInputMonitoring = {
             if !GestureTap.requestPermission() { Self.openPane("Privacy_ListenEvent") }
@@ -46,6 +56,8 @@ final class OnboardingWindowController {
         }
         model.finish = { [weak self] name in
             OmiIdentifiers.defaults.set(true, forKey: "onboarding.completed")
+            OmiIdentifiers.defaults.removeObject(forKey: Self.stepKey)
+            OmiIdentifiers.defaults.removeObject(forKey: Self.nameKey)
             self?.close()
             self?.onFinished(name)
         }
@@ -65,8 +77,14 @@ final class OnboardingWindowController {
             m.guideSpeaking = speaking && preview == nil
             m.previewing = speaking ? preview : nil
         }
+        // Resume an unfinished setup where it was left.
+        if !Self.isComplete, let step = OnboardingModel.Step(rawValue: OmiIdentifiers.defaults.integer(forKey: Self.stepKey)) {
+            model.step = step
+            model.name = OmiIdentifiers.defaults.string(forKey: Self.nameKey) ?? ""
+        }
         model.onStep = { [weak self] step in self?.stepChanged(step) }
         observeRecording()
+        observePermissions()
     }
 
     func show() {
@@ -82,7 +100,7 @@ final class OnboardingWindowController {
             w.isOpaque = false
             w.hasShadow = true
             w.appearance = NSAppearance(named: .aqua)   // setup is always light
-            let host = NSHostingView(rootView: OnboardingView(model: model))
+            let host = NSHostingView(rootView: OnboardingView(model: model, passive: demo))
             host.sizingOptions = []
             host.frame = NSRect(origin: .zero, size: size)
             w.contentView = host
@@ -90,6 +108,9 @@ final class OnboardingWindowController {
             window = w
             model.close = { [weak self] in self?.close() }
             w.onClose = { [weak self] in self?.windowClosed() }
+            w.onEscape = { [weak self] in self?.model.escape() }
+            // Acting before Omi finishes its line (a click, a key) quiets the line.
+            w.onUserAction = { [weak self] in self?.sound.stopGuide() }
             occlusion = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, let w = self.window else { return }
@@ -101,8 +122,13 @@ final class OnboardingWindowController {
         if !demo, poll == nil { poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         } }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+        if demo {
+            // Demo / check runs never take focus from whatever the owner is doing.
+            window?.orderFrontRegardless()
+        } else {
+            NSApp.activate()
+            window?.makeKeyAndOrderFront(nil)
+        }
         if firstShow {
             sound.start()
             sound.prewarm(voice: narratorVoice)
@@ -115,6 +141,8 @@ final class OnboardingWindowController {
     func startDemo() {
         demo = true
         let m = model
+        m.step = .welcome
+        m.name = ""
         func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
         }
@@ -153,15 +181,57 @@ final class OnboardingWindowController {
                 m.level = min(1, 0.15 + 0.7 * abs(sin(t * 3.1)) * abs(sin(t * 1.7 + 1)) + Double.random(in: 0...0.1))
             }
         }
+        // The keys step presses Option, then Control, so the keycaps can be seen working (no key monitor in demos).
+        fakeKeys = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard m.step == .keys else { m.optionDown = false; m.controlDown = false; return }
+                let c = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2)
+                m.optionDown = c > 0.6 && c < 1.0
+                m.controlDown = c > 1.9 && c < 2.3
+            }
+        }
         m.finish = { _ in
             // Loop back to the start with everything un-granted.
             m.micAllowed = false; m.inputMonitoringAllowed = false; m.accessibilityAllowed = false; m.screenAllowed = false
             m.enrolled = [false, false, false]; m.name = ""; m.triedIt = false
             m.optionFelt = false; m.controlFelt = false
+            m.sendErrorReports = false; m.speaksHindi = false; m.chosenVoice = "phonon:Juniper"
             for i in m.chrome.profiles.indices { m.chrome.profiles[i].connected = false }
             m.step = .welcome
         }
         show()
+        if ProcessInfo.processInfo.environment["OMI_DEMO_AUTOPLAY"] == "1" { autoplay() }
+    }
+
+    /// OMI_DEMO_AUTOPLAY=1 (with tour-onboarding): walks the whole flow by itself, as if someone were clicking.
+    private func autoplay() {
+        let m = model
+        var at = 0.0
+        func step(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { MainActor.assumeIsolated { f() } }
+            at += s
+        }
+        step(3.0) {}
+        step(1.2) { m.next() }                                            // → name
+        for (i, _) in "Abhigyan".enumerated() {
+            step(0.12) { m.name = String("Abhigyan".prefix(i + 1)) }
+        }
+        step(1.2) {}
+        step(2.2) { m.next() }                                            // → voice
+        step(2.4) { m.chosenVoice = "phonon:Harper" }
+        step(1.4) { m.speaksHindi = true; m.chosenHindiVoice = m.hindiVoices.first?.id ?? "" }
+        step(2.0) { m.next() }                                            // → permissions
+        step(1.6) { m.requestMic() }
+        step(1.6) { m.openAccessibility() }
+        step(3.0) { m.requestInputMonitoring() }                          // auto-advances to teach
+        for i in 0..<3 { step(2.4) { m.recordPhrase(i) } }
+        step(4.0) { m.next() }                                            // → keys
+        step(1.4) { m.next() }                                            // → chrome
+        step(2.6) { if let p = m.chrome.profiles.first { m.chrome.setUp(p.id) } }
+        step(1.6) { m.next() }                                            // → done
+        step(1.6) { m.sendErrorReports = true }
+        step(3.0) { m.finish(m.name) }                                    // loops
+        step(0) { [weak self] in self?.autoplay() }
     }
 
     func close() {
@@ -175,6 +245,9 @@ final class OnboardingWindowController {
         meter.stop()
         fakeLevel?.invalidate()
         fakeLevel = nil
+        fakeKeys?.invalidate()
+        fakeKeys = nil
+        autoAdvance?.cancel()
         lineWork?.cancel()
         removeKeyMonitors()
         sound.stop()
@@ -187,7 +260,12 @@ final class OnboardingWindowController {
     private var narratorVoice: String { model.chosenVoice.isEmpty ? "phonon:Juniper" : model.chosenVoice }
 
     private func stepChanged(_ step: OnboardingModel.Step, delay: Double = 0.55) {
-        if step == .keys { installKeyMonitors() } else { removeKeyMonitors() }
+        if !demo {
+            OmiIdentifiers.defaults.set(step.rawValue, forKey: Self.stepKey)
+            OmiIdentifiers.defaults.set(model.name, forKey: Self.nameKey)
+        }
+        autoAdvance?.cancel()
+        if step == .keys, !demo { installKeyMonitors() } else { removeKeyMonitors() }
         updateMeter()
         if step == .chrome, !demo { ChromeSetup.refresh(model.chrome) }
         sound.stopSpeaking()
@@ -227,6 +305,30 @@ final class OnboardingWindowController {
                 self.observeRecording()
             }
         }
+    }
+
+    /// Permissions: once the last required one is granted while the step is showing, move on after 0.6 s.
+    private func observePermissions() {
+        let before = model.requiredPermissionsGranted
+        withObservationTracking { _ = model.requiredPermissionsGranted } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if !before, self.model.requiredPermissionsGranted, self.model.step == .permissions { self.scheduleAutoAdvance() }
+                self.observePermissions()
+            }
+        }
+    }
+
+    private func scheduleAutoAdvance() {
+        autoAdvance?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.model.step == .permissions, self.model.requiredPermissionsGranted else { return }
+                self.model.next()
+            }
+        }
+        autoAdvance = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     /// The mic level drives the permissions and teach scenes (real mic only, once allowed, while visible).
@@ -274,12 +376,21 @@ final class OnboardingWindowController {
     }
 }
 
-/// Borderless window whose whole surface is the setup glass. Esc and ⌘W close it.
+/// Borderless setup window. Esc goes back a step (closes on the first), ⌘W closes.
 final class SetupWindow: NSWindow {
     var onClose: () -> Void = {}
+    var onEscape: () -> Void = {}
+    var onUserAction: () -> Void = {}
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-    override func cancelOperation(_ sender: Any?) { close() }
+    override func cancelOperation(_ sender: Any?) { onEscape() }
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .keyDown: onUserAction()
+        default: break
+        }
+        super.sendEvent(event)
+    }
     override func close() {
         super.close()
         onClose()

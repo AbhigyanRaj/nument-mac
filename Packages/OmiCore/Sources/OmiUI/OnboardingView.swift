@@ -7,8 +7,14 @@ import SwiftUI
 public final class OnboardingModel {
     public enum Step: Int, CaseIterable, Sendable { case welcome, name, language, permissions, teach, keys, chrome, done }
     public var step: Step = .welcome {
-        didSet { if step != oldValue { onStep(step) } }
+        didSet {
+            guard step != oldValue else { return }
+            forward = step.rawValue > oldValue.rawValue
+            onStep(step)
+        }
     }
+    /// The last step change went forward (content slides in from the right) or back.
+    public private(set) var forward = true
     /// Called whenever the step changes (narration, key monitor, mic meter).
     public var onStep: (Step) -> Void = { _ in }
 
@@ -85,83 +91,113 @@ public final class OnboardingModel {
         name.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
     }
 
+    public var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+
     public func next() { if let n = Step(rawValue: step.rawValue + 1) { step = n } }
     public func back() { if let p = Step(rawValue: step.rawValue - 1) { step = p } }
+    /// Esc: back one step, or close the window on the first.
+    public func escape() { step == .welcome ? close() : back() }
 
-    /// What Omi says on each step (short, warm, no dashes).
+    /// Six numbered steps between Welcome and Done: progress segments filled, and the eyebrow.
+    public var progress: Int { min(step.rawValue, 6) }
+    public var eyebrow: String {
+        switch step {
+        case .welcome: "Welcome"
+        case .done: "All set"
+        default: "Step \(step.rawValue) of 6"
+        }
+    }
+
+    /// What Omi says on each step (short, warm, no dashes; at most 15 words).
     public func line(for step: Step) -> String {
         switch step {
-        case .welcome: "Hi, I'm Omi. Let's get you set up, it takes about a minute."
+        case .welcome: "Hi, I'm Omi. Let's get you set up. It takes about a minute."
         case .name: "First things first. What should I call you?"
-        case .language: "Which languages do you speak? And pick a voice you like for me."
-        case .permissions: "I need a few permissions to hear you and help on your Mac."
+        case .language: firstName.isEmpty ? "Pick a voice you like for me. Tap play to hear it."
+            : "Nice to meet you, \(firstName). Pick a voice you like for me."
+        case .permissions: "macOS will ask a few questions. Allow each one, and I'll take it from there."
         case .teach: "Read these three lines aloud, so only your voice can wake me."
-        case .keys: "Now try your keys. Press option, then control."
-        case .chrome: "Want me in Chrome too? Set up a profile, or skip for now."
+        case .keys: "Now try your keys. Tap option, then control."
+        case .chrome: "Want me in Chrome too? It's optional. You can skip it."
         case .done: firstName.isEmpty ? "You're all set. Tap option, or just say Hey Omi."
             : "You're all set, \(firstName). Tap option, or just say Hey Omi."
         }
     }
 }
 
-/// Setup: an airy light window. Left, a confident headline and the step's controls; right, a porthole onto a
-/// slowly drifting dawn sky with a live mini scene for the step. Omi talks you through it over calm music.
+/// Setup (Paper): an 880×560 white window. Left, an eyebrow, a Newsreader title, one line of body and the step's
+/// controls; right, a soft grey panel with a live mini scene. Omi narrates each step over soft music.
 public struct OnboardingView: View {
     @Bindable var model: OnboardingModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var forward = true
-    public init(model: OnboardingModel) { self.model = model }
+    /// Demo / check runs: never take keyboard focus.
+    var passive: Bool
+    public init(model: OnboardingModel, passive: Bool = false) { self.model = model; self.passive = passive }
 
-    public static let size = CGSize(width: 1100, height: 720)
-    static let radius: CGFloat = 28
+    public static let size = CGSize(width: 880, height: 560)
+    static let radius: CGFloat = 16
 
     public var body: some View {
-        ZStack {
-            SetupBackdrop()
-            HStack(alignment: .center, spacing: 0) {
-                ZStack(alignment: .leading) {
-                    StepColumn(model: model, go: go)
-                        .id(model.step)
-                        .transition(reduceMotion ? .opacity : .asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: 14)).animation(.easeOut(duration: 0.45).delay(0.08)),
-                            removal: .opacity.animation(.easeIn(duration: 0.16))))
-                }
-                .frame(width: 452, alignment: .leading)
-                .padding(.leading, 92)
-                Spacer(minLength: 0)
-                Porthole(model: model)
-                    .padding(.trailing, 86)
-            }
-            .padding(.top, 10)
-            VStack(spacing: 0) {
-                SetupProgress(value: Double(model.step.rawValue + 1) / Double(OnboardingModel.Step.allCases.count))
-                    .padding(.horizontal, 30).padding(.top, 22)
-                Spacer()
-                HStack {
-                    if model.step != .welcome {
-                        Button("Back") { go(false) }.buttonStyle(QuietButtonStyle())
-                            .transition(.opacity)
-                    }
-                    Spacer()
-                    SpeakerButton(on: model.soundOn, speaking: model.guideSpeaking) {
-                        model.soundOn.toggle(); model.setSound(model.soundOn)
-                    }
-                }
-                .padding(.horizontal, 22).padding(.bottom, 20)
-            }
+        ZStack(alignment: .topLeading) {
+            Paper.surface
+            // Left column: x 56, y 96.
+            StepColumn(model: model, passive: passive)
+                .id(model.step)
+                .transition(stepTransition)
+                .frame(width: 372, alignment: .topLeading)
+                .padding(.leading, 56).padding(.top, 96)
+            // Right hero: 330×400, 36 from the right, 70 from the top.
+            Hero(model: model)
+                .frame(width: 330, height: 400)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .offset(x: Self.size.width - 36 - 330, y: 70)
+            SetupProgress(filled: model.progress)
+                .frame(maxWidth: .infinity).padding(.top, 18)
+            footer
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color(hex: 0x0F172A).opacity(0.08), lineWidth: 1))
         .environment(\.colorScheme, .light)
-        .foregroundStyle(SetupInk.text, SetupInk.secondary, SetupInk.tertiary)
-        .tint(SetupInk.accent)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.5, dampingFraction: 0.88), value: model.step)
+        .foregroundStyle(Paper.ink)
+        .tint(Paper.accent)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Paper.outQuint(0.42), value: model.step)
     }
 
-    private func go(_ forward: Bool) {
-        self.forward = forward
-        forward ? model.next() : model.back()
+    /// 16 pt slide + fade, 420 ms ease-out-quint; fades only under Reduce Motion.
+    private var stepTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        let d: CGFloat = model.forward ? 16 : -16
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: d)).animation(Paper.outQuint(0.42).delay(0.05)),
+            removal: .opacity.combined(with: .offset(x: -d * 0.5)).animation(.easeIn(duration: 0.14)))
+    }
+
+    private var footer: some View {
+        VStack {
+            Spacer()
+            HStack {
+                if model.step != .welcome {
+                    let from = model.step
+                    Button { if model.step == from { model.back() } } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.left").font(.system(size: 9.5, weight: .semibold))
+                            Text("Back")
+                        }
+                    }
+                    .buttonStyle(PaperTextStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .help("Back (esc)")
+                    .transition(.opacity)
+                }
+                // (Esc on the first step reaches the window, which closes setup; progress is kept.)
+                Spacer()
+                SpeakerButton(on: model.soundOn, speaking: model.guideSpeaking) {
+                    model.soundOn.toggle(); model.setSound(model.soundOn)
+                }
+            }
+            .padding(.leading, 16).padding(.trailing, 14).padding(.bottom, 12)
+        }
     }
 }
 
@@ -169,65 +205,93 @@ public struct OnboardingView: View {
 
 private struct StepColumn: View {
     @Bindable var model: OnboardingModel
-    let go: (Bool) -> Void
+    let passive: Bool
     @FocusState private var nameFocused: Bool
+    @State private var help = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Eyebrow(model.eyebrow)
             Text(title)
-                .font(.system(size: 40, weight: .semibold)).tracking(-0.8)
-                .foregroundStyle(SetupInk.text)
-                .lineSpacing(2)
+                .font(Paper.title(26)).tracking(-0.52)
+                .lineSpacing(-1)
+                .foregroundStyle(Paper.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(subtitle)
-                .font(.system(size: 17)).foregroundStyle(SetupInk.secondary)
-                .lineSpacing(3)
+                .padding(.top, 10)
+                .accessibilityAddTraits(.isHeader)
+            bodyText
+                .font(Paper.ui(13)).foregroundStyle(Paper.ink3)
+                .lineSpacing(3.5)
+                .frame(maxWidth: 340, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
-            controls.padding(.top, 30)
-            HStack(spacing: 22) {
+                .padding(.top, 8)
+            controls.padding(.top, controlsGap)
+            HStack(spacing: 10) {
                 primary
                 secondary
             }
-            .padding(.top, 30)
-            if model.step == .done {
-                Toggle(isOn: $model.sendErrorReports) {
-                    Text("Send error reports when something fails. Names masked, never audio.")
-                        .font(.system(size: 12)).foregroundStyle(SetupInk.tertiary)
-                }
-                .toggleStyle(.checkbox).controlSize(.small)
-                .padding(.top, 22)
+            .padding(.top, 22)
+            if help, let h = helpText {
+                helpLine(h).padding(.top, 12).transition(.opacity.combined(with: .offset(y: -4)))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.easeOut(duration: 0.2), value: help)
     }
+
+    private var controlsGap: CGFloat { model.step == .welcome ? 22 : 18 }
 
     // MARK: copy
 
     private var title: String {
         switch model.step {
-        case .welcome: "Meet Omi"
-        case .name: "What should Omi call you?"
-        case .language: "Which languages do you speak?"
+        case .welcome: "Talk to your Mac.\nIt talks back."
+        case .name: "What should I call you?"
+        case .language: "Pick Omi\u{2019}s voice"
         case .permissions: "Let Omi hear and help"
         case .teach: "Teach Omi your voice"
         case .keys: "Try your two keys"
-        case .chrome: "Bring Omi into Chrome"
-        case .done: model.firstName.isEmpty ? "You're all set" : "You're all set, \(model.firstName)"
+        case .chrome: "Omi in Chrome"
+        case .done: "Say \u{201C}Hey Omi\u{201D}\nwhenever you need me."
         }
     }
 
-    private var subtitle: String {
+    @ViewBuilder private var bodyText: some View {
         switch model.step {
-        case .welcome: "Your Mac, by voice. Ask for anything and Omi gets it done, right where you are."
-        case .name: "Omi uses it when it talks to you. Your first name is plenty."
-        case .language: "Omi understands both, even mixed in one sentence. Then pick how Omi sounds."
-        case .permissions: "macOS asks once for each. Everything Omi hears stays on this Mac."
-        case .teach: "Say each line once, so only you can wake Omi."
-        case .keys: "Tap \u{2325} option to talk to Omi. Tap \u{2303} control to dictate into any app."
-        case .chrome: "Optional. Omi can read pages, switch tabs and play videos for you."
-        case .done: "Omi lives in your menu bar. Call it any time, from any app."
+        case .welcome: Text("Omi listens when you call it, does the task, and remembers what matters. About a minute to set up.")
+        case .name: Text("Omi uses it when it talks to you. You can change it later.")
+        case .language: Text("You can change it anytime. Hindi replies use their own voice.")
+        case .permissions: Text("macOS asks once for each. Everything stays on this Mac.")
+        case .teach: Text("Read each line aloud once, so only your voice can wake Omi.")
+        case .keys:
+            Text("Tap ") + Text("\u{2325} Option").foregroundStyle(Paper.ink).font(Paper.ui(13, .medium))
+                + Text(" to talk and ") + Text("\u{2303} Control").foregroundStyle(Paper.ink).font(Paper.ui(13, .medium))
+                + Text(" to dictate. They light up when Omi feels them.")
+        case .chrome: Text("Optional. Omi can read pages, switch tabs and play videos for you.")
+        case .done: Text("I\u{2019}ll sit in your menu bar. Right-click it for settings.")
         }
+    }
+
+    private var helpText: String? {
+        switch model.step {
+        case .permissions: "Already on? In System Settings, turn Omi off and on again, then come back here."
+        case .keys: "Omi needs Input Monitoring to feel the keys. Turn it on for Omi, then try again."
+        default: nil
+        }
+    }
+
+    private func helpLine(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(Paper.ink3)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text).font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
+                if model.step == .keys {
+                    Button("Open Input Monitoring") { model.requestInputMonitoring() }
+                        .buttonStyle(PaperTextStyle()).padding(.leading, -6).foregroundStyle(Paper.accent)
+                }
+            }
+        }
+        .frame(maxWidth: 340, alignment: .leading)
     }
 
     // MARK: controls
@@ -236,291 +300,243 @@ private struct StepColumn: View {
         switch model.step {
         case .welcome: welcomeControls
         case .name: nameControls
-        case .language: languageControls
+        case .language: LanguageControls(model: model)
         case .permissions: permissionControls
-        case .teach: teachControls
-        case .keys: keyControls
-        case .chrome: chromeControls
+        case .teach: TeachControls(model: model)
+        case .keys: EmptyView()
+        case .chrome: ChromeControls(model: model)
         case .done: doneControls
         }
     }
 
     private var welcomeControls: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            featureLine("com.spotify.client", "Play music, open files and folders")
-            featureLine("net.whatsapp.WhatsApp", "Send messages, read the day's chats")
-            featureLine("com.apple.iCal", "Check your calendar, set reminders")
+        VStack(alignment: .leading, spacing: 10) {
+            feature("option", "Tap Option to talk")
+            feature("control", "Tap Control to dictate")
+            feature("waveform", "Say \u{201C}Hey Omi\u{201D} anytime")
         }
     }
 
-    private func featureLine(_ app: String, _ text: String) -> some View {
-        HStack(spacing: 12) {
-            AppIcon(app, size: 30, fallback: ("sparkles", SetupInk.accent))
-                .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
-            Text(text).font(.system(size: 15)).foregroundStyle(SetupInk.text.opacity(0.82))
+    private func feature(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            KeyGlyphSmall(symbol)
+            Text(text).font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
         }
     }
 
     private var nameControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Your name").font(.system(size: 13, weight: .medium)).foregroundStyle(SetupInk.secondary)
-            TextField("", text: $model.name, prompt: Text("e.g. Abhigyan").foregroundStyle(SetupInk.tertiary))
-                .textFieldStyle(.plain)
-                .font(.system(size: 17))
-                .focused($nameFocused)
-                .onSubmit { if hasName { go(true) } }
-                .modifier(SetupField(focused: nameFocused))
-        }
-        .padding(20)
-        .setupCard()
-        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { nameFocused = true } }
+        TextField("", text: $model.name, prompt: Text("Your first name").foregroundStyle(Paper.ink4))
+            .textFieldStyle(.plain)
+            .focused($nameFocused)
+            .onSubmit { if model.hasName, model.step == .name { model.next() } }
+            .modifier(PaperFieldFrame(focused: nameFocused))
+            .frame(width: 260)
+            .accessibilityLabel("Your first name")
+            .onAppear {
+                guard !passive else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { nameFocused = true }
+            }
     }
 
-    private var languageControls: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                LanguageChip(title: "English", native: "English", on: true, locked: true) {}
-                LanguageChip(title: "Hindi", native: "हिन्दी", on: model.speaksHindi) {
+    private var permissionControls: some View {
+        VStack(spacing: 0) {
+            PermissionRow(symbol: "mic.fill", color: Color(hex: 0xFF3B30), title: "Microphone", reason: "Hear you",
+                          granted: model.micAllowed, action: model.requestMic)
+            rule
+            PermissionRow(symbol: "accessibility", color: Color(hex: 0x0A84FF), title: "Accessibility", reason: "Type and click",
+                          granted: model.accessibilityAllowed, action: model.openAccessibility)
+            rule
+            PermissionRow(symbol: "keyboard", color: Color(hex: 0x8E8E93), title: "Input Monitoring", reason: "Your \u{2325} and \u{2303} keys",
+                          granted: model.inputMonitoringAllowed, action: model.requestInputMonitoring)
+            rule
+            PermissionRow(symbol: "rectangle.dashed.badge.record", color: Color(hex: 0xAF52DE), title: "Screen Recording",
+                          reason: "Optional", granted: model.screenAllowed, action: model.requestScreen)
+        }
+        .frame(width: 380)
+    }
+
+    private var rule: some View { Rectangle().fill(Paper.hairline).frame(height: 1) }
+
+    private var doneControls: some View {
+        HStack(spacing: 8) {
+            PaperSwitch(isOn: $model.sendErrorReports, label: "Send anonymous error reports")
+            Text("Send anonymous error reports").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
+                .onTapGesture { model.sendErrorReports.toggle() }
+        }
+        .help("When a task fails: tool errors and timings with names masked. Never audio or your messages.")
+    }
+
+    // MARK: buttons
+
+    @ViewBuilder private var primary: some View {
+        switch model.step {
+        case .welcome: pill("Get started") { model.next() }
+        case .name: pill("Continue", enabled: model.hasName) { model.next() }
+        case .permissions: pill("Continue", enabled: model.requiredPermissionsGranted) { model.next() }
+        case .keys: pill(model.optionFelt || model.controlFelt ? "Works" : "Continue") { model.next() }
+        case .done: pill("Done") { model.finish(model.name) }
+        default: pill("Continue") { model.next() }
+        }
+    }
+
+    @ViewBuilder private var secondary: some View {
+        switch model.step {
+        case .name where !model.hasName: quiet("Skip") { model.next() }
+        case .teach where !model.enrolled.allSatisfy({ $0 }): quiet("Skip for now") { model.next() }
+        case .permissions where !model.requiredPermissionsGranted: quiet("Not working?") { help.toggle() }
+        case .keys where !(model.optionFelt && model.controlFelt): quiet("Not working?") { help.toggle() }
+        default: EmptyView()
+        }
+    }
+
+    /// The step's primary action (Return). Acts once per step even if Return also reached a text field.
+    private func pill(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        let from = model.step
+        return Button { if model.step == from { action() } } label: { Text(title).contentTransition(.opacity) }
+            .buttonStyle(PaperPrimaryStyle())
+            .disabled(!enabled)
+            .keyboardShortcut(.defaultAction)
+    }
+
+    private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(PaperTextStyle())
+    }
+}
+
+// MARK: - Step controls
+
+private struct LanguageControls: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 6) {
+                Text("I speak").font(Paper.ui(12)).foregroundStyle(Paper.ink3).padding(.trailing, 4)
+                LanguageChip(title: "English", on: true, locked: true) {}
+                LanguageChip(title: "Hindi  \u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940}", on: model.speaksHindi) {
                     model.speaksHindi.toggle()
                     if model.speaksHindi, model.chosenHindiVoice.isEmpty, let f = model.hindiVoices.first {
                         model.chosenHindiVoice = f.id; model.chooseHindiVoice(f.id)
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Omi's voice").font(.system(size: 13, weight: .medium)).foregroundStyle(SetupInk.secondary)
-                HStack(spacing: 10) {
-                    ForEach(model.voices) { v in
-                        VoiceTile(voice: v, chosen: model.chosenVoice == v.id, playing: model.previewing == v.id) {
-                            model.chosenVoice = v.id; model.chooseVoice(v.id); model.previewVoice(v.id)
-                        }
-                    }
+            VStack(spacing: 0) {
+                ForEach(model.voices) { v in
+                    VoiceRow(name: v.name, detail: v.detail.lowercased(), chosen: model.chosenVoice == v.id,
+                             playing: model.previewing == v.id,
+                             select: { model.chosenVoice = v.id; model.chooseVoice(v.id); model.previewVoice(v.id) },
+                             play: { model.previewVoice(v.id) })
                 }
                 if model.speaksHindi, !model.hindiVoices.isEmpty {
-                    Text("Hindi voice").font(.system(size: 13, weight: .medium)).foregroundStyle(SetupInk.secondary)
-                        .padding(.top, 6)
-                    HStack(spacing: 10) {
-                        ForEach(model.hindiVoices) { v in
-                            VoiceTile(voice: v, chosen: model.chosenHindiVoice == v.id, playing: model.previewing == v.id) {
-                                model.chosenHindiVoice = v.id; model.chooseHindiVoice(v.id); model.previewVoice(v.id)
-                            }
-                        }
-                    }
-                    .transition(.opacity.combined(with: .offset(y: -6)))
+                    HindiRow(model: model).transition(.opacity.combined(with: .offset(y: -6)))
                 }
             }
+            .frame(width: 380)
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: model.speaksHindi)
-    }
-
-    private var permissionControls: some View {
-        VStack(spacing: 0) {
-            PermissionRow(symbol: "mic.fill", color: Color(hex: 0xFF9F0A), title: "Microphone", reason: "So Omi can hear you",
-                          granted: model.micAllowed, action: model.requestMic)
-            divider
-            PermissionRow(symbol: "accessibility", color: Color(hex: 0x0A84FF), title: "Accessibility", reason: "To type, click and switch apps",
-                          granted: model.accessibilityAllowed, action: model.openAccessibility)
-            divider
-            PermissionRow(symbol: "keyboard.fill", color: Color(hex: 0x8E8E93), title: "Input Monitoring", reason: "To feel your \u{2325} and \u{2303} taps",
-                          granted: model.inputMonitoringAllowed, action: model.requestInputMonitoring)
-            divider
-            PermissionRow(symbol: "rectangle.dashed.badge.record", color: Color(hex: 0xBF5AF2), title: "Screen Recording",
-                          reason: "Optional, to see what's on screen", granted: model.screenAllowed, action: model.requestScreen)
-        }
-        .padding(.horizontal, 18)
-        .setupCard()
-    }
-
-    private var divider: some View { Rectangle().fill(SetupInk.hairline).frame(height: 0.5).padding(.leading, 46) }
-
-    private var teachControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { i in
-                    if i > 0 { divider }
-                    TeachRow(index: i, model: model)
-                }
-            }
-            .padding(.horizontal, 18)
-            .setupCard()
-            Text(model.enrollMessage.isEmpty ? " " : model.enrollMessage)
-                .font(.system(size: 13)).foregroundStyle(SetupInk.secondary)
-                .contentTransition(.opacity)
-                .padding(.leading, 4)
-        }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.enrolled)
-        .animation(.easeOut(duration: 0.2), value: model.recordingIndex)
-    }
-
-    private var keyControls: some View {
-        VStack(spacing: 0) {
-            KeyRow(key: "\u{2325}", name: "Option", detail: "Tap to talk to Omi", felt: model.optionFelt)
-            divider
-            KeyRow(key: "\u{2303}", name: "Control", detail: "Tap to dictate anywhere", felt: model.controlFelt)
-        }
-        .padding(.horizontal, 18)
-        .setupCard()
-    }
-
-    @ViewBuilder private var chromeControls: some View {
-        let c = model.chrome
-        if c.chromeInstalled, !c.profiles.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(spacing: 0) {
-                    ForEach(Array(c.profiles.prefix(3).enumerated()), id: \.element.id) { i, p in
-                        if i > 0 { divider }
-                        ChromeProfileLine(profile: p, settingUp: c.settingUp == p.id) { c.setUp(p.id) }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .setupCard()
-                if let id = c.settingUp, let p = c.profiles.first(where: { $0.id == id }), !p.connected {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "info.circle.fill").foregroundStyle(SetupInk.accent).font(.system(size: 14))
-                        Text("In Chrome, turn on Developer mode, click Load unpacked, then press \u{2318}\u{21E7}G and \u{2318}V. The folder path is already copied.")
-                            .font(.system(size: 12.5)).foregroundStyle(SetupInk.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: c.profiles)
-            .animation(.easeOut(duration: 0.2), value: c.settingUp)
-        } else {
-            HStack(spacing: 14) {
-                AppIcon("com.google.Chrome", size: 36, fallback: ("globe", OmiColor.blue))
-                Text(c.chromeInstalled ? "Open Chrome once, then come back." : "Chrome isn't installed. You can add it later in Settings.")
-                    .font(.system(size: 14)).foregroundStyle(SetupInk.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if c.chromeInstalled {
-                    Button("Open", action: model.openChromeExtensions).buttonStyle(SmallGlassButtonStyle())
-                }
-            }
-            .padding(18)
-            .setupCard()
-        }
-    }
-
-    private var doneControls: some View {
-        VStack(spacing: 0) {
-            TipRow(leading: AnyView(KeyGlyph("\u{2325}")), title: "Tap option and speak", detail: "Omi acts in the app you're in")
-            divider
-            TipRow(leading: AnyView(Image(systemName: "waveform").font(.system(size: 14, weight: .semibold)).foregroundStyle(SetupInk.accent)
-                        .frame(width: 30, height: 30).background(SetupInk.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))),
-                   title: "Or just say \u{201C}Hey Omi\u{201D}", detail: "Hands free, from across the room")
-            divider
-            TipRow(leading: AnyView(KeyGlyph("\u{2303}")), title: "Tap control to dictate", detail: "Type with your voice in any text field")
-        }
-        .padding(.horizontal, 18)
-        .setupCard()
-    }
-
-    // MARK: buttons
-
-    private var hasName: Bool { !model.name.trimmingCharacters(in: .whitespaces).isEmpty }
-
-    @ViewBuilder private var primary: some View {
-        switch model.step {
-        case .welcome: pill("Get started") { go(true) }
-        case .name: pill("Continue", enabled: hasName) { go(true) }
-        case .permissions: pill("Continue", enabled: model.requiredPermissionsGranted) { go(true) }
-        case .done: pill("Start using Omi") { model.finish(model.name) }
-        default: pill("Continue") { go(true) }
-        }
-    }
-
-    @ViewBuilder private var secondary: some View {
-        switch model.step {
-        case .name where !hasName: quiet("Skip for now") { go(true) }
-        case .teach where !model.enrolled.allSatisfy({ $0 }): quiet("Skip for now") { go(true) }
-        case .chrome where !(model.chromeConnected || model.chrome.anyConnected): quiet("Skip for now") { go(true) }
-        case .keys where !(model.optionFelt || model.controlFelt): quiet("Not working?") { model.requestInputMonitoring() }
-        default: EmptyView()
-        }
-    }
-
-    private func pill(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title) }
-            .buttonStyle(GlassPillStyle())
-            .disabled(!enabled)
-            .keyboardShortcut(.defaultAction)
-    }
-
-    private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).buttonStyle(QuietButtonStyle())
+        .animation(.easeOut(duration: 0.22), value: model.speaksHindi)
     }
 }
 
-// MARK: - Rows
-
+/// A small bordered toggle chip (24 pt). Selected: indigo hairline and a 10% wash.
 private struct LanguageChip: View {
-    let title: String, native: String
+    let title: String
     let on: Bool
     var locked = false
     let action: () -> Void
+    @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(on ? AnyShapeStyle(SetupInk.accentFill) : AnyShapeStyle(Color.white))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(on ? Color.clear : SetupInk.hairlineStrong, lineWidth: 1))
-                    if on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white) }
-                }
-                .frame(width: 20, height: 20)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(SetupInk.text)
-                    Text(native).font(.system(size: 13)).foregroundStyle(SetupInk.secondary)
-                }
-                Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Paper.accent) }
+                Text(title).font(Paper.ui(12, on ? .medium : .regular)).foregroundStyle(on ? Paper.ink : Paper.ink2)
             }
-            .padding(.horizontal, 16).frame(height: 62)
-            .frame(maxWidth: .infinity)
-            .background(on ? SetupInk.accent.opacity(0.07) : Color.white.opacity(0.9),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(on ? SetupInk.accent.opacity(0.45) : SetupInk.hairline, lineWidth: 1))
-            .shadow(color: Color(hex: 0x5A4A3A).opacity(0.05), radius: 8, y: 3)
-            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 10).frame(height: 24)
+            .background(on ? Paper.accentSoft : (hover ? Paper.soft : Paper.surface), in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? Paper.accent.opacity(0.45) : Paper.hairline, lineWidth: 1))
+            .contentShape(Capsule())
         }
-        .buttonStyle(PressScaleStyle())
-        .disabled(locked)
-        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: on)
+        .buttonStyle(.plain)
+        .onHover { hover = $0 && !locked }
+        .help(locked ? "Omi always understands English" : "")
+        .animation(.easeOut(duration: 0.15), value: on)
+        .accessibilityValue(on ? "selected" : "")
     }
 }
 
-private struct VoiceTile: View {
-    let voice: OnboardingModel.VoiceOption
+private struct VoiceRow: View {
+    let name: String, detail: String
     let chosen: Bool
+    let playing: Bool
+    let select: () -> Void
+    let play: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: select) {
+                HStack(spacing: 10) {
+                    PaperRadio(on: chosen)
+                    Text(name).font(Paper.ui(13, chosen ? .medium : .regular)).foregroundStyle(Paper.ink)
+                    Text(detail).font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(name), \(detail)")
+            .accessibilityValue(chosen ? "selected" : "")
+            PlayButton(playing: playing, action: play)
+        }
+        .frame(height: 40)
+        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
+    }
+}
+
+private struct PlayButton: View {
     let playing: Bool
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(voice.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(SetupInk.text)
-                    Spacer(minLength: 4)
-                    Image(systemName: playing ? "speaker.wave.2.fill" : "play.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(chosen ? .white : SetupInk.secondary)
-                        .symbolEffect(.variableColor.iterative, options: .repeating, isActive: playing)
-                        .frame(width: 22, height: 22)
-                        .background(chosen ? AnyShapeStyle(SetupInk.accentFill) : AnyShapeStyle(Color.black.opacity(0.05)), in: Circle())
-                }
-                Text(voice.detail).font(.system(size: 12)).foregroundStyle(SetupInk.secondary).lineLimit(1)
+            HStack(spacing: 4) {
+                Image(systemName: playing ? "speaker.wave.2.fill" : "play.fill")
+                    .font(.system(size: playing ? 9.5 : 8, weight: .semibold))
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: playing)
+                    .frame(width: 13)
+                Text(playing ? "Playing" : "Play")
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(chosen ? SetupInk.accent.opacity(0.07) : Color.white.opacity(0.9),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(chosen ? SetupInk.accent.opacity(0.5) : SetupInk.hairline, lineWidth: 1))
-            .shadow(color: Color(hex: 0x5A4A3A).opacity(0.05), radius: 8, y: 3)
-            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(PressScaleStyle())
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: chosen)
+        .buttonStyle(PaperTextStyle())
+        .accessibilityLabel(playing ? "Playing preview" : "Play preview")
+    }
+}
+
+private struct HindiRow: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        let playing = model.previewing.map { id in model.hindiVoices.contains { $0.id == id } } ?? false
+        HStack(spacing: 10) {
+            Image(systemName: "character.bubble").font(.system(size: 11)).foregroundStyle(Paper.ink3).frame(width: 16)
+            Text("Hindi").font(Paper.ui(13)).foregroundStyle(Paper.ink)
+            HStack(spacing: 4) {
+                ForEach(model.hindiVoices) { v in
+                    let on = model.chosenHindiVoice == v.id
+                    Button { model.chosenHindiVoice = v.id; model.chooseHindiVoice(v.id); model.previewVoice(v.id) } label: {
+                        Text(v.name).font(Paper.ui(11.5, on ? .medium : .regular)).foregroundStyle(on ? Paper.ink : Paper.ink3)
+                            .padding(.horizontal, 8).frame(height: 20)
+                            .background(on ? Paper.surface : .clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? Paper.hairline : .clear, lineWidth: 1))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(v.detail)
+                    .accessibilityLabel("Hindi voice \(v.name), \(v.detail)")
+                }
+            }
+            .padding(2).background(Paper.soft, in: Capsule())
+            Text("for Hindi replies").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).lineLimit(1)
+            Spacer(minLength: 4)
+            PlayButton(playing: playing) { model.previewVoice(model.chosenHindiVoice.isEmpty ? (model.hindiVoices.first?.id ?? "") : model.chosenHindiVoice) }
+        }
+        .frame(height: 40)
+        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
     }
 }
 
@@ -529,28 +545,44 @@ private struct PermissionRow: View {
     let granted: Bool
     let action: () -> Void
     var body: some View {
-        HStack(spacing: 14) {
-            SymbolTile(symbol, color: color, size: 32)
-                .shadow(color: color.opacity(0.25), radius: 4, y: 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(SetupInk.text)
-                Text(reason).font(.system(size: 12.5)).foregroundStyle(SetupInk.secondary)
+        HStack(spacing: 10) {
+            IconSquare(symbol, color)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(Paper.ui(13, .medium)).foregroundStyle(Paper.ink)
+                Text(reason).font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             ZStack(alignment: .trailing) {
                 if granted {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 24)).symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color(hex: 0x0A84FF))
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    PaperCheck().transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else {
-                    Button("Allow", action: action).buttonStyle(SmallGlassButtonStyle()).transition(.opacity)
+                    Button("Allow", action: action).buttonStyle(PaperSoftStyle()).transition(.opacity)
+                        .accessibilityLabel("Allow \(title)")
                 }
             }
-            .frame(width: 80, alignment: .trailing)
+            .frame(width: 64, alignment: .trailing)
             .animation(.spring(response: 0.35, dampingFraction: 0.62), value: granted)
         }
-        .frame(height: 64)
+        .frame(height: 40)
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(granted ? "allowed" : "not allowed")
+    }
+}
+
+private struct TeachControls: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 0) {
+                ForEach(0..<3, id: \.self) { i in TeachRow(index: i, model: model) }
+            }
+            .frame(width: 380)
+            Text(model.enrollMessage.isEmpty ? " " : model.enrollMessage)
+                .font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+                .contentTransition(.opacity)
+        }
+        .animation(.easeOut(duration: 0.2), value: model.enrolled)
+        .animation(.easeOut(duration: 0.2), value: model.recordingIndex)
     }
 }
 
@@ -561,80 +593,72 @@ private struct TeachRow: View {
         let done = model.enrolled[index]
         let current = model.enrolled.firstIndex(of: false) == index
         let recording = model.recordingIndex == index
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             ZStack {
-                Circle().fill(done ? AnyShapeStyle(Color(hex: 0x0A84FF)) : AnyShapeStyle(current ? SetupInk.accent.opacity(0.14) : Color.black.opacity(0.04)))
-                if done {
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                } else {
-                    Text("\(index + 1)").font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(current ? SetupInk.accentDeep : SetupInk.tertiary)
+                if done { PaperCheck().transition(.scale(scale: 0.4).combined(with: .opacity)) } else {
+                    Text("\(index + 1)").font(Paper.ui(10.5, .medium))
+                        .foregroundStyle(current ? Paper.ink : Paper.ink4)
+                        .frame(width: 18, height: 18)
+                        .overlay(Circle().strokeBorder(current ? Paper.ink.opacity(0.5) : Paper.hairline, lineWidth: 1))
                 }
             }
-            .frame(width: 28, height: 28)
+            .frame(width: 18)
+            .animation(.spring(response: 0.35, dampingFraction: 0.62), value: done)
             Text("\u{201C}\(OnboardingModel.enrollPhrases[index])\u{201D}")
-                .font(.system(size: 14.5, weight: current ? .medium : .regular))
-                .foregroundStyle(done || current ? SetupInk.text : SetupInk.tertiary)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+                .font(Paper.ui(12.5))
+                .foregroundStyle(done || current ? Paper.ink : Paper.ink4)
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Spacer(minLength: 6)
             if current {
                 Button { model.recordPhrase(index) } label: {
-                    HStack(spacing: 6) {
-                        if recording {
-                            LevelDots(level: model.level).frame(width: 22, height: 12)
-                        } else {
-                            Circle().fill(Color(hex: 0xFF453A)).frame(width: 8, height: 8)
+                    HStack(spacing: 5) {
+                        if recording { LevelDots(level: model.level).frame(width: 12, height: 10) } else {
+                            Circle().fill(Color(hex: 0xFF3B30)).frame(width: 6, height: 6)
                         }
                         Text(recording ? "Listening" : "Record")
                     }
                 }
-                .buttonStyle(SmallGlassButtonStyle())
+                .buttonStyle(PaperSoftStyle())
                 .disabled(model.recordingIndex != nil || !model.enrollAvailable)
+                .transition(.opacity)
             }
         }
-        .frame(minHeight: 62)
+        .frame(height: 40)
+        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
     }
 }
 
-private struct KeyRow: View {
-    let key: String, name: String, detail: String
-    let felt: Bool
+private struct ChromeControls: View {
+    @Bindable var model: OnboardingModel
     var body: some View {
-        HStack(spacing: 14) {
-            KeyGlyph(key)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.system(size: 15, weight: .medium)).foregroundStyle(SetupInk.text)
-                Text(detail).font(.system(size: 12.5)).foregroundStyle(SetupInk.secondary)
-            }
-            Spacer()
-            ZStack {
-                if felt {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color(hex: 0x0A84FF))
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
-                } else {
-                    Text("Press it").font(.system(size: 12.5)).foregroundStyle(SetupInk.tertiary).transition(.opacity)
+        let c = model.chrome
+        if c.chromeInstalled, !c.profiles.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 0) {
+                    ForEach(c.profiles.prefix(4)) { p in
+                        ChromeProfileLine(profile: p, settingUp: c.settingUp == p.id) { c.setUp(p.id) }
+                    }
+                }
+                .frame(width: 380)
+                if let id = c.settingUp, let p = c.profiles.first(where: { $0.id == id }), !p.connected {
+                    Text("In Chrome: turn on Developer mode, click Load unpacked, then press \u{2318}\u{21E7}G and \u{2318}V. The folder path is copied.")
+                        .font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+                        .frame(maxWidth: 360, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
                 }
             }
-            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: felt)
-        }
-        .frame(height: 64)
-    }
-}
-
-private struct TipRow: View {
-    let leading: AnyView
-    let title: String, detail: String
-    var body: some View {
-        HStack(spacing: 14) {
-            leading
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(SetupInk.text)
-                Text(detail).font(.system(size: 12.5)).foregroundStyle(SetupInk.secondary)
+            .animation(.easeOut(duration: 0.2), value: c.profiles)
+            .animation(.easeOut(duration: 0.2), value: c.settingUp)
+        } else {
+            HStack(spacing: 10) {
+                Text(c.chromeInstalled ? "Open Chrome once, then come back." : "Chrome isn\u{2019}t installed. You can add it later in Settings.")
+                    .font(Paper.ui(12.5)).foregroundStyle(Paper.ink3)
+                if c.chromeInstalled {
+                    Button("Open Chrome", action: model.openChromeExtensions).buttonStyle(PaperSoftStyle())
+                }
             }
-            Spacer(minLength: 0)
         }
-        .frame(height: 58)
     }
 }
 
@@ -643,26 +667,26 @@ private struct ChromeProfileLine: View {
     let settingUp: Bool
     let setUp: () -> Void
     var body: some View {
-        HStack(spacing: 14) {
-            ChromeAvatar(profile: profile, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(profile.name).font(.system(size: 15, weight: .medium)).foregroundStyle(SetupInk.text).lineLimit(1)
-                Text(profile.email.isEmpty ? "Not signed in" : profile.email).font(.system(size: 12.5)).foregroundStyle(SetupInk.secondary).lineLimit(1)
+        HStack(spacing: 10) {
+            ChromeAvatar(profile: profile, size: 22)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(profile.name).font(Paper.ui(13, .medium)).foregroundStyle(Paper.ink).lineLimit(1)
+                Text(profile.email.isEmpty ? "Not signed in" : profile.email).font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             ZStack(alignment: .trailing) {
                 if profile.connected {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color(hex: 0x0A84FF))
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    PaperCheck().transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else if settingUp {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.mini)
                 } else {
-                    Button("Set up", action: setUp).buttonStyle(SmallGlassButtonStyle())
+                    Button("Set up", action: setUp).buttonStyle(PaperSoftStyle())
                 }
             }
-            .frame(width: 80, alignment: .trailing)
+            .frame(width: 64, alignment: .trailing)
+            .animation(.spring(response: 0.35, dampingFraction: 0.62), value: profile.connected)
         }
-        .frame(height: 62)
+        .frame(height: 40)
+        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
     }
 }

@@ -96,7 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
             }
             if demo == "tour-coach" {
-                CoachMark.show(under: item.button)
+                // Wait until the status item has its place in the menu bar.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { CoachMark.show(under: item.button) }
                 return
             }
             if demo == "tour-onboarding" {
