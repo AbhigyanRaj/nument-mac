@@ -27,6 +27,24 @@ final class DemoTour {
         m.level = min(1, 0.18 + 0.7 * speech + Double.random(in: 0...0.12))
     }
 
+    /// Wake on `app`, then stream `words` into the pill.
+    private func say(_ words: [String], app: String, step: (Double, @escaping @MainActor () -> Void) -> Void) {
+        let m = panel.model
+        step(1.0) { [self] in
+            m.speaking = false; m.followUp = false; m.result = nil
+            m.state = .listening(final: "", interim: "")
+            live = true
+            panel.show()
+            m.frontApp = app
+        }
+        for i in words.indices {
+            step(0.34) {
+                m.state = .listening(final: words[..<i].joined(separator: " "), interim: words[i])
+            }
+        }
+        step(0.5) { m.state = .listening(final: words.joined(separator: " "), interim: "") }
+    }
+
     /// One pass of the script; schedules the next pass at the end.
     private func run() {
         round += 1
@@ -37,70 +55,48 @@ final class DemoTour {
             at += seconds
         }
 
-        // Wake: the pill springs out of the icon.
-        step(1.6) { [self] in
-            m.speaking = false; m.followUp = false; m.result = nil
-            m.state = .listening(final: "", interim: "")
-            live = true
-            panel.show()
+        // 1. "Tell Rahul I'm running late" from WhatsApp: pill, heard, confirm, sent chip.
+        say(["tell", "rahul", "i\u{2019}m", "running", "late"], app: "net.whatsapp.WhatsApp", step: step)
+        step(2.0) { [self] in live = false; m.state = .thinking(said: "Tell Rahul I\u{2019}m running late") }
+        step(4.2) {
+            m.state = .confirm(ConfirmInfo(badge: "WhatsApp · needs OK", question: "Send this to Rahul?",
+                                           fields: [("To", "Rahul Mehta")], bodyText: "Running 10 minutes late, start without me.",
+                                           primary: "Send"))
         }
-        // Words stream in.
-        let words = ["play", "anuv", "jain", "on", "spotify"]
-        for i in words.indices {
-            step(0.32) {
-                let done = words[..<i].joined(separator: " ")
-                m.state = .listening(final: done, interim: words[i])
-            }
+        step(1.8) {
+            m.state = .done(summary: "Sent to Rahul.", steps: [], undoLabel: nil, cost: nil)
+            m.result = PanelResult(kind: .message, title: "Rahul Mehta", subtitle: "WhatsApp", chip: "Sent to Rahul",
+                                   appBundleID: "net.whatsapp.WhatsApp")
         }
-        step(0.6) { m.state = .listening(final: words.joined(separator: " "), interim: "") }
-        // Heard + shimmer.
-        step(2.2) { [self] in
-            live = false
-            m.state = .thinking(said: "Play Anuv Jain on Spotify")
-        }
-        // Answer: reply, result, chips; Omi speaking.
-        step(2.4) {
-            m.state = .answer(said: "Play Anuv Jain on Spotify", reply: "Playing Tu Keh De Toh.", details: nil)
+        step(3.2) { [self] in panel.collapse(after: 2.6) }
+        step(3.2) {}
+
+        // 2. "Play Anuv Jain": pill, heard, answer with the song, chips, live chip.
+        say(["play", "anuv", "jain"], app: "com.apple.Notes", step: step)
+        step(1.8) { [self] in live = false; m.state = .thinking(said: "Play Anuv Jain") }
+        step(1.6) {
+            m.state = .answer(said: "Play Anuv Jain", reply: "Playing Tu Keh De Toh.", details: nil)
             m.result = PanelResult(kind: .media, title: "Tu Keh De Toh", subtitle: "Anuv Jain", chip: "Now playing", playing: true,
                                    actions: [.init(id: "next", label: "Next"), .init(id: "more", label: "More like this")])
             m.speaking = true
         }
-        // Follow-up window.
-        step(1.6) { [self] in m.speaking = false; m.followUp = true; live = true }
-        step(0.9) { m.followUp = false; m.state = .listening(final: "who sings it", interim: "") }
-        step(1.6) { [self] in live = false; m.state = .thinking(said: "Who sings it?") }
-        step(3.0) {
-            m.state = .answer(said: "Who sings it?", reply: "Anuv Jain. It's from his 2023 album, Dastakhat.", details: nil)
-            m.result = PanelResult(kind: .media, title: "Tu Keh De Toh", subtitle: "Anuv Jain", chip: "Now playing", playing: true)
+        step(2.6) { [self] in m.speaking = false; m.followUp = true; live = true }
+        step(1.4) { [self] in m.followUp = false; live = false }
+        step(1.4) { [self] in panel.collapse(after: 3.0) }
+        step(3.6) {}
+
+        // 3. "What's next today?": the reply and a calendar result with Join.
+        say(["what\u{2019}s", "next", "today"], app: "com.apple.mail", step: step)
+        step(1.6) { [self] in live = false; m.state = .thinking(said: "What\u{2019}s next today?") }
+        step(3.6) {
+            m.state = .answer(said: "What\u{2019}s next today?", reply: "Standup at 11 with Rahul.", details: nil)
+            m.result = PanelResult(kind: .event, title: "Standup", subtitle: "11:00 · Google Meet",
+                                   actions: [.init(id: "join", label: "Join")], appBundleID: "com.apple.iCal")
         }
-        // Shrink to the live chip, then melt back.
-        step(4.2) { [self] in panel.collapse(after: 3.4) }
-        step(1.0) {}
-        // Home (what a click on the icon shows).
-        step(3.4) { [self] in
-            m.state = .idle(greeting: "Good afternoon, Abhigyan.", recent: [
-                RecentItem(glyph: "✓", text: "Played Anuv Jain on Spotify", time: "12:41"),
-                RecentItem(glyph: "✉︎", text: "Emailed Q4 invoices to Rahul", time: "11:48")],
-                suggestions: ["Any unread on WhatsApp?", "Play lo-fi", "What's next today?"], openLoops: [])
-            panel.show()
-        }
-        step(0.9) { [self] in panel.hide() }
-        // Confirm: the exact message, Edit / Cancel / Send.
-        step(3.6) { [self] in
-            m.state = .confirm(ConfirmInfo(badge: "WhatsApp · needs OK", question: "Send this to Rahul?",
-                                           fields: [("To", "Rahul Mehta")], bodyText: "Running 10 minutes late, start without me.",
-                                           primary: "Send"))
-            panel.show()
-        }
-        // Ask-user choices.
-        step(3.2) {
-            m.state = .choice(question: "Which Rahul?", options: [
-                ChoiceOption("Rahul Mehta", detail: "WhatsApp"), ChoiceOption("Rahul (Office)", detail: "Work email"),
-                ChoiceOption("Rahul Verma", detail: "iMessage")])
-        }
-        step(0.9) { [self] in panel.hide() }
-        // A proactive notice.
-        step(4.0) { [self] in
+        step(1.0) { [self] in panel.hide() }
+
+        // 4. A proactive notice.
+        step(4.2) { [self] in
             m.state = .card(CardInfo(id: "brief-\(round)", badge: "Morning brief", title: "Three things today.", rows: [
                 .init(id: "e1", glyph: "◷", text: "Design review with Priya", detail: "11:30 · Google Meet"),
                 .init(id: "m1", glyph: "✉", text: "Rahul replied about Q4 invoices", detail: "Important"),
@@ -108,7 +104,7 @@ final class DemoTour {
                 actions: [.init(id: "later", label: "Later"), .init(id: "read", label: "Read it to me", primary: true)]))
             panel.show()
         }
-        step(1.6) { [self] in panel.hide() }
+        step(1.4) { [self] in panel.hide() }
         step(0) { [self] in run() }
     }
 }

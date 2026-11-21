@@ -76,6 +76,10 @@ final class PanelController {
         model.chip = false
         reposition()
         if !panel.isVisible || !model.presented {
+            // The app the owner is in leads the listening pill.
+            if let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier != Bundle.main.bundleIdentifier {
+                model.frontApp = app.bundleIdentifier
+            }
             panel.alphaValue = 1
             panel.orderFrontRegardless()
             DispatchQueue.main.async { [weak self] in self?.model.presented = true }
@@ -89,7 +93,7 @@ final class PanelController {
         generation += 1
         let gen = generation
         model.presented = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == gen else { return }
                 self.panel.orderOut(nil)
