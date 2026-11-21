@@ -994,6 +994,7 @@ final class VoiceCoordinator {
         turnTask = Task { [weak self] in
             var spoken = "", display = ""
             var steps: [StepItem] = []
+            var tools: [String: String] = [:]   // step id → tool, for the result layer
             self?.ackSent = false
             self?.replyCut = false
             defer { voiceOut?.finish() }
@@ -1005,6 +1006,7 @@ final class VoiceCoordinator {
                 case .stepStarted(let s):
                     self.runningSteps += 1; self.lastStepActivity = .now
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
+                    tools[s.id] = s.tool
                     // Slow task, nothing said yet: a quick human "on it" so silence doesn't feel broken.
                     if steps.count == 1, spoken.isEmpty, let out = voiceOut {
                         let ackHinglish = Self.spokenLanguage(for: said) == .hinglish
@@ -1055,6 +1057,7 @@ final class VoiceCoordinator {
                     } else if !outSpoken.isEmpty {
                         self.panel.model.state = .answer(said: said, reply: outSpoken, details: outDisplay.isEmpty ? nil : outDisplay)
                     }
+                    if outcome.status != .failed { self.panel.model.result = Self.result(steps: steps, tools: tools) }
                 default: break
                 }
                 self.panel.reposition()
@@ -1110,7 +1113,7 @@ final class VoiceCoordinator {
             }
             Task { [weak self] in try? await Task.sleep(for: .seconds(1.5)); if self?.mode == .idle { self?.panel.hide() } }
         } else {
-            panel.hide()
+            panel.collapse()
             setActiveAudio(false)
         }
         startWakeListening()
@@ -1141,7 +1144,7 @@ final class VoiceCoordinator {
             try? await Task.sleep(for: .seconds(8))
             guard let self, self.mode == .idle else { return }
             if case .confirm = self.panel.model.state { return }
-            self.panel.hide()
+            self.panel.collapse()
             self.unduck()
             self.setActiveAudio(false)
             self.startWakeListening()
@@ -1540,6 +1543,15 @@ final class VoiceCoordinator {
     static func noDash(_ s: String) -> String {
         s.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: " – ", with: ", ")
             .replacingOccurrences(of: "—", with: ", ").replacingOccurrences(of: "–", with: "-")
+    }
+
+    /// A live result layer for the panel when a finished step produced one (music for now).
+    static func result(steps: [StepItem], tools: [String: String]) -> PanelResult? {
+        guard let step = steps.last(where: { tools[$0.id] == "spotify.control" && $0.status == .done }) else { return nil }
+        let text = step.text.lowercased()
+        guard !(text.contains("pause") || text.contains("stopp")) else { return nil }
+        return PanelResult(kind: .media, title: step.text, subtitle: "Spotify", chip: "Now playing", playing: true,
+                           actions: [CardInfo.Action(id: "next", label: "Next")])
     }
 
     static func label(_ tool: String) -> String {

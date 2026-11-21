@@ -55,11 +55,56 @@ final class OnboardingWindowController {
             window = w
         }
         refresh()
-        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        if !demo { poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
-        }
+        } }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// OMI_DEMO_STATE=tour-onboarding: the real flow with faked permission results, advancing on click. Loops.
+    private(set) var demo = false
+    func startDemo() {
+        demo = true
+        let m = model
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
+        }
+        m.requestMic = { later(0.8) { m.micAllowed = true } }
+        m.requestInputMonitoring = { later(1.0) { m.inputMonitoringAllowed = true } }
+        m.openAccessibility = { later(1.0) { m.accessibilityAllowed = true } }
+        m.requestScreen = { later(1.0) { m.screenAllowed = true } }
+        m.voices = [
+            .init(id: "juniper", name: "Juniper", detail: "Warm and natural"),
+            .init(id: "harper", name: "Harper", detail: "Bright and friendly"),
+            .init(id: "miles", name: "Miles", detail: "Calm, lower voice"),
+        ]
+        m.chosenVoice = "juniper"
+        m.enrollAvailable = true
+        m.recordPhrase = { i in
+            m.recordingIndex = i
+            later(1.4) { m.enrolled[i] = true; m.recordingIndex = nil }
+        }
+        m.chrome.chromeInstalled = true
+        m.chrome.profiles = [
+            ChromeProfileRow(id: "Default", name: "Personal", email: "me@gmail.com", connected: false),
+            ChromeProfileRow(id: "Profile 1", name: "Work", email: "me@company.com", connected: false),
+        ]
+        m.chrome.onSetUp = { id in
+            later(1.6) {
+                if let i = m.chrome.profiles.firstIndex(where: { $0.id == id }) { m.chrome.profiles[i].connected = true }
+                m.chrome.settingUp = nil
+            }
+        }
+        m.chrome.onCopyPath = {}
+        m.finish = { _ in
+            // Loop back to the start with everything un-granted.
+            m.micAllowed = false; m.inputMonitoringAllowed = false; m.accessibilityAllowed = false; m.screenAllowed = false
+            m.enrolled = [false, false, false]; m.name = ""; m.triedIt = false
+            for i in m.chrome.profiles.indices { m.chrome.profiles[i].connected = false }
+            m.step = .welcome
+        }
+        show()
     }
 
     func close() {
@@ -71,6 +116,7 @@ final class OnboardingWindowController {
     func markTried() { model.triedIt = true }
 
     private func refresh() {
+        guard !demo else { return }
         model.micAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         model.inputMonitoringAllowed = GestureTap.hasPermission
         model.accessibilityAllowed = AXIsProcessTrusted()

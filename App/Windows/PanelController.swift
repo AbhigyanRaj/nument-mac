@@ -28,10 +28,9 @@ private struct PanelRoot: View {
     let onHeight: (CGFloat) -> Void
     var body: some View {
         PanelView(model: model)
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
             .padding(PanelController.margin)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }
 
@@ -44,6 +43,8 @@ final class PanelController {
     static let margin: CGFloat = 28
     private var contentHeight: CGFloat = 120
     private var shrink: DispatchWorkItem?
+    /// Bumps on every show/hide so a late hide or chip timeout never closes a newer panel.
+    private var generation = 0
 
     init(statusButton: NSStatusBarButton?) {
         self.statusButton = statusButton
@@ -55,40 +56,73 @@ final class PanelController {
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
+        if Self.demoBackdrop {
+            // Mock screenshots: the panel inside a fake desktop so its glass blurs real content.
+            let demo = NSHostingView(rootView: DemoBackdrop { PanelRoot(model: self.model, onHeight: { _ in }).padding(.trailing, -10).padding(.top, -22) })
+            demo.autoresizingMask = [.width, .height]
+            panel.contentView = demo
+        }
     }
+
+    static let demoBackdrop = ProcessInfo.processInfo.environment["OMI_DEMO_BACKDROP"] == "1"
 
     var isVisible: Bool { panel.isVisible }
 
     func toggle() { isVisible ? hide() : show() }
 
+    /// Grows out of the menu-bar icon (SwiftUI springs the glass from the top-right corner).
     func show(focusTyping: Bool = false) {
+        generation += 1
+        model.chip = false
         reposition()
-        if !panel.isVisible {
-            panel.alphaValue = 0
+        if !panel.isVisible || !model.presented {
+            panel.alphaValue = 1
             panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
+            DispatchQueue.main.async { [weak self] in self?.model.presented = true }
         }
         if focusTyping { panel.makeKey() }
     }
 
+    /// Melts back into the icon.
     func hide() {
         guard panel.isVisible else { return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.14
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [panel] in
-            MainActor.assumeIsolated { panel.orderOut(nil) }
-        })
+        generation += 1
+        let gen = generation
+        model.presented = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == gen else { return }
+                self.panel.orderOut(nil)
+                self.model.dismissed()
+            }
+        }
+    }
+
+    /// End of a conversation: shrink to a live chip (song, task) for a few seconds, then melt back.
+    /// Without anything live to show it just hides.
+    func collapse(after seconds: Double = 4) {
+        guard panel.isVisible else { return }
+        let live: Bool = {
+            if model.result?.chip != nil { return true }
+            if case .done = model.state { return true }
+            return false
+        }()
+        guard live else { hide(); return }
+        generation += 1
+        let gen = generation
+        model.chip = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == gen, self.model.chip else { return }
+                self.hide()
+            }
+        }
     }
 
     /// The panel's content changed height. Grow the window at once (SwiftUI animates the glass inside it);
     /// shrink it only after the animation settles so nothing is clipped mid-morph.
     private func contentChanged(_ height: CGFloat) {
-        guard abs(height - contentHeight) > 0.5 else { return }
+        guard !Self.demoBackdrop, abs(height - contentHeight) > 0.5 else { return }
         contentHeight = height
         let current = panel.frame.height - Self.margin * 2
         shrink?.cancel()
@@ -107,6 +141,12 @@ final class PanelController {
     func reposition() { place(height: max(contentHeight, panel.frame.height - Self.margin * 2)) }
 
     private func place(height: CGFloat) {
+        if Self.demoBackdrop {
+            let vf = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+            panel.level = .normal
+            panel.setFrame(NSRect(x: vf.midX - 480, y: vf.midY - 310, width: 960, height: 620), display: true)
+            return
+        }
         let screen = statusButton?.window?.screen ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         guard let screen else { return }
         let vf = screen.visibleFrame

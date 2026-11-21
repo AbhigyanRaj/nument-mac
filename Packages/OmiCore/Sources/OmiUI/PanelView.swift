@@ -92,9 +92,55 @@ public enum PanelState: Sendable, Equatable {
     case card(CardInfo)
 }
 
+/// A live result shown as its own layer under the reply (song, folder, message, event…), and the chip the
+/// panel shrinks to after the answer.
+public struct PanelResult: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable { case media, folder, file, message, event, generic }
+    public var kind: Kind
+    public var title: String
+    public var subtitle: String
+    /// Short label for the live chip after the answer ("Now playing"); nil = no chip.
+    public var chip: String?
+    /// Media only: shows a play/pause control.
+    public var playing: Bool
+    public var actions: [CardInfo.Action]
+    public init(kind: Kind, title: String, subtitle: String = "", chip: String? = nil, playing: Bool = false,
+                actions: [CardInfo.Action] = []) {
+        self.kind = kind; self.title = title; self.subtitle = subtitle; self.chip = chip; self.playing = playing; self.actions = actions
+    }
+    var symbol: String {
+        switch kind {
+        case .media: "music.note"
+        case .folder: "folder.fill"
+        case .file: "doc.fill"
+        case .message: "message.fill"
+        case .event: "calendar"
+        case .generic: "checkmark"
+        }
+    }
+}
+
+/// An earlier exchange in the same conversation (shown dimmed above the current one).
+public struct EarlierExchange: Identifiable, Sendable, Equatable {
+    public let id = UUID()
+    public var said: String
+    public var reply: String
+    public init(said: String, reply: String) { self.said = said; self.reply = reply }
+}
+
 @MainActor @Observable
 public final class PanelModel {
-    public var state: PanelState
+    public var state: PanelState {
+        didSet { track(from: oldValue) }
+    }
+    /// The panel is on screen (drives the grow-from-the-icon / melt-back motion).
+    public var presented = false
+    /// After an answer: shrunk to a small live chip before it melts back into the icon.
+    public var chip = false
+    /// Result layer for the current answer (set by the coordinator when a tool produced one).
+    public var result: PanelResult?
+    /// The previous exchange of this conversation.
+    public var earlier: [EarlierExchange] = []
     public var level: Double = 0
     /// Omi answered and is listening for a follow-up (no wake word needed).
     public var followUp = false
@@ -115,43 +161,79 @@ public final class PanelModel {
     /// A proactive card button: action id, and the row id for per-row buttons (Keep / Forget).
     public var onCardAction: (_ action: String, _ row: String?) -> Void = { _, _ in }
 
+    /// A result-layer action: "playpause", or a `PanelResult.actions` id.
+    public var onResultAction: (String) -> Void = { _ in }
+
     public init(state: PanelState = .idle(greeting: "Hi.", recent: [], suggestions: [], openLoops: [])) { self.state = state }
+
+    /// Keeps the conversation's last exchange and drops a stale result when a new turn starts.
+    private func track(from old: PanelState) {
+        switch state {
+        case .idle:
+            earlier = []; result = nil; chip = false
+        case .listening, .thinking:
+            if presented, case .answer(let said, let reply, _) = old, !reply.isEmpty {
+                earlier = [EarlierExchange(said: said, reply: reply)]
+            }
+            result = nil; chip = false
+        default:
+            chip = false
+        }
+    }
+
+    /// The panel left the screen: next time starts fresh.
+    public func dismissed() {
+        earlier = []
+        chip = false
+    }
 }
 
 // MARK: - Panel view
 
-/// The Omi panel: one Liquid Glass sheet that drops from the menu-bar icon. Content morphs between states.
+/// The Omi island: one Liquid Glass object under the menu-bar icon that changes shape. A pill while you talk,
+/// a card with your exact words while Omi thinks, then a stack of separate glass layers (what you said, the
+/// reply, the result, actions). After an answer it shrinks to a live chip and melts back into the icon.
 public struct PanelView: View {
     @Bindable var model: PanelModel
     @FocusState private var typing: Bool
     @State private var copied = false
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public init(model: PanelModel) { self.model = model }
 
     public static let width: CGFloat = 400
-    static let radius: CGFloat = 26
-    static let side: CGFloat = 20
+    static let pad: CGFloat = 16
+
+    static let spring = Animation.spring(response: 0.35, dampingFraction: 0.82)
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            content
-                .padding(.horizontal, Self.side)
-                .padding(.top, 10)
-                .padding(.bottom, hasFooter ? 14 : 20)
-                .transition(.opacity)
-                .id(stateKind)
-            footer
+        GlassEffectContainer(spacing: 4) {
+            VStack(alignment: .trailing, spacing: 8) {
+                if model.chip {
+                    liveChip
+                } else {
+                    layers
+                }
+            }
+            .frame(width: Self.width, alignment: .topTrailing)
         }
-        .frame(width: Self.width, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
-        .omiGlass(in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        .animation(OmiMotion.morph, value: stateKind)
-        .animation(OmiMotion.quick, value: model.followUp)
-        .animation(OmiMotion.quick, value: model.speaking)
+        .omiPaletteText()
+        .scaleEffect(model.presented || reduceMotion ? 1 : 0.4, anchor: .topTrailing)
+        .opacity(model.presented ? 1 : 0)
+        .blur(radius: model.presented || reduceMotion ? 0 : 8)
+        .animation(motion, value: shapeKey)
+        .animation(motion, value: model.presented)
+        .animation(motion, value: model.chip)
+        .animation(motion, value: model.followUp)
+        .animation(motion, value: model.speaking)
+        .animation(motion, value: model.result)
     }
 
-    /// Coarse state identity: content cross-fades when this changes, and morphs smoothly otherwise.
-    private var stateKind: String {
+    private var motion: Animation { reduceMotion ? .easeInOut(duration: 0.18) : Self.spring }
+
+    /// Coarse identity of the current shape; content fades in after the glass has grown when it changes.
+    private var shapeKey: String {
         switch model.state {
         case .idle: "idle"
         case .listening: "listening"
@@ -169,236 +251,210 @@ public struct PanelView: View {
         }
     }
 
-    // MARK: header
+    // MARK: layers per state
 
-    private var orbMode: VoiceOrb.Mode {
-        if model.followUp { return .listening }
-        switch model.state {
-        case .listening: return .listening
-        case .thinking, .working: return .thinking
-        case .answer: return model.speaking ? .speaking : .idle
-        case .done: return model.speaking ? .speaking : .success
-        case .problem, .permission, .offline, .unsupported: return .alert
-        default: return model.speaking ? .speaking : .idle
-        }
-    }
-
-    private var status: String {
-        if model.speaking { return "Speaking" }
-        if model.followUp { return "Listening" }
-        switch model.state {
-        case .idle: return model.quietMode ? "Quiet" : "Ready"
-        case .listening: return "Listening"
-        case .thinking: return "Thinking"
-        case .answer: return ""
-        case .working: return "Working"
-        case .confirm(let c): return c.badge
-        case .done: return "Done"
-        case .problem: return "Didn't work"
-        case .choice: return "Needs a choice"
-        case .unsupported: return "Not yet"
-        case .permission: return "Permission needed"
-        case .offline: return "Offline"
-        case .card(let c): return c.badge
-        }
-    }
-
-    /// Listening and thinking show a big orb in the content, so the header drops its small one.
-    private var heroOrb: Bool {
-        switch model.state {
-        case .listening, .thinking: !model.followUp
-        default: false
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            if !heroOrb { VoiceOrb(mode: orbMode, level: model.level, size: 20).transition(.scale.combined(with: .opacity)) }
-            Text("Omi").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            if !status.isEmpty {
-                Text(status).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                    .contentTransition(.opacity)
-            }
-            Spacer(minLength: 8)
-            headerTrailing
-        }
-        .padding(.horizontal, Self.side - 2).padding(.top, 14).padding(.bottom, 2)
-        .frame(height: 44, alignment: .bottom)
-    }
-
-    @ViewBuilder private var headerTrailing: some View {
-        switch model.state {
-        case .idle:
-            iconButton("gearshape", help: "Settings", action: model.onOpenSettings)
-        case .answer(_, let reply, let details):
-            copyButton(details.map { reply + "\n\n" + $0 } ?? reply)
-        case .done(let summary, _, _, _):
-            copyButton(summary)
-        case .confirm(let c):
-            if c.critical { Image(systemName: "exclamationmark.shield.fill").foregroundStyle(OmiColor.red).font(.system(size: 14)) }
-        default:
-            EmptyView()
-        }
-    }
-
-    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 26, height: 26).contentShape(Circle())
-        }
-        .buttonStyle(HoverCircleStyle())
-        .help(help).accessibilityLabel(help)
-    }
-
-    private func copyButton(_ text: String) -> some View {
-        iconButton(copied ? "checkmark" : "doc.on.doc", help: "Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
-        }
-    }
-
-    // MARK: content
-
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var layers: some View {
         switch model.state {
         case .idle(let greeting, let recent, let suggestions, let loops):
-            idle(greeting, recent, suggestions, loops)
-        case .listening(let final, let interim):
-            listening(final, interim)
-        case .thinking(let said):
-            thinking(said)
-        case .answer(let said, let reply, let details):
-            VStack(alignment: .leading, spacing: 10) {
-                if !said.isEmpty { heard(said) }
-                Text(reply).font(.system(size: 17)).lineSpacing(3).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let details, !details.isEmpty {
-                    Text(details).font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(2)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-            }
-        case .working(let said, let steps, _):
-            VStack(alignment: .leading, spacing: 12) {
-                heard(said)
-                if !steps.isEmpty { stepList(steps) }
-            }
-        case .confirm(let c):
-            confirm(c)
-        case .done(let summary, let steps, _, _):
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(OmiColor.green)
-                    Text(summary).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                }
-                if !steps.isEmpty { stepList(steps) }
-            }
-        case .problem(let title, let detail, _):
-            notice(symbol: "exclamationmark.triangle.fill", color: OmiColor.orange, title: title, detail: detail)
-        case .choice(let question, let options):
-            VStack(alignment: .leading, spacing: 12) {
-                headline(question)
-                VStack(spacing: 2) {
-                    ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
-                        ChoiceRow(index: i, option: o) { model.onOption(i) }
-                    }
-                }
-                .padding(4)
-                .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-        case .unsupported(let message, let alt):
-            VStack(alignment: .leading, spacing: 12) {
-                notice(symbol: "questionmark.circle.fill", color: OmiColor.gray, title: message, detail: "")
-                if let alt {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Closest I can do").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                        Text(alt).font(.system(size: 13)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-            }
-        case .permission(let title, let why):
-            notice(symbol: "lock.fill", color: Color.accentColor, title: title, detail: why)
-        case .offline(let abilities):
-            VStack(alignment: .leading, spacing: 12) {
-                notice(symbol: "wifi.slash", color: OmiColor.gray, title: "You're offline.", detail: "")
-                if !abilities.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionLabel("I can still")
-                        ForEach(abilities, id: \.self) { a in
-                            Label { Text(a).font(.system(size: 13)) } icon: {
-                                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(OmiColor.green)
+            askPill
+            if !suggestions.isEmpty || !greeting.isEmpty {
+                layer("main", order: 1) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(greeting).font(.system(size: 13)).foregroundStyle(.secondary)
+                        FlowLayout(spacing: 6, lineSpacing: 6) {
+                            ForEach(suggestions, id: \.self) { s in
+                                Button(s) { model.onSuggestion(s) }.buttonStyle(FillChipStyle())
                             }
+                        }
+                    }
+                    .padding(Self.pad)
+                }
+            }
+            if !recent.isEmpty || !loops.isEmpty {
+                layer("result", order: 2) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(loops, id: \.self) { listRow(symbol: "circle.dashed", $0, trailing: "Open") }
+                        ForEach(recent) { listRow(symbol: Self.symbol(for: $0.glyph), $0.text, trailing: $0.time) }
+                    }
+                    .padding(.horizontal, Self.pad).padding(.vertical, 12)
+                }
+            }
+
+        case .listening(let final, let interim):
+            earlierLayers
+            listeningPill(final, interim)
+
+        case .thinking(let said):
+            earlierLayers
+            heardCard(said)
+
+        case .answer(let said, let reply, let details):
+            earlierLayers
+            if !said.isEmpty { saidCapsule(said) }
+            layer("main", order: 1) {
+                VStack(alignment: .leading, spacing: 8) {
+                    replyText(reply)
+                    if let details, !details.isEmpty {
+                        Text(details).font(.system(size: 13)).foregroundStyle(.secondary).lineSpacing(2)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(Self.pad)
+            }
+            if let r = model.result { resultLayer(r) }
+            chipRow(order: 3) {
+                ForEach(model.result?.actions ?? []) { a in
+                    glassChip(a.label, id: "act-" + a.id) { model.onResultAction(a.id) }
+                }
+                glassChip(copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", id: "copy") {
+                    copy(details.map { reply + "\n\n" + $0 } ?? reply)
+                }
+            }
+            statusPill
+
+        case .working(let said, let steps, let footer):
+            if !said.isEmpty { saidCapsule(said) }
+            layer("main", order: 1) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(steps) { StepRow(step: $0) }
+                    if steps.isEmpty { StepRow(step: StepItem("Working on it", .running)) }
+                }
+                .padding(.horizontal, Self.pad).padding(.vertical, 8)
+            }
+            hintPill(id: "status") {
+                KeyCap("⌘ ."); hint("to stop")
+                if !footer.isEmpty { hint("· " + footer) }
+            }
+
+        case .confirm(let c):
+            confirmLayer(c)
+            if !c.critical {
+                Text("Say \u{201C}yes\u{201D} or \u{201C}cancel\u{201D}").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .padding(.trailing, 14).transition(.opacity)
+            }
+
+        case .done(let summary, let steps, let undo, let cost):
+            layer("main", order: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(OmiColor.green)
+                    replyText(summary)
+                }
+                .padding(Self.pad)
+            }
+            if let r = model.result {
+                resultLayer(r)
+            } else if steps.count > 1 {
+                layer("result", order: 2) {
+                    VStack(alignment: .leading, spacing: 0) { ForEach(steps) { StepRow(step: $0) } }
+                        .padding(.horizontal, Self.pad).padding(.vertical, 6)
+                }
+            }
+            if undo != nil || cost != nil || !(model.result?.actions.isEmpty ?? true) {
+                chipRow(order: 3) {
+                    if let cost { hint(cost).padding(.trailing, 4) }
+                    ForEach(model.result?.actions ?? []) { a in
+                        glassChip(a.label, id: "act-" + a.id) { model.onResultAction(a.id) }
+                    }
+                    if let undo { glassChip(undo, symbol: "arrow.uturn.backward", id: "undo", action: model.onUndo) }
+                }
+            }
+            statusPill
+
+        case .problem(let title, let detail, let options):
+            noticeLayer(symbol: "exclamationmark.triangle.fill", tint: OmiColor.orange, title: title, detail: detail)
+            if !options.isEmpty {
+                chipRow(order: 2) {
+                    ForEach(Array(options.enumerated()).reversed(), id: \.offset) { i, o in
+                        if i == 0 {
+                            Button(o) { model.onOption(i) }.buttonStyle(PrimaryPillStyle()).keyboardShortcut(.defaultAction)
+                        } else {
+                            glassChip(o, id: "opt-\(i)") { model.onOption(i) }
                         }
                     }
                 }
             }
-        case .card(let c):
-            card(c)
-        }
-    }
+            statusPill
 
-    // MARK: idle
-
-    private func idle(_ greeting: String, _ recent: [RecentItem], _ suggestions: [String], _ loops: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(greeting).font(.system(size: 22, weight: .semibold)).foregroundStyle(.primary)
+        case .choice(let question, let options):
+            layer("main", order: 1) {
+                Text(question).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 5) {
-                    Text("Say \u{201C}Hey Omi\u{201D}, tap")
-                    KeyCap("⌥")
-                    Text("or type.")
-                }
-                .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Self.pad)
             }
-            askField
-            if !suggestions.isEmpty {
-                FlowLayout(spacing: 6, lineSpacing: 6) {
-                    ForEach(suggestions, id: \.self) { s in
-                        Button(s) { model.onSuggestion(s) }.buttonStyle(ChipStyle())
+            FlowLayout(spacing: 8, lineSpacing: 8, alignment: .trailing) {
+                ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
+                    ChoiceChip(index: i, option: o) { model.onOption(i) }
+                        .glassEffectID("opt-\(i)", in: glass)
+                        .transition(layerTransition(order: 2 + i))
+                }
+            }
+
+        case .unsupported(let message, let alt):
+            noticeLayer(symbol: "questionmark.circle.fill", tint: .secondary, title: message, detail: "")
+            if let alt {
+                layer("result", order: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Closest I can do").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text(alt).font(.system(size: 13)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.horizontal, Self.pad).padding(.vertical, 12)
                 }
             }
-            if !loops.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    sectionLabel("Open loops")
-                    ForEach(loops, id: \.self) { listRow(symbol: "circle.dashed", tint: OmiColor.orange, $0, trailing: nil) }
+            statusPill
+
+        case .permission(let title, let why):
+            noticeLayer(symbol: "lock.fill", tint: .secondary, title: title, detail: why)
+            chipRow(order: 2) {
+                Button("Open Settings", action: model.onPrimary).buttonStyle(PrimaryPillStyle()).keyboardShortcut(.defaultAction)
+            }
+
+        case .offline(let abilities):
+            noticeLayer(symbol: "wifi.slash", tint: .secondary, title: "You're offline.", detail: "")
+            if !abilities.isEmpty {
+                layer("result", order: 2) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("I can still").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        ForEach(abilities, id: \.self) { a in
+                            Label { Text(a).font(.system(size: 13)) } icon: {
+                                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Self.pad).padding(.vertical, 12)
                 }
             }
-            if !recent.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    sectionLabel("Recent")
-                    ForEach(recent) { listRow(symbol: Self.symbol(for: $0.glyph), tint: .secondary, $0.text, trailing: $0.time) }
-                }
-            }
+
+        case .card(let c):
+            cardLayers(c)
         }
     }
 
-    private var askField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkle").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            TextField("Ask or tell Omi to do something", text: $model.typed)
-                .textFieldStyle(.plain).font(.system(size: 14)).focused($typing)
-                .onSubmit(submitTyped)
-            if !model.typed.trimmingCharacters(in: .whitespaces).isEmpty {
-                Button(action: submitTyped) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)).foregroundStyle(Color.accentColor)
+    // MARK: the pill, the heard card, what you said
+
+    private var askPill: some View {
+        layer("said", order: 0, shape: Capsule()) {
+            HStack(spacing: 10) {
+                VoiceBars(level: 0, live: false).frame(width: 18)
+                TextField("Ask anything, or tap \u{2325}", text: $model.typed)
+                    .textFieldStyle(.plain).font(.system(size: 14)).focused($typing)
+                    .onSubmit(submitTyped)
+                if model.typed.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button(action: model.onOpenSettings) {
+                        Image(systemName: "gearshape").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26).contentShape(Circle())
+                    }
+                    .buttonStyle(HoverCircleStyle()).help("Settings").accessibilityLabel("Settings")
+                } else {
+                    Button(action: submitTyped) {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(OmiPalette.current.accent)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Send")
                 }
-                .buttonStyle(.plain).accessibilityLabel("Send")
-                .transition(.scale.combined(with: .opacity))
             }
+            .padding(.leading, 16).padding(.trailing, 8).frame(height: 44)
+            .overlay(Capsule().strokeBorder(OmiPalette.current.accent.opacity(typing ? 0.55 : 0), lineWidth: 1))
         }
-        .padding(.leading, 13).padding(.trailing, 7).frame(height: 38)
-        .background(OmiColor.fill, in: Capsule())
-        .overlay(Capsule().strokeBorder(typing ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.06), lineWidth: typing ? 1 : 0.5))
-        .animation(OmiMotion.quick, value: model.typed.isEmpty)
     }
 
     private func submitTyped() {
@@ -408,171 +464,334 @@ public struct PanelView: View {
         model.onSubmitText(t)
     }
 
-    // MARK: listening / thinking
-
-    private func listening(_ final: String, _ interim: String) -> some View {
-        VStack(spacing: 14) {
-            VoiceOrb(mode: .listening, level: model.level, size: 72)
-                .padding(.top, 4)
-            Group {
-                if final.isEmpty && interim.isEmpty {
-                    Text("Listening…").foregroundStyle(.secondary)
-                } else {
-                    Text(final).foregroundStyle(.primary)
-                        + Text(interim.isEmpty ? "" : (final.isEmpty ? "" : " ") + interim).foregroundStyle(.tertiary)
-                }
-            }
-            .font(.system(size: 19, weight: .medium))
-            .lineSpacing(2)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .contentTransition(.interpolate)
-            .animation(.easeOut(duration: 0.15), value: final + interim)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func thinking(_ said: String) -> some View {
-        VStack(spacing: 14) {
-            VoiceOrb(mode: .thinking, size: 44).padding(.top, 2)
-            VStack(spacing: 4) {
-                Text("Heard").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    .textCase(.uppercase).tracking(0.6)
-                Text(said.isEmpty ? "…" : said).font(.system(size: 17, weight: .medium)).foregroundStyle(.primary)
-                    .multilineTextAlignment(.center).lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    /// "What you said" line above a reply or task.
-    private func heard(_ said: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "quote.opening").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
-            Text(said).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
-        }
-    }
-
-    // MARK: confirm / card / notices
-
-    private func confirm(_ c: ConfirmInfo) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            headline(c.question)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(c.fields.enumerated()), id: \.offset) { i, f in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(f.0).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).frame(width: 76, alignment: .leading)
-                        Text(f.1).font(.system(size: 13)).foregroundStyle(.primary).textSelection(.enabled)
-                        Spacer(minLength: 0)
+    private func listeningPill(_ final: String, _ interim: String) -> some View {
+        layer("said", order: 0, shape: Capsule()) {
+            HStack(spacing: 10) {
+                VoiceBars(level: model.level, live: true).frame(width: 30)
+                Group {
+                    if final.isEmpty && interim.isEmpty {
+                        Text("Listening").foregroundStyle(.secondary)
+                    } else {
+                        Text(final).foregroundStyle(.primary)
+                            + Text((final.isEmpty || interim.isEmpty ? "" : " ") + interim).foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 8)
-                    RowDivider()
                 }
-                Text(c.bodyText).font(.system(size: 13)).foregroundStyle(.primary).lineSpacing(2)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 10)
-                if let a = c.attachment {
-                    Label(a, systemImage: "paperclip").font(.system(size: 12)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(OmiColor.fill, in: Capsule())
-                        .padding(.bottom, 10)
-                }
+                .font(.system(size: 15, weight: .medium))
+                .lineLimit(1).truncationMode(.head)
+                .contentTransition(.interpolate)
             }
-            .padding(.horizontal, 12)
-            .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.leading, 16).padding(.trailing, 20).frame(height: 46)
+            .frame(minWidth: 150, alignment: .leading)
         }
     }
 
-    private func card(_ c: CardInfo) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            headline(c.title)
-            if !c.rows.isEmpty {
+    private func heardCard(_ said: String) -> some View {
+        layer("said", order: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Heard").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(said.isEmpty ? "…" : said).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary)
+                    .lineSpacing(2).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                ShimmerLine().padding(.top, 8)
+            }
+            .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The owner's words as a quiet capsule above the reply.
+    private func saidCapsule(_ said: String) -> some View {
+        layer("said", order: 0, shape: Capsule()) {
+            Text(said).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                .padding(.horizontal, 14).frame(height: 32)
+                .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var earlierLayers: some View {
+        ForEach(model.earlier) { e in
+            VStack(alignment: .leading, spacing: 4) {
+                if !e.said.isEmpty { Text(e.said).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
+                Text(e.reply).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
+            }
+            .padding(.horizontal, Self.pad).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .omiGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .glassEffectID("earlier-\(e.id)", in: glass)
+            .opacity(0.6)
+            .transition(.opacity)
+        }
+    }
+
+    private func replyText(_ reply: String) -> some View {
+        let short = reply.count < 70
+        return Text(reply)
+            .font(.system(size: short ? 17 : 15, weight: short ? .semibold : .medium))
+            .lineSpacing(short ? 1 : 3)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentTransition(.opacity)
+    }
+
+    // MARK: result, confirm, notices, cards
+
+    private func resultLayer(_ r: PanelResult) -> some View {
+        layer("result", order: 2) {
+            HStack(spacing: 12) {
+                Image(systemName: r.symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(OmiPalette.current.accent)
+                    .frame(width: 44, height: 44)
+                    .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+                    if !r.subtitle.isEmpty { Text(r.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 8)
+                if r.kind == .media {
+                    Button { model.onResultAction("playpause") } label: {
+                        Image(systemName: r.playing ? "pause.fill" : "play.fill").font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary).frame(width: 32, height: 32).contentShape(Circle())
+                    }
+                    .buttonStyle(HoverCircleStyle()).accessibilityLabel(r.playing ? "Pause" : "Play")
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func confirmLayer(_ c: ConfirmInfo) -> some View {
+        let recipientKeys: Set<String> = ["to", "recipient", "contact", "chat", "person", "who"]
+        let recipient = c.fields.first { recipientKeys.contains($0.0.lowercased()) }
+        let others = c.fields.filter { f in recipient.map { $0.0 != f.0 } ?? true }
+        let channel = c.badge.replacingOccurrences(of: " · needs OK", with: "")
+        let whatsapp = channel.localizedCaseInsensitiveContains("whatsapp")
+        return layer("main", order: 1) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let recipient {
+                    HStack(spacing: 10) {
+                        Text(String(recipient.1.prefix(1)).uppercased())
+                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(whatsapp ? .white : .primary)
+                            .frame(width: 34, height: 34)
+                            .background(whatsapp ? AnyShapeStyle(OmiColor.green) : AnyShapeStyle(Color.primary.opacity(0.12)), in: Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(recipient.1).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+                            Text(channel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if c.critical { Image(systemName: "exclamationmark.shield.fill").foregroundStyle(OmiColor.red) }
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if c.critical { Image(systemName: "exclamationmark.shield.fill").foregroundStyle(OmiColor.red) }
+                        Text(c.question).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(channel).font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, -8)
+                }
+                if !c.bodyText.isEmpty {
+                    Text(c.bodyText).font(.system(size: 14)).foregroundStyle(.primary).lineSpacing(2)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14).padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                if !others.isEmpty || c.attachment != nil {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(others.enumerated()), id: \.offset) { _, f in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(f.0).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+                                Text(f.1).font(.system(size: 12.5)).foregroundStyle(.primary).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if let a = c.attachment {
+                            Label(a, systemImage: "paperclip").font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button("Edit", action: model.onEdit).buttonStyle(FillChipStyle(height: 30))
+                    Spacer(minLength: 4)
+                    Button("Cancel", action: model.onCancel).buttonStyle(FillChipStyle(height: 30)).keyboardShortcut(.cancelAction)
+                    Button(c.primary, action: model.onPrimary)
+                        .buttonStyle(PrimaryPillStyle(destructive: c.critical)).keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(Self.pad)
+        }
+    }
+
+    private func noticeLayer(symbol: String, tint: some ShapeStyle, title: String, detail: String) -> some View {
+        layer("main", order: 1) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint)
+                    .frame(width: 22).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if !detail.isEmpty {
+                        Text(detail).font(.system(size: 13)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(Self.pad)
+        }
+    }
+
+    @ViewBuilder private func cardLayers(_ c: CardInfo) -> some View {
+        layer("main", order: 1) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(c.badge).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(c.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(Self.pad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if !c.rows.isEmpty {
+            layer("result", order: 2) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(c.rows.enumerated()), id: \.element.id) { i, r in
-                        if i > 0 { RowDivider().padding(.leading, 40) }
-                        HStack(alignment: .center, spacing: 10) {
-                            glyphTile(r.glyph)
+                        if i > 0 { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5).padding(.leading, 42) }
+                        HStack(spacing: 12) {
+                            Image(systemName: Self.symbol(for: r.glyph)).font(.system(size: 12, weight: .semibold)).foregroundStyle(OmiPalette.current.accent)
+                                .frame(width: 30, height: 30)
+                                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(r.text).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(2)
                                 if let d = r.detail { Text(d).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
                             }
                             Spacer(minLength: 6)
                             ForEach(r.actions) { a in
-                                Button(a.label) { model.onCardAction(a.id, r.id) }.buttonStyle(SoftButtonStyle()).controlSize(.small)
+                                Button(a.label) { model.onCardAction(a.id, r.id) }.buttonStyle(FillChipStyle(height: 26))
                             }
                         }
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 9)
                     }
                 }
-                .padding(.horizontal, 10)
-                .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 12).padding(.vertical, 3)
             }
         }
-    }
-
-    private func notice(symbol: String, color: Color, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(color)
-                .frame(width: 32, height: 32)
-                .background(color.opacity(0.15), in: Circle())
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if !detail.isEmpty {
-                    Text(detail).font(.system(size: 13)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        if !c.actions.isEmpty {
+            chipRow(order: 3) {
+                ForEach(c.actions.filter { !$0.primary }) { a in
+                    glassChip(a.label, id: "act-" + a.id) { model.onCardAction(a.id, nil) }
+                }
+                ForEach(c.actions.filter(\.primary)) { a in
+                    Button(a.label) { model.onCardAction(a.id, nil) }.buttonStyle(PrimaryPillStyle()).keyboardShortcut(.defaultAction)
                 }
             }
-            .padding(.top, 6)
-            Spacer(minLength: 0)
         }
     }
 
-    // MARK: pieces
+    // MARK: live chip and status
 
-    private func headline(_ t: String) -> some View {
-        Text(t).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var liveChip: some View {
+        let r = model.result
+        let label = r?.chip ?? "Done"
+        return layer("said", order: 0, shape: Capsule()) {
+            HStack(spacing: 8) {
+                Image(systemName: r?.symbol ?? "checkmark").font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(r == nil ? OmiColor.green : OmiPalette.current.accent)
+                    .frame(width: 22, height: 22)
+                    .background(Color.primary.opacity(0.1), in: Circle())
+                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
+                if let r, !r.title.isEmpty, r.chip != nil {
+                    Text(r.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(.leading, 6).padding(.trailing, 14).frame(height: 34)
+        }
     }
 
-    private func sectionLabel(_ t: String) -> some View {
-        Text(t).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+    /// Speaking / follow-up hint under an answer.
+    @ViewBuilder private var statusPill: some View {
+        if model.speaking, !model.followUp {
+            hintPill(id: "status") {
+                Image(systemName: "waveform").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                hint("Say \u{201C}stop\u{201D} or tap"); KeyCap("⌥")
+            }
+        } else if model.followUp {
+            hintPill(id: "status") {
+                VoiceBars(level: model.level, live: true).frame(width: 18, height: 12)
+                hint("Listening"); KeyCap("esc")
+            }
+        }
     }
 
-    private func listRow(symbol: String, tint: some ShapeStyle, _ text: String, trailing: String?) -> some View {
+    private func hintPill<C: View>(id: String, @ViewBuilder _ content: () -> C) -> some View {
+        layer(id, order: 4, shape: Capsule()) {
+            HStack(spacing: 6) { content() }
+                .padding(.horizontal, 12).frame(height: 28)
+        }
+    }
+
+    // MARK: building blocks
+
+    /// One glass layer. `order` staggers its arrival (60 ms apart).
+    private func layer<C: View, S: InsettableShape>(_ id: String, order: Int, shape: S, @ViewBuilder _ content: () -> C) -> some View {
+        content()
+            .id(shapeKey)                       // content fades in once the glass has its new shape
+            .transition(.opacity.animation(.easeOut(duration: 0.2).delay(reduceMotion ? 0 : 0.12)))
+            .omiGlass(in: shape)
+            .glassEffectID(id, in: glass)
+            .transition(layerTransition(order: order))
+    }
+
+    private func layer<C: View>(_ id: String, order: Int, @ViewBuilder _ content: () -> C) -> some View {
+        layer(id, order: order, shape: RoundedRectangle(cornerRadius: 22, style: .continuous), content)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func layerTransition(order: Int) -> AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)).combined(with: .offset(y: -6))
+                .animation(Self.spring.delay(Double(order) * 0.06)),
+            removal: .opacity.animation(.easeOut(duration: 0.14)))
+    }
+
+    /// Action chips: each its own small glass capsule, trailing-aligned.
+    private func chipRow<C: View>(order: Int, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 8) { content() }
+            .transition(layerTransition(order: order))
+    }
+
+    private func glassChip(_ title: String, symbol: String? = nil, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
+                Text(title).font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14).frame(height: 32)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .omiGlass(in: Capsule(), interactive: true)
+        .glassEffectID(id, in: glass)
+    }
+
+    private func listRow(symbol: String, _ text: String, trailing: String?) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
             Text(text).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 6)
             if let trailing { Text(trailing).font(.system(size: 11.5)).foregroundStyle(.tertiary).monospacedDigit() }
         }
     }
 
-    private func glyphTile(_ glyph: String) -> some View {
-        Group {
-            if let s = Self.knownSymbol(glyph) {
-                Image(systemName: s).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-            } else {
-                Text(glyph).font(.system(size: 13))
-            }
-        }
-        .frame(width: 28, height: 28)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
     }
 
-    private func stepList(_ steps: [StepItem]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(steps) { StepRow(step: $0) }
-        }
-        .padding(.vertical, 4).padding(.horizontal, 12)
-        .background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
+    private func hint(_ t: String) -> some View { Text(t).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
 
     /// Text glyphs from the agent mapped to SF Symbols.
     static func knownSymbol(_ glyph: String) -> String? {
@@ -581,7 +800,7 @@ public struct PanelView: View {
         case "✉", "✉︎": "envelope.fill"
         case "💬": "message.fill"
         case "☐": "circle"
-        case "ⓘ": "info.circle.fill"
+        case "ⓘ": "info.circle"
         case "↩": "arrowshape.turn.up.left.fill"
         case "✓", "✔": "checkmark"
         case "⌘": "command"
@@ -591,129 +810,67 @@ public struct PanelView: View {
     }
 
     static func symbol(for glyph: String) -> String { knownSymbol(glyph) ?? "clock" }
-
-    // MARK: footer
-
-    private var hasFooter: Bool { footerKind != nil }
-
-    private enum FooterKind { case speaking, followUp, state }
-
-    private var footerKind: FooterKind? {
-        if model.speaking, !model.followUp { return .speaking }
-        if model.followUp {
-            switch model.state {
-            case .answer, .done, .unsupported, .problem: return .followUp
-            default: break
-            }
-        }
-        switch model.state {
-        case .idle, .listening, .working, .confirm, .permission, .card, .thinking: return .state
-        case .done(_, _, let undo, let cost): return undo != nil || cost != nil ? .state : nil
-        case .problem(_, _, let options): return options.isEmpty ? nil : .state
-        default: return nil
-        }
-    }
-
-    @ViewBuilder private var footer: some View {
-        if let kind = footerKind {
-            Group {
-                switch kind {
-                case .speaking:
-                    HStack(spacing: 6) {
-                        Image(systemName: "waveform").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
-                        hint("Say \u{201C}stop\u{201D} or tap")
-                        KeyCap("⌥")
-                        Spacer()
-                    }
-                case .followUp:
-                    HStack(spacing: 6) {
-                        LevelBars(level: model.level)
-                        hint("Listening, just keep talking")
-                        Spacer()
-                        KeyCap("esc"); hint("done")
-                    }
-                case .state:
-                    stateFooter
-                }
-            }
-            .padding(.horizontal, Self.side).padding(.bottom, 16)
-            .transition(.opacity)
-        }
-    }
-
-    @ViewBuilder private var stateFooter: some View {
-        switch model.state {
-        case .idle:
-            HStack(spacing: 6) {
-                Circle().fill(model.quietMode ? OmiColor.gray : OmiColor.green).frame(width: 6, height: 6)
-                hint(model.quietMode ? "Quiet mode" : "Listening for \u{201C}Hey Omi\u{201D}")
-                Spacer()
-            }
-        case .listening:
-            HStack(spacing: 6) {
-                Spacer()
-                KeyCap("esc"); hint("cancel")
-                Text("·").foregroundStyle(.tertiary)
-                hint("tap"); KeyCap("⌥"); hint("to finish")
-                Spacer()
-            }
-        case .thinking:
-            HStack { Spacer(); KeyCap("esc"); hint("cancel"); Spacer() }
-        case .working(_, _, let footer):
-            HStack(spacing: 6) {
-                KeyCap("⌘ ."); hint("stop")
-                Spacer()
-                hint(footer).lineLimit(1)
-            }
-        case .confirm(let c):
-            HStack(spacing: 8) {
-                Button("Edit", action: model.onEdit).buttonStyle(SoftButtonStyle())
-                Spacer(minLength: 4)
-                if !c.critical { hint("or say \u{201C}yes\u{201D}") }
-                Button("Cancel", action: model.onCancel).buttonStyle(SoftButtonStyle()).keyboardShortcut(.cancelAction)
-                Button(c.primary, action: model.onPrimary)
-                    .buttonStyle(InkButtonStyle(tint: c.critical ? OmiColor.red : nil)).keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.large)
-        case .done(_, _, let undo, let cost):
-            HStack(spacing: 8) {
-                if let undo {
-                    Button(action: model.onUndo) { Label(undo, systemImage: "arrow.uturn.backward") }.buttonStyle(SoftButtonStyle())
-                }
-                Spacer()
-                if let cost { hint(cost) }
-            }
-        case .problem(_, _, let options):
-            HStack(spacing: 8) {
-                Spacer()
-                ForEach(Array(options.enumerated()).reversed(), id: \.offset) { i, o in
-                    if i == 0 { Button(o) { model.onOption(i) }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
-                    else { Button(o) { model.onOption(i) }.buttonStyle(SoftButtonStyle()) }
-                }
-            }
-        case .permission:
-            HStack { Spacer(); Button("Open Settings", action: model.onPrimary).buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction) }
-        case .card(let c):
-            HStack(spacing: 8) {
-                KeyCap("esc"); hint("close")
-                Spacer()
-                ForEach(c.actions.filter { !$0.primary }) { a in
-                    Button(a.label) { model.onCardAction(a.id, nil) }.buttonStyle(SoftButtonStyle())
-                }
-                ForEach(c.actions.filter(\.primary)) { a in
-                    Button(a.label) { model.onCardAction(a.id, nil) }.buttonStyle(InkButtonStyle()).keyboardShortcut(.defaultAction)
-                }
-            }
-        default:
-            EmptyView()
-        }
-    }
-
-    private func hint(_ t: String) -> some View { Text(t).font(.system(size: 11.5)).foregroundStyle(.secondary) }
 }
 
 // MARK: - Pieces
+
+/// Voice-reactive bars: white, soft, alive. Static under Reduce Motion.
+struct VoiceBars: View {
+    let level: Double
+    var live: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let base: [Double] = [0.45, 0.75, 1, 0.8, 0.55]
+
+    var body: some View {
+        if live && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in bars(t: ctx.date.timeIntervalSinceReferenceDate) }
+        } else {
+            bars(t: 0)
+        }
+    }
+
+    private func bars(t: Double) -> some View {
+        GeometryReader { g in
+            let n = Self.base.count
+            let w = max(2, (g.size.width - CGFloat(n - 1) * 2.5) / CGFloat(n))
+            HStack(alignment: .center, spacing: 2.5) {
+                ForEach(0..<n, id: \.self) { i in
+                    let wobble = live ? 0.72 + 0.28 * sin(t * (6 + Double(i)) + Double(i) * 1.7) : 1
+                    let energy = live ? 0.22 + 0.78 * min(1, level) : 0.35
+                    Capsule()
+                        .fill(OmiPalette.current.voice.opacity(live ? 1 : 0.6))
+                        .frame(width: w, height: max(w, g.size.height * Self.base[i] * energy * wobble))
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .frame(height: 18)
+        .animation(.easeOut(duration: 0.08), value: level)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Thin progress line with a moving sheen while Omi thinks.
+struct ShimmerLine: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { ctx in
+            let p = reduceMotion ? 0.5 : (ctx.date.timeIntervalSinceReferenceDate * 0.6).truncatingRemainder(dividingBy: 1.4) - 0.2
+            GeometryReader { g in
+                Capsule().fill(Color.primary.opacity(0.1))
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(LinearGradient(colors: [.clear, Color.primary.opacity(0.65), .clear], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: g.size.width * 0.35)
+                            .offset(x: g.size.width * p - g.size.width * 0.175)
+                    }
+                    .clipShape(Capsule())
+            }
+        }
+        .frame(height: 2)
+        .accessibilityLabel("Thinking")
+    }
+}
 
 struct StepRow: View {
     let step: StepItem
@@ -725,56 +882,77 @@ struct StepRow: View {
             Spacer(minLength: 6)
             if let ms = step.ms { Text(ms).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.tertiary) }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
     @ViewBuilder var icon: some View {
         switch step.status {
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(OmiColor.green).font(.system(size: 15))
-        case .running: ProgressView().controlSize(.small).scaleEffect(0.8)
-        case .pending: Circle().strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2])).frame(width: 14, height: 14)
-        case .warning: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(OmiColor.orange).font(.system(size: 15))
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(OmiColor.red).font(.system(size: 15))
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(OmiColor.green).font(.system(size: 14))
+        case .running: ProgressView().controlSize(.small).scaleEffect(0.75)
+        case .pending: Circle().strokeBorder(Color.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2])).frame(width: 13, height: 13)
+        case .warning: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(OmiColor.orange).font(.system(size: 14))
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(OmiColor.red).font(.system(size: 14))
         }
     }
 }
 
-/// One numbered option in an ask-user card.
-struct ChoiceRow: View {
+/// One ask-user option as a glass chip (number key picks it).
+struct ChoiceChip: View {
     let index: Int
     let option: ChoiceOption
     let action: () -> Void
-    @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Text("\(index + 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-                    .frame(width: 24, height: 24).background(Color.accentColor.opacity(0.14), in: Circle())
-                VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Text("\(index + 1)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18).background(Color.primary.opacity(0.1), in: Circle())
+                VStack(alignment: .leading, spacing: 0) {
                     Text(option.title).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                    if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                    if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11)).foregroundStyle(.secondary) }
                 }
-                Spacer(minLength: 6)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 8).padding(.vertical, 7)
-            .background(hover ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(Rectangle())
+            .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, option.detail.isEmpty ? 7 : 6)
+            .frame(minHeight: 32)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .omiGlass(in: RoundedRectangle(cornerRadius: option.detail.isEmpty ? 16 : 18, style: .continuous), interactive: true)
         .keyboardShortcut(KeyEquivalent(Character("\(min(index + 1, 9))")), modifiers: [])
     }
 }
 
-struct ChipStyle: ButtonStyle {
+/// The one accent: a white pill with black text in dark mode, the system accent in light mode.
+struct PrimaryPillStyle: ButtonStyle {
+    var destructive = false
+    func makeBody(configuration: Configuration) -> some View { PillBody(configuration: configuration, destructive: destructive) }
+    private struct PillBody: View {
+        let configuration: ButtonStyleConfiguration
+        let destructive: Bool
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            let bg: Color = destructive ? OmiColor.red : OmiPalette.current.primaryFill
+            let fg: Color = destructive ? .white : OmiPalette.current.primaryText
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(fg)
+                .padding(.horizontal, 16).frame(height: 32)
+                .background(bg, in: Capsule())
+                .opacity(configuration.isPressed ? 0.82 : 1)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+}
+
+/// Quiet filled capsule for buttons inside a glass layer (glass is never stacked on glass).
+struct FillChipStyle: ButtonStyle {
+    var height: CGFloat = 28
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5))
+            .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.primary)
-            .padding(.horizontal, 11).frame(height: 28)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.13 : 0.07), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+            .padding(.horizontal, 12).frame(height: height)
+            .background(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.09), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }
 }
@@ -789,19 +967,5 @@ struct HoverCircleStyle: ButtonStyle {
                 .background(Color.primary.opacity(configuration.isPressed ? 0.14 : hover ? 0.08 : 0), in: Circle())
                 .onHover { hover = $0 }
         }
-    }
-}
-
-struct LevelBars: View {
-    let level: Double
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<5, id: \.self) { i in
-                let base: [Double] = [0.45, 0.8, 1, 0.7, 0.4]
-                Capsule().fill(Color.accentColor).frame(width: 2.5, height: max(3, 14 * base[i] * (0.35 + 0.65 * min(level, 1))))
-            }
-        }
-        .frame(height: 12)
-        .animation(.easeOut(duration: 0.1), value: level)
     }
 }
