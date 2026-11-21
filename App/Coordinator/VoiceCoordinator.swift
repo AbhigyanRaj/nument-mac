@@ -336,6 +336,7 @@ final class VoiceCoordinator {
     private var ducked = false
     /// Text already sent ahead to the AI during the owner's last pause (speculative start).
     private var speculatedText = ""
+    private var lastSpeculationAt = Date.distantPast
     /// Called when the owner starts talking to Omi (proactive engine uses it as "first activity").
     var onActivity: (() -> Void)?
     private var activeAudio = false
@@ -1375,9 +1376,15 @@ final class VoiceCoordinator {
                     self.startEarlyFinal(voiceEnd: clock.voiceEnd())
                     // Think early on Apple's words, run through the same pipeline as the final transcript; Qwen's early
                     // pass replaces them if it hears something different (the request restarts only when words differ).
-                    if !text.isEmpty, self.lastEarlyText.isEmpty {
+                    // Only on a real pause with words that stopped changing, at least 3 words, and at most every
+                    // 0.7 s: each restart cancels a paid request (and too many cancels looked like provider failures).
+                    let stable = Date().timeIntervalSince(self.lastPartialAt) >= 0.25
+                    let wordCount = text.split(separator: " ").count
+                    if !text.isEmpty, self.lastEarlyText.isEmpty, stable, quietFor >= 0.35, wordCount >= 3,
+                       Date().timeIntervalSince(self.lastSpeculationAt) >= 0.7 {
                         let words = self.finalWords(apple: text, qwen: "", voicedMs: 1_000)
                         if !words.isEmpty, words != self.speculatedText {
+                            self.lastSpeculationAt = Date()
                             self.speculatedText = words
                             let live = LiveContextCapture.capture()
                             Task { await self.runtime?.prepareTurn(text: words, live: live) }

@@ -232,6 +232,9 @@ public final class LLMClient: Sendable {
                         }
                         continuation.yield(event)
                     }
+                    // A stream that ends because the caller cancelled (a speculative request replaced, a barge-in)
+                    // is not a provider failure: never let it trip the circuit breaker.
+                    if Task.isCancelled { throw CancellationError() }
                     if !box.state.withLock({ $0.finished }) { throw LLMError.truncated }
                 }
                 group.addTask {
@@ -243,7 +246,7 @@ public final class LLMClient: Sendable {
             }
             outcome = .success
         } catch {
-            let wrapped = LLMError.wrap(error)
+            let wrapped = Task.isCancelled ? LLMError.cancelled : LLMError.wrap(error)
             outcome = .failed(wrapped, emittedOutput: box.state.withLock { $0.emittedOutput })
         }
         let elapsed = ContinuousClock.now - monotonicStart
