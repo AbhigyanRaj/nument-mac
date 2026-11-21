@@ -19,7 +19,7 @@ public struct AgentConfiguration: Sendable {
     /// Hard ceiling for one task.
     public var maxTaskDuration: Duration = .seconds(600)
     /// Outer deadline around `ConfirmationHandler.confirm` (the UI's voice window is 6 s; keys get longer).
-    public var confirmationTimeout: Duration = .seconds(15)
+    public var confirmationTimeout: Duration = .seconds(30)
     /// Recall must not delay the first token (Step 14.5); late recall is skipped for the turn.
     public var recallBudget: Duration = .milliseconds(80)
     public var maxOutputTokens: Int = 1_024

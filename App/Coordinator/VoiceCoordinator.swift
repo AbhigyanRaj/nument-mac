@@ -865,16 +865,16 @@ final class VoiceCoordinator {
                             out.yield(ackHinglish ? "Haan, ek sec. " : "On it. ")
                         }
                     }
-                    self.panel.model.state = .working(said: said, steps: steps, footer: "")
+                    if !self.pendingConfirm { self.panel.model.state = .working(said: said, steps: steps, footer: "") }   // keep the confirm card
                 case .stepProgress(let id, let line):
                     if let i = steps.firstIndex(where: { $0.id == id }) { steps[i].text = line }
-                    self.panel.model.state = .working(said: said, steps: steps, footer: "")
+                    if !self.pendingConfirm { self.panel.model.state = .working(said: said, steps: steps, footer: "") }
                 case .stepFinished(let s):
                     if let i = steps.firstIndex(where: { $0.id == s.id }) {
                         steps[i].status = s.status == .done ? .done : (s.status == .failed ? .failed : .warning)
                         if let sum = s.summary { steps[i].text = sum }
                     }
-                    self.panel.model.state = .working(said: said, steps: steps, footer: "")
+                    if !self.pendingConfirm { self.panel.model.state = .working(said: said, steps: steps, footer: "") }
                 case .confirmationNeeded: break   // PanelConfirmations shows the card
                 case .askUser(let q, let options):
                     self.panel.model.state = .choice(question: q, options: options.map { ChoiceOption($0, detail: "") })
@@ -1303,10 +1303,24 @@ final class PanelConfirmations: ConfirmationHandler, @unchecked Sendable {
     private var pending: CheckedContinuation<ConfirmationDecision, Never>?
 
     nonisolated func confirm(_ preview: ActionPreview) async -> ConfirmationDecision {
+        // The runtime cancels this call when its confirmation timeout fires: close the card instead of leaving it up.
+        await withTaskCancellationHandler {
+            await show(preview)
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.expire(preview.id) }
+        }
+    }
+
+    private var pendingID: String?
+    private var expiredID: String?
+
+    private nonisolated func show(_ preview: ActionPreview) async -> ConfirmationDecision {
         await withCheckedContinuation { cont in
             Task { @MainActor in
+                if self.expiredID == preview.id { self.expiredID = nil; cont.resume(returning: .timeout); return }   // timed out before showing
                 self.pending?.resume(returning: .rejected)
                 self.pending = cont
+                self.pendingID = preview.id
                 guard let panel = self.panel else { cont.resume(returning: .rejected); self.pending = nil; return }
                 let body = preview.fields.first { $0.label.lowercased().contains("message") || $0.label.lowercased().contains("body") }?.value ?? ""
                 let fields = preview.fields.filter { $0.value != body }.map { ($0.label, $0.value) }
@@ -1329,10 +1343,20 @@ final class PanelConfirmations: ConfirmationHandler, @unchecked Sendable {
     func resolve(_ d: ConfirmationDecision) {
         guard let p = pending else { return }
         pending = nil
+        pendingID = nil
         p.resume(returning: d)
         onResolved?()
     }
     func cancelPending() { resolve(.rejected) }
+
+    /// No answer in time: stop listening and take the card down (the reply that follows says it wasn't done).
+    func expire(_ id: String) {
+        guard pending != nil, pendingID == id else { expiredID = id; return }
+        resolve(.timeout)
+        if case .confirm = panel?.model.state {
+            panel?.model.state = .problem(title: "No answer, so I didn't go ahead.", detail: "", options: [])
+        }
+    }
 }
 
 /// Plays the wake "ting" from the bundled earcons.

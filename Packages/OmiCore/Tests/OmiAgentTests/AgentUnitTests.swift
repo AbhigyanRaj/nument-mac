@@ -76,11 +76,17 @@ import Testing
         (try? ConfirmWords(resources: AgentFixtures.resources)) ?? .standard
     }()
 
-    @Test(arguments: ["yes", "Yeah go ahead", "haan bhej do", "theek hai", "ok", "haanji", "bilkul", "send it"])
-    func yes(_ s: String) { #expect(words.classify(s) == .yes) }
+    @Test(arguments: ["yes", "Yeah go ahead", "haan bhej do", "theek hai", "ok", "haanji", "bilkul", "send it",
+                      "yes, don't wait", "Yes go ahead, don't wait", "no problem", "sure, why not", "haan na", "send it, dont wait"])
+    func yes(_ s: String) { #expect(words.classify(s) == .yes, "\(s)") }
 
-    @Test(arguments: ["no", "nahi", "mat bhejo", "ruko", "rehne do", "don't send it", "ok wait", "abhi nahi", "cancel"])
-    func no(_ s: String) { #expect(words.classify(s) == .no) }
+    @Test(arguments: ["no", "nahi", "mat bhejo", "ruko", "rehne do", "don't send it", "ok wait", "abhi nahi", "cancel",
+                      "no wait", "no, don't send", "do not send it", "mat bhej do", "hold on", "stop"])
+    func no(_ s: String) { #expect(words.classify(s) == .no, "\(s)") }
+
+    /// A yes and a no together (without a hold word) is ambiguous: the card stays and Omi asks again.
+    @Test(arguments: ["nahi, bhej do", "yes no", "ok, no"])
+    func mixedIsUnclear(_ s: String) { #expect(words.classify(s) == .unclear, "\(s)") }
 
     @Test(arguments: ["thoda formal karo", "change it to 5 pm", "nahi, thoda chhota karo", "add that I'll be late"])
     func edit(_ s: String) { #expect(words.classify(s) == .edit(s)) }
