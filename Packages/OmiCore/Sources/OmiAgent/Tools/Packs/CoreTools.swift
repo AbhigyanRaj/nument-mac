@@ -87,7 +87,7 @@ enum CoreTools {
         + "files (create a folder, rename, open, show in Finder, move, trash), "
         + "shell (terminal: git, disk space, ports, processes, versions), "
         + "dev (hand coding work to Claude Code, Codex or OpenCode in a Terminal window), "
-        + "spotify, notes (Apple Notes), reminders (Apple Reminders list), gmail (inbox, send), "
+        + "spotify, notes (Apple Notes), reminders (Apple Reminders list: 'remind me', to-dos; 'remember that…' is memory.save, not a reminder), gmail (inbox, send), "
         + "mail (the Apple Mail app, only when the owner says Apple Mail or Gmail isn't connected), calendar (agenda, create events, join the next meeting), "
         + "watch (remind me at a time, tell me when someone replies or a build finishes), "
         + "whatsapp (unread, read a chat, send, reply, call), "
@@ -190,7 +190,7 @@ enum CoreTools {
 
     static let memoryForget = ToolDefinition(
         name: "memory.forget",
-        description: "Forget a memory: give its id from memory.search, or describe it.",
+        description: "Forget a memory. Call it straight away with the owner's words as the description (no search first); an id works too.",
         schema: .object([.init("query", .string(description: "Memory id or a description of it"))]),
         risk: .reversible, pack: .core, outputClass: .c2
     ) { args, ctx in
