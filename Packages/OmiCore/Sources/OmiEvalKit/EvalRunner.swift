@@ -178,7 +178,7 @@ public struct EvalRunner: Sendable {
         let services = ToolServices(
             apps: { appResolver }, projects: { projects }, gmail: { mail }, calendar: { cal }, shell: FakeShell(world: world),
             claudeCode: FakeClaudeCode(world: world), memory: nil, recall: nil, secrets: nil, whatsapp: { wa }, chrome: nil,
-            timeline: nil, lexicon: env.lexicon, meetings: nil)
+            timeline: nil, lexicon: env.lexicon, meetings: nil, localCalendar: nil, coding: FakeCodingHandoff())
         let rules = try? RulesEngine(data: env.rulesData, appLookup: RulesEngine.appLookup(appResolver))
         let notebook = world.notebook.map { "- " + $0 }.joined(separator: "\n")
         let deps = AgentDependencies(

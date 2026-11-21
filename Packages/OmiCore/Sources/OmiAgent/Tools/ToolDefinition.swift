@@ -221,6 +221,8 @@ public struct ToolServices: Sendable {
     public var computer: ComputerAgent?
     /// The Mac's own Calendar and Reminders (EventKit). nil outside the app (no usage strings) → those tools say so.
     public var localCalendar: AppleEventKit?
+    /// Opens a coding agent in a visible Terminal window (`dev.code`); evals inject a fake.
+    public var coding: any CodingHandoff
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
@@ -230,9 +232,10 @@ public struct ToolServices: Sendable {
         secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
         chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil,
         meetings: MeetingStore? = nil, watchers: ProactiveStore? = nil, computer: ComputerAgent? = nil,
-        localCalendar: AppleEventKit? = AppleEventKit.shared
+        localCalendar: AppleEventKit? = AppleEventKit.shared, coding: any CodingHandoff = TerminalCodingHandoff()
     ) {
         self.localCalendar = localCalendar
+        self.coding = coding
         self.watchers = watchers
         self.meetings = meetings
         self.computer = computer

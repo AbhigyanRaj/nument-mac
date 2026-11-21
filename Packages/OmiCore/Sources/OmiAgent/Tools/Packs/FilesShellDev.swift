@@ -216,7 +216,6 @@ enum ShellPack {
     }
 }
 
-/// Claude Code hand-off (Step 17.6).
 /// The owner's code projects: folders with a repo or package manifest under the usual roots (Desktop, Developer, …).
 public enum ProjectDiscovery {
     static let roots = ["Desktop", "Developer", "Projects", "projects", "code", "Code", "src", "dev", "repos", "GitHub",
@@ -258,70 +257,8 @@ public enum ProjectDiscovery {
     }
 }
 
-enum DevPack {
-    static let all: [ToolDefinition] = [claudeCode]
-
-    static let claudeCode = ToolDefinition(
-        name: "dev.claude_code",
-        description: "Hand a coding task (change, fix, add, refactor code) in one of the owner's projects, known by name ('omi', "
-            + "'nument backend'), to Claude Code (edits files; never commits).",
-        schema: .object([
-            .init("project", .string(description: "Project name as the owner said it, or an absolute path")),
-            .init("task", .string(description: "What to change, in the owner's words plus any context")),
-        ]),
-        risk: .risky, timeout: .seconds(1_800), pack: .dev, outputClass: .c1, untrustedOutput: true,
-        preview: { args in
-            PreviewText(
-                title: "Claude Code in \(args.string("project") ?? "project")",
-                spoken: "Hand this to Claude Code in \(args.string("project") ?? "the project")?",
-                spokenHinglish: "क्लॉड कोड को दे दूँ?", editableField: "task")
-        }
-    ) { args, ctx in
-        let project = try ToolKit.required(args, "project")
-        let task = try ToolKit.required(args, "task")
-        var path: String?
-        let expanded = (project as NSString).expandingTildeInPath
-        if expanded.hasPrefix("/"), FileManager.default.fileExists(atPath: expanded) {
-            path = expanded
-        } else if let resolver = await ctx.services.projects?() {
-            switch resolver.resolve(project) {
-            case .pick(let s): path = s.candidate.path
-            case .ask(let choices, let question):
-                return .fail(question, data: .array(choices.map { .string($0.candidate.name) }))
-            case .notFound(let message): return .fail(message)
-            }
-        }
-        guard let path else { return .fail("I don't know where \(project) is. Which folder?") }
-        guard let runner = ctx.services.claudeCode else { return .fail(OmiError.Code.claudeCodeNotReady.userMessage()) }
-        let branchOut = await ctx.services.shell.run("git rev-parse --abbrev-ref HEAD", cwd: path, timeout: .seconds(5))
-        let branch = branchOut.exitCode == 0 ? branchOut.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : "unknown"
-        let values = ["owner_name": ctx.ownerName, "request": task, "path": path, "branch": branch, "context": "none given"]
-        let prompt = (try? ctx.prompts?.render(.claudeTask, values))
-            ?? "Task: \(task)\nRepository: \(path)\nMake the smallest change. Do not commit or push."
-        var steps: [String] = []
-        for try await event in runner.run(prompt: prompt, directory: path) {
-            switch event {
-            case .step(let s):
-                steps.append(s)
-                ctx.progress(s)
-            case .finished(let summary, let isError, let cost, _):
-                let data: BridgeJSON = [
-                    "summary": .string(String(summary.suffix(2_000))), "steps": .array(steps.suffix(20).map { .string($0) }),
-                    "cost_usd": cost.map { .number($0) } ?? .null, "branch": .string(branch),
-                ]
-                return isError
-                    ? ToolResult.result(ok: false, summary: "Claude Code stopped with an error.", data: data,
-                                 verification: .failed("claude error"), undo: nil)
-                    : .ok("Claude Code finished.", data: data, verified: false)
-            case .started, .text: continue
-            }
-        }
-        return ToolResult.result(ok: false, summary: "Claude Code ended without a result.", data: .null,
-                          verification: .failed("no result"), undo: nil)
-    }
-}
-
-/// Runs `claude -p … --output-format stream-json` in the project folder and streams parsed events.
+/// Runs `claude -p … --output-format stream-json` in the project folder and streams parsed events. Internal (headless)
+/// use only: the model hands coding work to `dev.code`, which runs the agent in a visible Terminal window.
 public struct ProcessClaudeCodeRunner: ClaudeCodeRunner {
     let executable: String?
 

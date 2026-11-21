@@ -148,10 +148,13 @@ import Testing
         for n in [
             "system.set_volume", "system.change_volume", "system.mute", "system.battery", "system.screenshot", "system.dark_mode",
             "system.sleep_display", "apps.open", "apps.quit", "apps.hide", "windows.arrange", "files.find", "files.move",
-            "files.trash", "shell.run", "dev.claude_code", "spotify.control", "spotify.now_playing", "spotify.play",
+            "files.trash", "shell.run", "dev.code", "spotify.control", "spotify.now_playing", "spotify.play",
             "spotify.search", "notes.create", "notes.append", "notes.search", "gmail.inbox_summary", "gmail.send",
             "calendar.agenda", "calendar.create_event", "memory.search", "memory.save", "memory.forget", "ask_user",
-            "report_unsupported", "tools.load",
+            "report_unsupported", "tools.load", "files.create_folder", "files.rename", "files.open", "files.reveal",
+            "system.get_volume", "system.open_settings", "chrome.profiles", "chrome.open", "whatsapp.reply", "reminders.list",
+            "reminders.add", "reminders.complete", "mail.unread_count", "mail.latest", "mail.draft", "mail.send", "links.open",
+            "calendar.join_meeting",
         ] {
             #expect(names.contains(n), "missing \(n)")
         }

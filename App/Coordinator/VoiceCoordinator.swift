@@ -1290,7 +1290,7 @@ final class VoiceCoordinator {
     static func label(_ tool: String) -> String {
         let map = ["system.set_volume": "Changing volume", "apps.open": "Opening the app", "files.find": "Searching files",
                    "shell.run": "Running a command", "spotify.control": "Controlling Spotify", "gmail.inbox_summary": "Reading your inbox",
-                   "calendar.agenda": "Checking your calendar", "memory.search": "Remembering", "dev.claude_code": "Claude Code is working"]
+                   "calendar.agenda": "Checking your calendar", "memory.search": "Remembering", "dev.code": "Handing off to the coding agent"]
         return map[tool] ?? tool.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: ": ")
     }
 }

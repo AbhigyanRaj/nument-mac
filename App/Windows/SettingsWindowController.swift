@@ -129,6 +129,7 @@ final class SettingsWindowController {
         model.fasterSingleTap = s.fasterSingleTap
         model.localOnly = s.privacyLocalOnly
         model.cloudSpeechFallback = s.asrCloudFallback
+        model.codingEngine = s.devCodingEngine.displayName
         loadProactive(s)
     }
 
@@ -288,6 +289,7 @@ final class SettingsWindowController {
             s.fasterSingleTap = m.fasterSingleTap
             s.privacyLocalOnly = m.localOnly
             s.asrCloudFallback = m.cloudSpeechFallback
+            s.devCodingEngine = CodingEngine.allCases.first { $0.displayName == m.codingEngine } ?? .claude
             Self.saveProactive(m, into: &s)
         }
         let snap = store.snapshot

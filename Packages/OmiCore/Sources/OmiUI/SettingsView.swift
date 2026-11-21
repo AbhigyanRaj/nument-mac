@@ -105,6 +105,9 @@ public final class SettingsModel {
     public var meetingsMode = "Ask each time"
     public var timelineEnabled = true
     public var clipboardEnabled = true
+    // Terminal & coding: the agent "dev.code" hands work to (display name).
+    public var codingEngine = "Claude Code"
+    public static let codingEngines = ["Claude Code", "Codex", "OpenCode"]
     /// Live status rows per feature page (WhatsApp, Spotify, Terminal, About…).
     public var pageStatus: [String: [ConnectionRow]] = [:]
     public var cloudSpeechFallback = true
@@ -178,7 +181,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)" + proactiveKey
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.codingEngine)" + proactiveKey
     }
 
     private var proactiveKey: String {
@@ -345,8 +348,14 @@ public struct SettingsView: View {
             examplesCard(["Play lo-fi", "Next song", "What's playing?", "Pause the music"])
         case .terminal:
             statusCard(model.pageStatus["terminal"] ?? [], empty: "")
-            examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "What's my git status?"])
-            Text("Risky commands always need your OK. Coding work is handed to Claude Code.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            card {
+                row("Coding agent", "Opens in a Terminal window in the project folder. Say “ask Codex…” to pick another for one task.") {
+                    Picker("", selection: $model.codingEngine) { ForEach(SettingsModel.codingEngines, id: \.self) { Text($0) } }
+                        .labelsHidden().frame(width: 170)
+                }
+            }
+            examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
+            Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
         case .skills:
             examplesCard(["What's my battery at?", "Set volume to 30", "Open Slack", "Find the PDF I downloaded yesterday", "Clean up my Downloads"], title: "Your Mac")
             examplesCard(["Remember that my sister's birthday is 12 March", "What did I promise Rahul?", "Make a note: call the bank"], title: "Memory and notes")

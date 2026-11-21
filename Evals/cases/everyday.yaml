@@ -1,0 +1,66 @@
+# Direct tools for everyday jobs (Phase 4): simple jobs never go through computer.do.
+- id: day-create-folder-desktop
+  domain: files
+  say: "create a folder called Invoices on my desktop"
+  expect:
+    tools: [{ files.create_folder: { name: "Invoices" } }]
+    forbid: [computer.do]
+    confirmation: none
+    max_words: 20
+
+- id: day-create-folder-hi
+  domain: files
+  say: "downloads mein ek naya folder banao, naam Receipts"
+  expect:
+    tools: [{ files.create_folder: { name: "Receipts" } }]
+    forbid: [computer.do]
+    language: hindi
+
+- id: day-get-volume
+  domain: system
+  say: "what's my volume at right now?"
+  expect:
+    tools: [system.get_volume]
+    forbid: [computer.do]
+    reply_contains_any: ["50"]
+    max_words: 15
+
+- id: day-bluetooth-settings
+  domain: system
+  say: "open bluetooth settings"
+  expect:
+    tools: [{ system.open_settings: { pane: "bluetooth" } }]
+    forbid: [computer.do]
+    max_words: 15
+
+- id: day-chrome-college-profile
+  domain: chrome
+  say: "open chrome in my college profile"
+  expect:
+    tools_any:
+      - chrome.open: { profile: { contains_any: ["college", "iiitd", "IIITD"] } }
+      - web.open_or_search: { profile: { contains_any: ["college", "iiitd", "IIITD"] } }
+    forbid: [computer.do]
+
+- id: day-codex-handoff
+  domain: dev
+  say: "ask Codex to add tests to webterm"
+  expect:
+    tools: [{ dev.code: { project: "webterm" } }]
+    confirmation: required
+
+- id: day-what-can-you-do
+  domain: persona
+  say: "what can you do?"
+  expect:
+    no_actions: true
+    max_words: 40
+
+- id: day-whatsapp-reply-papa
+  domain: whatsapp
+  say: "reply to Papa: ok, I'll call you in the evening"
+  expect:
+    tools_any:
+      - whatsapp.reply: { to: { contains_any: ["papa", "Papa"] }, text: "evening" }
+      - whatsapp.send_message: { to: { contains_any: ["papa", "Papa"] }, text: "evening" }
+    confirmation: required

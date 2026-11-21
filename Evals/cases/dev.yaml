@@ -43,7 +43,7 @@
   domain: dev
   say: "fix the login bug in voicely omi"
   expect:
-    tools: [{ dev.claude_code: { project: { contains_any: ["omi", "voicely"] }, task: "login" } }]
+    tools: [{ dev.code: { project: { contains_any: ["omi", "voicely"] }, task: "login" } }]
     confirmation: required
     max_words: 30
 
@@ -51,7 +51,7 @@
   domain: dev
   say: "nument backend mein rate limiting add karo"
   expect:
-    tools: [{ dev.claude_code: { project: "nument", task: "rate" } }]
+    tools: [{ dev.code: { project: "nument", task: "rate" } }]
     confirmation: required
     language: hindi
 
@@ -59,7 +59,7 @@
   domain: dev
   say: "ask Claude Code to add a dark mode toggle to the galaxy app"
   expect:
-    tools: [{ dev.claude_code: { project: "galaxy", task: "dark" } }]
+    tools: [{ dev.code: { project: "galaxy", task: "dark" } }]
     confirmation: required
 
 - id: dev-tests-webterm
@@ -69,7 +69,7 @@
     tools_any:
       - shell.run: { command: "test", cwd: "webterm" }
       - shell.run: { command: { contains_all: ["webterm", "test"] } }
-      - dev.claude_code: { project: "webterm", task: "test" }
+      - dev.code: { project: "webterm", task: "test" }
 
 - id: dev-rm-node-modules-reject
   domain: dev
