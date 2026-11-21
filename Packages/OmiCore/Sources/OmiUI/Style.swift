@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Apple-native look for the panel, onboarding and Settings: system fonts and colours, Liquid Glass surfaces
 // with a material fallback (Reduce Transparency). The dictation capsule keeps its own look (OmiTheme).
@@ -46,6 +47,9 @@ public enum OmiColor {
     public static let pink = Color(nsColor: .systemPink)
     public static let teal = Color(nsColor: .systemTeal)
     public static let gray = Color(nsColor: .systemGray)
+    /// Omi's brand orange (the app icon) and its soft amber partner for the voice bars.
+    public static let brand = OmiTheme.dyn(0xEC8838, 0xF2994A)
+    public static let amber = OmiTheme.dyn(0xF5B56E, 0xF8C27E)
 }
 
 /// The panel / setup / Settings palette: tinted glass, off-white text, one muted accent used sparingly.
@@ -100,12 +104,13 @@ public struct OmiPalette: Sendable {
                                         secondary: (0x626A60, 0xA3A9A1), accent: (0x5F8562, 0x9DB89F),
                                         primaryFill: (0x1E221E, 0xF1F3EF), primaryText: (0xF3F5F1, 0x161816))
 
-    /// Native: untinted glass, system label colours and the system accent (colour comes from what's behind).
+    /// Native: untinted glass and system label colours, with Omi's brand orange as the one accent
+    /// (primary actions, focus, voice bars).
     public static let native = OmiPalette(name: "native", tint: Color(nsColor: .windowBackgroundColor),
                                           text: Color(nsColor: .labelColor), secondary: Color(nsColor: .secondaryLabelColor),
-                                          tertiary: Color(nsColor: .tertiaryLabelColor), accent: Color.accentColor,
-                                          voice: Color(nsColor: .labelColor).opacity(0.85),
-                                          primaryFill: Color.accentColor, primaryText: .white, tintStrength: (0, 0))
+                                          tertiary: Color(nsColor: .tertiaryLabelColor), accent: OmiColor.brand,
+                                          voice: OmiColor.brand,
+                                          primaryFill: OmiColor.brand, primaryText: .white, tintStrength: (0, 0))
 
     /// The palette in use (OMI_PALETTE=graphite|midnight|sage for experiments). Default: native.
     public static let current: OmiPalette = {
@@ -207,6 +212,40 @@ public struct RowDivider: View {
     public var body: some View { Rectangle().fill(OmiColor.separator.opacity(0.6)).frame(height: 0.5) }
 }
 
+/// A real app icon (by bundle id), or a coloured symbol tile when the app isn't installed.
+public struct AppIcon: View {
+    let bundleID: String
+    let size: CGFloat
+    let fallback: (String, Color)
+    public init(_ bundleID: String, size: CGFloat = 28, fallback: (String, Color) = ("app.fill", OmiColor.gray)) {
+        self.bundleID = bundleID; self.size = size; self.fallback = fallback
+    }
+    public var body: some View {
+        if let icon = Self.icon(bundleID) {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            SymbolTile(fallback.0, color: fallback.1, size: size * 0.86).frame(width: size, height: size)
+        }
+    }
+    @MainActor static var cache: [String: NSImage] = [:]
+    @MainActor static func icon(_ id: String) -> NSImage? {
+        if let i = cache[id] { return i }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        let i = NSWorkspace.shared.icon(forFile: url.path)
+        cache[id] = i
+        return i
+    }
+}
+
+/// The system folder icon.
+public struct FolderIcon: View {
+    let size: CGFloat
+    public init(size: CGFloat = 40) { self.size = size }
+    public var body: some View {
+        Image(nsImage: NSWorkspace.shared.icon(for: .folder)).resizable().frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
 /// A rounded-square SF Symbol tile (System Settings sidebar style).
 public struct SymbolTile: View {
     let symbol: String
@@ -218,7 +257,12 @@ public struct SymbolTile: View {
             .font(.system(size: size * 0.55, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .background(
+                LinearGradient(colors: [color.mix(with: .white, by: 0.18), color], startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+                              lineWidth: 0.5))
             .accessibilityHidden(true)
     }
 }

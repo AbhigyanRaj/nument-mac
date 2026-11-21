@@ -104,9 +104,14 @@ public struct PanelResult: Sendable, Equatable {
     /// Media only: shows a play/pause control.
     public var playing: Bool
     public var actions: [CardInfo.Action]
+    /// Album art or a preview image (loaded lazily; the app icon shows until it arrives).
+    public var artworkURL: URL?
+    /// The app it came from (Spotify, WhatsApp, Finder…): its real icon is the fallback artwork.
+    public var appBundleID: String?
     public init(kind: Kind, title: String, subtitle: String = "", chip: String? = nil, playing: Bool = false,
-                actions: [CardInfo.Action] = []) {
+                actions: [CardInfo.Action] = [], artworkURL: URL? = nil, appBundleID: String? = nil) {
         self.kind = kind; self.title = title; self.subtitle = subtitle; self.chip = chip; self.playing = playing; self.actions = actions
+        self.artworkURL = artworkURL; self.appBundleID = appBundleID
     }
     var symbol: String {
         switch kind {
@@ -273,8 +278,8 @@ public struct PanelView: View {
             if !recent.isEmpty || !loops.isEmpty {
                 layer("result", order: 2) {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(loops, id: \.self) { listRow(symbol: "circle.dashed", $0, trailing: "Open") }
-                        ForEach(recent) { listRow(symbol: Self.symbol(for: $0.glyph), $0.text, trailing: $0.time) }
+                        ForEach(loops, id: \.self) { listRow(glyph: "☐", $0, trailing: "Open") }
+                        ForEach(recent) { listRow(glyph: $0.glyph, $0.text, trailing: $0.time) }
                     }
                     .padding(.horizontal, Self.pad).padding(.vertical, 12)
                 }
@@ -523,7 +528,7 @@ public struct PanelView: View {
     }
 
     private func replyText(_ reply: String) -> some View {
-        let short = reply.count < 70
+        let short = reply.count <= 120
         return Text(reply)
             .font(.system(size: short ? 17 : 15, weight: short ? .semibold : .medium))
             .lineSpacing(short ? 1 : 3)
@@ -539,12 +544,10 @@ public struct PanelView: View {
     private func resultLayer(_ r: PanelResult) -> some View {
         layer("result", order: 2) {
             HStack(spacing: 12) {
-                Image(systemName: r.symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(OmiPalette.current.accent)
-                    .frame(width: 44, height: 44)
-                    .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                ResultArtwork(result: r, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                    if !r.subtitle.isEmpty { Text(r.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
+                    if !r.subtitle.isEmpty { Text(r.subtitle).font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1) }
                 }
                 Spacer(minLength: 8)
                 if r.kind == .media {
@@ -575,7 +578,10 @@ public struct PanelView: View {
                             .background(whatsapp ? AnyShapeStyle(OmiColor.green) : AnyShapeStyle(Color.primary.opacity(0.12)), in: Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text(recipient.1).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Text(channel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                            HStack(spacing: 4) {
+                                if let app = GlyphIcon.channelApp(channel) { AppIcon(app, size: 14) }
+                                Text(channel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                         Spacer(minLength: 0)
                         if c.critical { Image(systemName: "exclamationmark.shield.fill").foregroundStyle(OmiColor.red) }
@@ -656,9 +662,7 @@ public struct PanelView: View {
                     ForEach(Array(c.rows.enumerated()), id: \.element.id) { i, r in
                         if i > 0 { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5).padding(.leading, 42) }
                         HStack(spacing: 12) {
-                            Image(systemName: Self.symbol(for: r.glyph)).font(.system(size: 12, weight: .semibold)).foregroundStyle(OmiPalette.current.accent)
-                                .frame(width: 30, height: 30)
-                                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            GlyphIcon(glyph: r.glyph, size: 30)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(r.text).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(2)
                                 if let d = r.detail { Text(d).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
@@ -693,10 +697,12 @@ public struct PanelView: View {
         let label = r?.chip ?? "Done"
         return layer("said", order: 0, shape: Capsule()) {
             HStack(spacing: 8) {
-                Image(systemName: r?.symbol ?? "checkmark").font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(r == nil ? OmiColor.green : OmiPalette.current.accent)
-                    .frame(width: 22, height: 22)
-                    .background(Color.primary.opacity(0.1), in: Circle())
+                if let r {
+                    ResultArtwork(result: r, size: 22, corner: 6)
+                } else {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(OmiColor.green)
+                        .frame(width: 22, height: 22).background(Color.primary.opacity(0.1), in: Circle())
+                }
                 Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
                 if let r, !r.title.isEmpty, r.chip != nil {
                     Text(r.title).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -775,9 +781,9 @@ public struct PanelView: View {
         .glassEffectID(id, in: glass)
     }
 
-    private func listRow(symbol: String, _ text: String, trailing: String?) -> some View {
+    private func listRow(glyph: String, _ text: String, trailing: String?) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
+            GlyphIcon(glyph: glyph, size: 20)
             Text(text).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 6)
             if let trailing { Text(trailing).font(.system(size: 11.5)).foregroundStyle(.tertiary).monospacedDigit() }
@@ -838,7 +844,8 @@ struct VoiceBars: View {
                     let wobble = live ? 0.72 + 0.28 * sin(t * (6 + Double(i)) + Double(i) * 1.7) : 1
                     let energy = live ? 0.22 + 0.78 * min(1, level) : 0.35
                     Capsule()
-                        .fill(OmiPalette.current.voice.opacity(live ? 1 : 0.6))
+                        .fill(LinearGradient(colors: [OmiColor.amber, OmiPalette.current.voice], startPoint: .top, endPoint: .bottom)
+                            .opacity(live ? 1 : 0.6))
                         .frame(width: w, height: max(w, g.size.height * Self.base[i] * energy * wobble))
                 }
             }
@@ -969,5 +976,68 @@ struct HoverCircleStyle: ButtonStyle {
                 .background(Color.primary.opacity(configuration.isPressed ? 0.14 : hover ? 0.08 : 0), in: Circle())
                 .onHover { hover = $0 }
         }
+    }
+}
+
+/// Album art / preview for a result, falling back to the source app's real icon.
+struct ResultArtwork: View {
+    let result: PanelResult
+    var size: CGFloat
+    var corner: CGFloat = 9
+    var body: some View {
+        Group {
+            if result.kind == .folder {
+                FolderIcon(size: size)
+            } else if let url = result.artworkURL {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { fallback }
+                }
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            } else {
+                fallback
+            }
+        }
+        .frame(width: size, height: size)
+    }
+    @ViewBuilder private var fallback: some View {
+        if let app = result.appBundleID ?? (result.kind == .media ? "com.spotify.client" : nil) {
+            AppIcon(app, size: size, fallback: (result.symbol, OmiColor.brand))
+        } else {
+            SymbolTile(result.symbol, color: OmiColor.brand, size: size)
+        }
+    }
+}
+
+/// Agent row glyphs ("◷", "✉", "💬", "☐") shown as the real app's icon (Calendar, Mail, WhatsApp, Reminders).
+struct GlyphIcon: View {
+    let glyph: String
+    let size: CGFloat
+    var body: some View {
+        let g = glyph.trimmingCharacters(in: .whitespaces)
+        if let app = Self.app(g) {
+            AppIcon(app.0, size: size, fallback: (app.1, app.2))
+        } else {
+            SymbolTile(PanelView.symbol(for: g), color: OmiColor.gray, size: size * 0.86).frame(width: size, height: size)
+        }
+    }
+    static func app(_ g: String) -> (String, String, Color)? {
+        switch g {
+        case "◷": ("com.apple.iCal", "calendar", OmiColor.red)
+        case "✉", "✉︎": ("com.apple.mail", "envelope.fill", OmiColor.blue)
+        case "💬": ("net.whatsapp.WhatsApp", "message.fill", OmiColor.green)
+        case "☐", "↩": ("com.apple.reminders", "checklist", OmiColor.orange)
+        case "♪", "🎵": ("com.spotify.client", "music.note", OmiColor.green)
+        case "⌘": ("com.apple.Terminal", "terminal.fill", OmiColor.gray)
+        default: nil
+        }
+    }
+    static func channelApp(_ channel: String) -> String? {
+        let c = channel.lowercased()
+        if c.contains("whatsapp") { return "net.whatsapp.WhatsApp" }
+        if c.contains("email") || c.contains("mail") { return "com.apple.mail" }
+        if c.contains("message") || c.contains("imessage") { return "com.apple.MobileSMS" }
+        if c.contains("slack") { return "com.tinyspeck.slackmacgap" }
+        return nil
     }
 }

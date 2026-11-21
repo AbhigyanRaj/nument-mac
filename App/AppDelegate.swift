@@ -95,6 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let look = ProcessInfo.processInfo.environment["OMI_DEMO_APPEARANCE"] {
                 NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
             }
+            if demo == "tour-coach" {
+                CoachMark.show(under: item.button)
+                return
+            }
             if demo == "tour-onboarding" {
                 onboarding.startDemo()
                 if let raw = ProcessInfo.processInfo.environment["OMI_ONBOARDING_STEP"].flatMap(Int.init),
@@ -232,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.startGestures()
                 self.voice?.start()
                 self.proactive?.start()
+                CoachMark.showOnce(under: self.statusItem?.button)
             }
             onboarding.show()
             // Start the tap as soon as Input Monitoring is granted, so "Try it" works inside onboarding.
@@ -544,18 +549,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configureOnboarding() {
         let m = onboarding.model
         m.voices = [
-            .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm and natural · recommended"),
-            .init(id: "phonon:Harper", name: "Harper", detail: "Bright and friendly"),
-            .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower voice"),
+            .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm, natural"),
+            .init(id: "phonon:Harper", name: "Harper", detail: "Bright, friendly"),
+            .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower"),
         ]
         let current = settingsStore.snapshot.ttsVoiceEnglish
         m.chosenVoice = current.isEmpty ? "phonon:Juniper" : current
-        m.previewVoice = { [weak self] id in self?.voice?.previewVoice(id: id, hinglish: false) }
         m.chooseVoice = { [weak self] id in
             guard let self else { return }
             self.settingsStore.update { $0.ttsVoiceEnglish = id }
             self.voice?.applySettings(self.settingsStore.snapshot)
         }
+        let hindi = settingsStore.snapshot.ttsVoiceHinglish
+        if hindi.hasPrefix("supertonic:") { m.speaksHindi = true; m.chosenHindiVoice = hindi }
+        m.chooseHindiVoice = { [weak self] id in
+            guard let self else { return }
+            self.settingsStore.update { $0.ttsVoiceHinglish = id }
+            self.voice?.applySettings(self.settingsStore.snapshot)
+        }
+        // The guide and previews speak through the app's own engine (voices load once).
+        onboarding.speechEngine = { [weak self] in self?.voice?.tts }
         m.enrollAvailable = true
         m.recordPhrase = { [weak self] i in self?.recordEnrollment(i) }
         m.openChromeExtensions = { ChromeSetup.openExtensionsPage() }
@@ -613,7 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureOnboarding()
         onboarding.model.enrolled = [false, false, false]
         enrollClips = [[], [], []]
-        onboarding.model.step = .voice
+        onboarding.model.step = .teach
         onboarding.show()
     }
 

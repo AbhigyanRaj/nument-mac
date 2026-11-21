@@ -243,9 +243,12 @@ final class VoiceCoordinator {
         startListeningPolicy()
     }
 
+    /// The speech engine (Phonon, library voices, Apple). Shared with setup's spoken guide so voices load once.
+    private(set) lazy var tts = RoutedSpeechEngine()
+
     private func setUpSpeech() {
         guard speech == nil, speechSetup == nil else { return }
-        let engine = self.engine, settings = settingsSnapshot()
+        let engine = self.engine, settings = settingsSnapshot(), tts = self.tts
         speechSetup = Task { [weak self] in
             let player = await SpeechPlayer(engine: engine)
             self?.speechPlayer = player
@@ -253,7 +256,6 @@ final class VoiceCoordinator {
             if debugMute { Task { @AudioActor in player.volume = 0 } }
             let rate = Float(settings.voiceRate)
             Task { @AudioActor in engine.speechRate = rate }
-            let tts = RoutedSpeechEngine()
             let queue = SpeechQueue(engine: tts, output: await SpeechPlayerOutput(player: player),
                                     configuration: Self.speechConfiguration(settings))
             self?.speech = queue
@@ -1057,7 +1059,10 @@ final class VoiceCoordinator {
                     } else if !outSpoken.isEmpty {
                         self.panel.model.state = .answer(said: said, reply: outSpoken, details: outDisplay.isEmpty ? nil : outDisplay)
                     }
-                    if outcome.status != .failed { self.panel.model.result = Self.result(steps: steps, tools: tools) }
+                    if outcome.status != .failed {
+                        self.panel.model.result = Self.result(steps: steps, tools: tools)
+                        if self.panel.model.result?.kind == .media { self.loadNowPlaying() }
+                    }
                 default: break
                 }
                 self.panel.reposition()
@@ -1551,7 +1556,31 @@ final class VoiceCoordinator {
         let text = step.text.lowercased()
         guard !(text.contains("pause") || text.contains("stopp")) else { return nil }
         return PanelResult(kind: .media, title: step.text, subtitle: "Spotify", chip: "Now playing", playing: true,
-                           actions: [CardInfo.Action(id: "next", label: "Next")])
+                           actions: [CardInfo.Action(id: "next", label: "Next")], appBundleID: "com.spotify.client")
+    }
+
+    /// Fills the music result with the real track, artist and album art from Spotify.
+    private func loadNowPlaying() {
+        Task { [weak self] in
+            let script = "tell application \"Spotify\" to return (artwork url of current track) & \"||\" & (name of current track) & \"||\" & (artist of current track)"
+            let out = await Task.detached { () -> String in
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                p.arguments = ["-e", script]
+                let pipe = Pipe()
+                p.standardOutput = pipe
+                p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { return "" }
+                p.waitUntilExit()
+                return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            }.value
+            let parts = out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "||")
+            guard parts.count == 3, let self, var r = self.panel.model.result, r.kind == .media else { return }
+            r.artworkURL = URL(string: parts[0])
+            if !parts[1].isEmpty { r.title = parts[1] }
+            if !parts[2].isEmpty { r.subtitle = parts[2] }
+            self.panel.model.result = r
+        }
     }
 
     static func label(_ tool: String) -> String {

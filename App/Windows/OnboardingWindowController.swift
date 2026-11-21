@@ -2,16 +2,28 @@ import AppKit
 import AVFoundation
 import OmiFoundation
 import OmiInput
+import OmiTTS
 import OmiUI
 import SwiftUI
 
 /// Shows onboarding on first run and polls permission state while it is visible (Step 3.8 / 29.1).
+/// Owns the setup sound (music + Omi's spoken guide), the mic meter and the keycap monitor for the steps that need them.
 @MainActor
 final class OnboardingWindowController {
     let model = OnboardingModel()
     private var window: SetupWindow?
     private var poll: Timer?
+    private let meter = MicMeter()
+    private let sound = OnboardingSound()
+    private var keyMonitors: [Any] = []
+    private var fakeLevel: Timer?
+    private var occlusion: NSObjectProtocol?
+    private var lineWork: DispatchWorkItem?
     var onFinished: (String) -> Void = { _ in }
+    /// The app's speech engine, so the guide speaks in Omi's own voice without loading a second copy.
+    var speechEngine: () -> (any SpeechEngine)? = { nil } {
+        didSet { sound.speechEngine = speechEngine }
+    }
 
     static var isComplete: Bool {
         OmiIdentifiers.defaults.bool(forKey: "onboarding.completed")
@@ -37,10 +49,29 @@ final class OnboardingWindowController {
             self?.close()
             self?.onFinished(name)
         }
+        model.hindiVoices = [
+            .init(id: "supertonic:F1", name: "F1", detail: "Warm, female"),
+            .init(id: "supertonic:M1", name: "M1", detail: "Calm, male"),
+        ]
+        model.previewVoice = { [weak self] id in self?.preview(id) }
+        model.soundOn = !sound.muted
+        model.setSound = { [weak self] on in
+            guard let self else { return }
+            self.sound.muted = !on
+            if on { self.speakLine(after: 0.2) }
+        }
+        sound.onSpeaking = { [weak self] speaking, preview in
+            guard let m = self?.model else { return }
+            m.guideSpeaking = speaking && preview == nil
+            m.previewing = speaking ? preview : nil
+        }
+        model.onStep = { [weak self] step in self?.stepChanged(step) }
+        observeRecording()
     }
 
     func show() {
         defer { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.window?.invalidateShadow() } }
+        let firstShow = window?.isVisible != true
         if window == nil {
             let size = OnboardingView.size
             let w = SetupWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -50,20 +81,33 @@ final class OnboardingWindowController {
             w.backgroundColor = .clear
             w.isOpaque = false
             w.hasShadow = true
+            w.appearance = NSAppearance(named: .aqua)   // setup is always light
             let host = NSHostingView(rootView: OnboardingView(model: model))
             host.sizingOptions = []
             host.frame = NSRect(origin: .zero, size: size)
             w.contentView = host
             w.center()
             window = w
-            model.close = { [weak w] in w?.close() }
+            model.close = { [weak self] in self?.close() }
+            w.onClose = { [weak self] in self?.windowClosed() }
+            occlusion = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let w = self.window else { return }
+                    self.sound.setVisible(w.occlusionState.contains(.visible) && w.isVisible)
+                }
+            }
         }
         refresh()
-        if !demo { poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        if !demo, poll == nil { poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         } }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+        if firstShow {
+            sound.start()
+            sound.prewarm(voice: narratorVoice)
+            stepChanged(model.step, delay: 1.4)
+        }
     }
 
     /// OMI_DEMO_STATE=tour-onboarding: the real flow with faked permission results, advancing on click. Loops.
@@ -79,21 +123,22 @@ final class OnboardingWindowController {
         m.openAccessibility = { later(1.0) { m.accessibilityAllowed = true } }
         m.requestScreen = { later(1.0) { m.screenAllowed = true } }
         m.voices = [
-            .init(id: "juniper", name: "Juniper", detail: "Warm and natural"),
-            .init(id: "harper", name: "Harper", detail: "Bright and friendly"),
-            .init(id: "miles", name: "Miles", detail: "Calm, lower voice"),
+            .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm, natural"),
+            .init(id: "phonon:Harper", name: "Harper", detail: "Bright, friendly"),
+            .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower"),
         ]
-        m.chosenVoice = "juniper"
+        m.chosenVoice = "phonon:Juniper"
         m.enrollAvailable = true
         m.recordPhrase = { i in
             m.recordingIndex = i
-            later(1.4) { m.enrolled[i] = true; m.recordingIndex = nil }
+            later(1.8) { m.enrolled[i] = true; m.recordingIndex = nil }
         }
         m.chrome.chromeInstalled = true
-        m.chrome.profiles = [
+        let real = ChromeSetup.profileRows()
+        m.chrome.profiles = real.isEmpty ? [
             ChromeProfileRow(id: "Default", name: "Personal", email: "me@gmail.com", connected: false),
             ChromeProfileRow(id: "Profile 1", name: "Work", email: "me@company.com", connected: false),
-        ]
+        ] : real.map { ChromeProfileRow(id: $0.id, name: $0.name, email: $0.email, connected: false) }
         m.chrome.onSetUp = { id in
             later(1.6) {
                 if let i = m.chrome.profiles.firstIndex(where: { $0.id == id }) { m.chrome.profiles[i].connected = true }
@@ -101,10 +146,18 @@ final class OnboardingWindowController {
             }
         }
         m.chrome.onCopyPath = {}
+        fakeLevel = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard m.micAllowed || m.recordingIndex != nil else { m.level = 0; return }
+                let t = Date().timeIntervalSinceReferenceDate
+                m.level = min(1, 0.15 + 0.7 * abs(sin(t * 3.1)) * abs(sin(t * 1.7 + 1)) + Double.random(in: 0...0.1))
+            }
+        }
         m.finish = { _ in
             // Loop back to the start with everything un-granted.
             m.micAllowed = false; m.inputMonitoringAllowed = false; m.accessibilityAllowed = false; m.screenAllowed = false
             m.enrolled = [false, false, false]; m.name = ""; m.triedIt = false
+            m.optionFelt = false; m.controlFelt = false
             for i in m.chrome.profiles.indices { m.chrome.profiles[i].connected = false }
             m.step = .welcome
         }
@@ -112,12 +165,97 @@ final class OnboardingWindowController {
     }
 
     func close() {
-        poll?.invalidate()
-        poll = nil
         window?.close()
     }
 
+    /// The window went away (Done, Esc, ⌘W): stop sound, meters and monitors.
+    private func windowClosed() {
+        poll?.invalidate()
+        poll = nil
+        meter.stop()
+        fakeLevel?.invalidate()
+        fakeLevel = nil
+        lineWork?.cancel()
+        removeKeyMonitors()
+        sound.stop()
+    }
+
     func markTried() { model.triedIt = true }
+
+    // MARK: steps, narration
+
+    private var narratorVoice: String { model.chosenVoice.isEmpty ? "phonon:Juniper" : model.chosenVoice }
+
+    private func stepChanged(_ step: OnboardingModel.Step, delay: Double = 0.55) {
+        if step == .keys { installKeyMonitors() } else { removeKeyMonitors() }
+        updateMeter()
+        if step == .chrome, !demo { ChromeSetup.refresh(model.chrome) }
+        sound.stopSpeaking()
+        speakLine(after: delay)
+    }
+
+    /// Omi says the step's line once the page has settled (skipped if the owner moved on).
+    private func speakLine(after delay: Double) {
+        lineWork?.cancel()
+        let step = model.step
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.model.step == step, self.window?.isVisible == true else { return }
+                self.sound.speak(self.model.line(for: step), voice: self.narratorVoice)
+            }
+        }
+        lineWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func preview(_ id: String) {
+        let hindi = model.hindiVoices.contains { $0.id == id }
+        let name = model.firstName
+        let line = hindi ? VoiceCatalog.hindiPreviewLine
+            : (name.isEmpty ? "Hi, it's Omi. This is how I'll sound." : "Hi \(name), it's Omi. This is how I'll sound.")
+        lineWork?.cancel()
+        sound.speak(line, voice: id, preview: id)
+    }
+
+    /// Recording a phrase: silence the music and the guide so they don't end up in the voice print.
+    private func observeRecording() {
+        withObservationTracking { _ = model.recordingIndex } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sound.setRecording(self.model.recordingIndex != nil)
+                self.updateMeter()
+                self.observeRecording()
+            }
+        }
+    }
+
+    /// The mic level drives the permissions and teach scenes (real mic only, once allowed, while visible).
+    private func updateMeter() {
+        guard !demo else { return }
+        let wants = (model.step == .permissions || model.step == .teach) && model.micAllowed && window?.isVisible == true
+        if wants { meter.start { [weak self] level in self?.model.level = level } } else { meter.stop() }
+    }
+
+    /// The keycaps light up while Option / Control are held (only while the keys step is showing).
+    private func installKeyMonitors() {
+        guard keyMonitors.isEmpty else { return }
+        let update: (NSEvent) -> Void = { [weak self] e in
+            let f = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            MainActor.assumeIsolated {
+                self?.model.optionDown = f.contains(.option)
+                self?.model.controlDown = f.contains(.control)
+            }
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { update($0); return $0 }) { keyMonitors.append(local) }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: update) { keyMonitors.append(global) }
+    }
+
+    private func removeKeyMonitors() {
+        keyMonitors.forEach { NSEvent.removeMonitor($0) }
+        keyMonitors = []
+        model.optionDown = false
+        model.controlDown = false
+    }
 
     private func refresh() {
         guard !demo else { return }
@@ -125,6 +263,7 @@ final class OnboardingWindowController {
         model.inputMonitoringAllowed = GestureTap.hasPermission
         model.accessibilityAllowed = AXIsProcessTrusted()
         model.screenAllowed = ComputerSetup.screenRecordingGranted
+        updateMeter()
         if model.step == .chrome { ChromeSetup.refresh(model.chrome) }
     }
 
@@ -137,14 +276,52 @@ final class OnboardingWindowController {
 
 /// Borderless window whose whole surface is the setup glass. Esc and ⌘W close it.
 final class SetupWindow: NSWindow {
+    var onClose: () -> Void = {}
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
+    override func close() {
+        super.close()
+        onClose()
+    }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
             close()
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Microphone level for the setup hero pill (RMS of the default input, smoothed). Runs only while visible.
+final class MicMeter: @unchecked Sendable {
+    private let engine = AVAudioEngine()
+    private var running = false
+    private var smoothed = 0.0
+
+    @MainActor func start(_ onLevel: @escaping @MainActor (Double) -> Void) {
+        guard !running else { return }
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 else { return }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self, let data = buffer.floatChannelData?[0] else { return }
+            let n = Int(buffer.frameLength)
+            var sum: Float = 0
+            for i in 0..<n { sum += data[i] * data[i] }
+            let rms = Double(sqrt(sum / Float(max(n, 1))))
+            let level = min(1, max(0, (20 * log10(max(rms, 1e-6)) + 55) / 40))   // -55 dB…-15 dB → 0…1
+            self.smoothed = self.smoothed * 0.6 + level * 0.4
+            let v = self.smoothed
+            Task { @MainActor in onLevel(v) }
+        }
+        do { try engine.start(); running = true } catch { input.removeTap(onBus: 0) }
+    }
+
+    func stop() {
+        guard running else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        running = false
     }
 }
