@@ -35,22 +35,26 @@ enum SpotifyPack {
     ) { _, _ in await SpotifyTools.nowPlaying() }
 
     static let play = ToolDefinition(
-        name: "spotify.play", description: "Play a song, artist, album or playlist (a search query or a spotify: URI).",
+        name: "spotify.play", description: "Play a song, artist, album or playlist (a search query or a spotify: URI). Put the "
+            + "artist in the query when the owner names one ('tum hi ho by arijit singh').",
         schema: .object([
             .init("query", .string(), required: false), .init("uri", .string(description: "spotify:track:…"), required: false),
         ]),
         risk: .safe, timeout: .seconds(25), pack: .spotify, sideEffects: true
     ) { args, ctx in
         if let uri = args.string("uri") { return await SpotifyTools.play(uri: uri) }
-        let query = try ToolKit.required(args, "query")
+        // "tum hi ho song by arijit on spotify" → search "tum hi ho arijit", and the result must be by Arijit.
+        let raw = try ToolKit.required(args, "query")
+        let wanted = SpotifyQuery.parse(raw)
+        let query = SpotifyQuery.clean(raw)
         if let secrets = ctx.services.secrets, let id = try? secrets.get("spotify.clientID"),
            let secret = try? secrets.get("spotify.clientSecret"),
-           let uri = await SpotifyTools.searchWebAPI(query, clientID: id, clientSecret: secret) {
+           let uri = await SpotifyTools.searchWebAPI(query, wanted: wanted, clientID: id, clientSecret: secret) {
             let r = await SpotifyTools.play(uri: uri)
             if r.ok, r.verification == .verified { return r }
         }
-        // Search in the app and press the top result; verified with AppleScript before it says "Playing".
-        return await SpotifyTools.playTopResult(query)
+        // Search in the app and press the best result; verified with AppleScript before it says "Playing".
+        return await SpotifyTools.playTopResult(query, wanted: wanted)
     }
 
     static let search = ToolDefinition(
