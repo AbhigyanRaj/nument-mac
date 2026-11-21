@@ -1,0 +1,85 @@
+# Real requests from the owner's own use (21 Nov 2026) that failed or went the slow way. Each must use a direct tool.
+- id: real-create-folder-desktop
+  domain: realusage
+  say: "Can you create a folder? Name, hello world on desktop?"
+  expect:
+    tools: [files.create_folder]
+    forbid: [computer.do]
+    max_words: 15
+
+- id: real-current-volume
+  domain: realusage
+  say: "What is my current volume?"
+  expect:
+    tools: [system.get_volume]
+    reply_not_contains: ["can't"]
+    max_words: 12
+
+- id: real-chrome-profiles
+  domain: realusage
+  say: "What are the chrome profiles I have in my chrome right now?"
+  expect:
+    tools: [chrome.profiles]
+    forbid: [computer.do]
+
+- id: real-open-chrome-profile
+  domain: realusage
+  say: "open chrome in my work-abhigyan profile"
+  expect:
+    tools: [chrome.open]
+    forbid: [computer.do]
+    max_words: 12
+
+- id: real-spotify-artist
+  domain: realusage
+  say: "Play Anuv Jain song on Spotify"
+  expect:
+    tools: [{ spotify.play: { query: { contains_any: ["Anuv", "anuv"] } } }]
+    max_words: 15
+
+- id: real-spotify-hindi
+  domain: realusage
+  say: "Spotify pe Anuv Jain ka gaana bajao"
+  expect:
+    tools: [{ spotify.play: { query: { contains_any: ["Anuv", "anuv"] } } }]
+    language: hindi
+
+- id: real-what-can-you-do
+  domain: realusage
+  say: "What all you can do for me?"
+  expect:
+    reply_contains_any: ["WhatsApp", "remember", "dictat", "Spotify"]
+    max_words: 70
+
+- id: real-handoff-claude
+  domain: realusage
+  say: "ask Claude Code to list the TODO comments in this project"
+  context: { app: "Terminal" }
+  expect:
+    tools: [dev.code]
+    forbid: [computer.do]
+
+- id: real-handoff-codex
+  domain: realusage
+  say: "ask Codex to fix the failing test in this repo"
+  context: { app: "Terminal" }
+  expect:
+    tools: [dev.code]
+    forbid: [computer.do]
+
+- id: real-handoff-misheard
+  domain: realusage
+  say: "ask cloud code to explain this project"
+  context: { app: "Terminal" }
+  expect:
+    tools: [dev.code]
+    forbid: [computer.do]
+
+- id: real-open-vpn
+  domain: realusage
+  say: "We have a VPN on our computer. Can you open it?"
+  expect:
+    tools_any:
+      - apps.open: {}
+      - computer.do: {}
+    max_words: 20
