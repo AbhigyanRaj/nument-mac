@@ -7,6 +7,133 @@ import OmiBridge
 // MARK: - Spotify (Step 21.1). AppleScript control and state; "play X" = search, press the top result in the app
 // (Accessibility on its Chromium view), then verify with AppleScript before claiming anything.
 
+/// "play tum hi ho song by arijit on spotify" → title "tum hi ho", artist "arijit". Pure, so it is unit-tested.
+public enum SpotifyQuery {
+    /// Words that only say "play something" (English and Hinglish), never part of a title.
+    static let fillerWords: Set<String> = ["song", "songs", "gaana", "gana", "gaane", "gane", "bajao", "bajaao", "chalao", "lagao",
+                                           "please", "plz", "spotify"]
+    /// Multi-word filler, removed first ("baja do", "on spotify").
+    static let fillerPhrases = ["on spotify", "in spotify", "spotify pe", "spotify par", "spotify mein", "spotify me", "baja do",
+                                "chala do", "laga do", "put on", "the song", "a song", "ka gaana", "ke gaane", "wala gaana", "wala song",
+                                "for me", "can you", "could you"]
+    /// Words dropped only at the edges ("play date" keeps its "play"; "on" and "me" are never dropped: "Hold On", "Love Me").
+    static let edgeWords: Set<String> = ["play", "the", "a", "some", "kuch", "koi", "ek", "track", "mein", "pe", "par",
+                                         "ka", "ki", "ke", "wala", "wale", "vala"]
+
+    public struct Parsed: Sendable, Equatable {
+        public var title: String
+        public var artist: String?
+        /// What to type into a search box: title and artist together.
+        public var search: String { [title, artist ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
+    }
+
+    static func words(_ s: String) -> [String] {
+        s.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "'") }).map(String.init)
+    }
+
+    /// Strips filler, then splits "X by Y" / "Y ka X" into title and artist.
+    public static func parse(_ raw: String) -> Parsed {
+        var text = " " + words(raw).joined(separator: " ") + " "
+        for p in fillerPhrases { text = text.replacingOccurrences(of: " \(p) ", with: " ") }
+        var artist: String?
+        var title: String
+        if let r = text.range(of: " by ", options: .backwards) {
+            title = String(text[..<r.lowerBound])
+            artist = String(text[r.upperBound...])
+        } else {
+            title = text
+        }
+        func tidy(_ s: String) -> String {
+            var w = words(s).filter { !fillerWords.contains($0) }
+            while let f = w.first, edgeWords.contains(f) { w.removeFirst() }
+            while let l = w.last, edgeWords.contains(l) { w.removeLast() }
+            return w.joined(separator: " ")
+        }
+        title = tidy(title)
+        let a = artist.map(tidy)
+        if title.isEmpty, let a, !a.isEmpty { return Parsed(title: a, artist: nil) }   // "arijit ke gaane" → the artist
+        return Parsed(title: title, artist: (a?.isEmpty ?? true) ? nil : a)
+    }
+
+    /// The cleaned search text, or the raw text when cleaning left nothing.
+    public static func clean(_ raw: String) -> String {
+        let s = parse(raw).search
+        return s.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : s
+    }
+
+    static func squash(_ s: String) -> String { words(s).joined() }
+
+    /// 0…1: how well a result (name, artists) fits the request. Title words count most; a named artist must match.
+    public static func score(name: String, artists: String, for q: Parsed) -> Double {
+        let nameW = Set(words(name)), artistW = Set(words(artists))
+        let titleW = words(q.title)
+        guard !titleW.isEmpty else { return 0 }
+        let inName = Double(titleW.filter(nameW.contains).count) / Double(titleW.count)
+        let n = squash(name), t = squash(q.title)
+        let squashHit = !n.isEmpty && (n.contains(t) || t.contains(n))
+        var s = max(inName, squashHit ? 0.9 : 0) * 0.7
+        if let a = q.artist {
+            let aw = words(a)
+            let hit = Double(aw.filter(artistW.contains).count) / Double(max(aw.count, 1))
+            s += 0.3 * hit
+        } else {
+            // No artist named: the title may itself be an artist ("play arijit").
+            let hit = Double(titleW.filter(artistW.contains).count) / Double(titleW.count)
+            s += 0.3 * max(hit, inName)
+        }
+        return min(1, s)
+    }
+
+    /// The playing track is what was asked for (title words mostly in the track name, and the artist if one was named).
+    public static func matches(track: String, artist: String, _ q: Parsed) -> Bool {
+        let titleW = words(q.title)
+        guard !titleW.isEmpty else { return false }
+        let trackW = Set(words(track)), artistW = Set(words(artist))
+        let inTrack = Double(titleW.filter(trackW.contains).count) / Double(titleW.count)
+        let titleOK = inTrack >= 0.6 || squash(track).contains(squash(q.title))
+        if let a = q.artist {
+            let aw = words(a)
+            let artistOK = Double(aw.filter(artistW.contains).count) / Double(max(aw.count, 1)) >= 0.5
+            return titleOK && artistOK
+        }
+        // "play arijit": any song by that artist counts.
+        return titleOK || Double(titleW.filter(artistW.contains).count) / Double(titleW.count) >= 0.6
+    }
+
+    /// One Web API search item.
+    public struct Item: Sendable, Equatable {
+        public var uri: String
+        public var name: String
+        public var artists: String
+        public init(uri: String, name: String, artists: String) {
+            self.uri = uri
+            self.name = name
+            self.artists = artists
+        }
+    }
+
+    /// Items of a Web API search response (`tracks.items[]`).
+    public static func items(fromSearch json: JSONValue, kind: String = "track") -> [Item] {
+        (json["\(kind)s"]?["items"]?.arrayValue ?? []).compactMap { v in
+            guard let uri = v["uri"]?.stringValue else { return nil }
+            let artists = (v["artists"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue }.joined(separator: ", ")
+            return Item(uri: uri, name: v["name"]?.stringValue ?? "", artists: artists)
+        }
+    }
+
+    /// The best item for the request; with an artist named, only an item by that artist (else nil: no wrong song).
+    public static func pick(_ items: [Item], for q: Parsed) -> Item? {
+        let scored = items.enumerated().map { (i, item) in (item, score(name: item.name, artists: item.artists, for: q) - Double(i) * 0.001) }
+        guard let best = scored.max(by: { $0.1 < $1.1 }) else { return nil }
+        if let a = q.artist {
+            let aw = words(a), artistW = Set(words(best.0.artists))
+            if !aw.contains(where: artistW.contains) { return nil }
+        }
+        return best.1 >= 0.35 ? best.0 : nil
+    }
+}
+
 /// Pure readers for Spotify's accessibility tree (testable on fake trees).
 public enum SpotifyUI {
     static func label(_ n: any UITreeNode) -> String {
@@ -34,7 +161,7 @@ public enum SpotifyUI {
 
     static func isResults(_ n: any UITreeNode) -> Bool {
         let l = label(n)
-        return l == "Search results" || l.hasPrefix("Jump in") || l.hasPrefix("Top result")
+        return l == "Search results" || l.hasPrefix("Jump in") || l.hasPrefix("Top result") || l == "Songs"
     }
 
     static func isPlayButton(_ n: any UITreeNode) -> Bool {
@@ -54,6 +181,37 @@ public enum SpotifyUI {
             if let b = section.first(where: isPlayButton) { button = b; break }
         }
         guard let b = button else { return nil }
+        let l = label(b)
+        let paused = l.hasPrefix("Pause ")
+        return TopResult(node: b, name: String(l.dropFirst(paused ? 6 : 5)), alreadyPlaying: paused)
+    }
+
+    /// Like `topResult`, but among every play button in the results sections it prefers the one whose label fits the
+    /// request best ("Play Tum Hi Ho by Arijit Singh" over a playlist that only shares a word). Ties keep the top one.
+    public static func bestResult(in root: any UITreeNode, query: String, wanted: SpotifyQuery.Parsed) -> TopResult? {
+        guard let view = searchView(in: root, query: query) else { return nil }
+        var buttons: [any UITreeNode] = []
+        var seen = Set<String>()
+        for section in view.all(where: isResults) {
+            for b in section.all(where: isPlayButton) where seen.insert(label(b)).inserted { buttons.append(b) }
+        }
+        guard !buttons.isEmpty else { return nil }
+        func parts(_ b: any UITreeNode) -> (name: String, artist: String, paused: Bool) {
+            let l = label(b)
+            let paused = l.hasPrefix("Pause ")
+            let rest = String(l.dropFirst(paused ? 6 : 5))
+            if let r = rest.range(of: " by ", options: .backwards) { return (String(rest[..<r.lowerBound]), String(rest[r.upperBound...]), paused) }
+            return (rest, "", paused)
+        }
+        var best = 0
+        var bestScore = -1.0
+        for (i, b) in buttons.enumerated() {
+            let p = parts(b)
+            // A small bonus for position keeps Spotify's own ranking when scores tie.
+            let s = SpotifyQuery.score(name: p.name, artists: p.artist, for: wanted) - Double(i) * 0.01
+            if s > bestScore + 0.05 { best = i; bestScore = s }
+        }
+        let b = buttons[best]
         let l = label(b)
         let paused = l.hasPrefix("Pause ")
         return TopResult(node: b, name: String(l.dropFirst(paused ? 6 : 5)), alreadyPlaying: paused)
@@ -203,14 +361,15 @@ public enum SpotifyTools {
         }
         let isTrack = uri.hasPrefix("spotify:track:")
         let after = await waitForState(timeout: .seconds(4)) { $0.playing && (!isTrack || $0.uri == uri) }
-        guard let after, after.playing else { return .ok("I asked Spotify to play it, but it isn't playing.", verified: false) }
-        if isTrack, after.uri != uri { return .ok("Spotify is playing \(after.spoken), not the song I asked for.", data: stateData(after), verified: false) }
+        guard let after, after.playing else { return .fail("I asked Spotify to play it, but it isn't playing.") }
+        if isTrack, after.uri != uri { return .fail("Spotify is playing \(after.spoken), not the song I asked for.", data: stateData(after)) }
         return .ok("Playing \(after.spoken).", data: stateData(after))
     }
 
     /// "Play X" without the Web API: opens Spotify's search for X, presses the top result's play button through
     /// Accessibility, and only says "Playing" once AppleScript shows playback and the result's context is confirmed.
-    public static func playTopResult(_ query: String) async -> ToolResult {
+    public static func playTopResult(_ query: String, wanted: SpotifyQuery.Parsed? = nil) async -> ToolResult {
+        let wanted = wanted ?? SpotifyQuery.parse(query)
         guard AXIsProcessTrusted() else { return .fail("Turn on Accessibility for Omi so I can press play in Spotify.") }
         guard await launch() else { return .fail("Spotify didn't open.") }
         let before = try? await playerState()?.get()
@@ -242,7 +401,7 @@ public enum SpotifyTools {
         let deadline = ContinuousClock.now + .seconds(8)
         var nudged = false
         while ContinuousClock.now < deadline {
-            let t = SpotifyUI.topResult(in: app, query: query)
+            let t = SpotifyUI.bestResult(in: app, query: query, wanted: wanted)
             if let t, t.name == seen { top = t; break }
             seen = t?.name
             if t == nil, !nudged, ContinuousClock.now > deadline - .seconds(5) {
@@ -254,8 +413,14 @@ public enum SpotifyTools {
             try? await Task.sleep(for: .milliseconds(300))
         }
         guard let top else { return .fail("I opened Spotify's search for \(query), but couldn't find a result to play.") }
-        if top.alreadyPlaying, before?.playing == true {
-            return .ok("Already playing \(top.name).", data: stateData(before))
+        if top.alreadyPlaying, let before, before.playing {
+            if SpotifyQuery.matches(track: before.track, artist: before.artist, wanted) {
+                return .ok("Already playing \(before.spoken).", data: stateData(before))
+            }
+            // That context is already on but not this song: move on instead of pausing it.
+            let next = await control(.next)
+            guard next.ok, next.verification == .verified else { return .fail("\(top.name) is already playing, but I couldn't skip to the next song.") }
+            return next
         }
         guard let button = top.node as? AXNode, button.press() else {
             return .fail("I found \(top.name) in Spotify, but couldn't press play.")
@@ -272,8 +437,11 @@ public enum SpotifyTools {
             if SpotifyUI.showsPause(top.name, in: app) || SpotifyUI.playingContext(in: app) == top.name { confirmed = true; break }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        if confirmed { return .ok("Playing \(top.name) on Spotify.", data: stateData(after)) }
-        return .ok("Spotify is playing \(after.spoken), but I couldn't confirm it's \(top.name).", data: stateData(after), verified: false)
+        let isTrack = top.name.contains(" by ")
+        let trackMatches = SpotifyQuery.matches(track: after.track, artist: after.artist, wanted)
+        // A song result must actually be the song; a playlist or artist result is confirmed by its context.
+        if isTrack ? trackMatches : (confirmed || trackMatches) { return .ok("Playing \(after.spoken) on Spotify.", data: stateData(after)) }
+        return .fail("Spotify is playing \(after.spoken), but I couldn't confirm it's \(top.name).", data: stateData(after))
     }
 
     static func hasWindow(_ app: AXNode) -> Bool { !((app.attr(kAXWindowsAttribute) as [AXUIElement]?) ?? []).isEmpty }
@@ -285,8 +453,10 @@ public enum SpotifyTools {
         return .ok("Opened Spotify's search for “\(query)”. Nothing is playing yet.", verified: false)
     }
 
-    /// Web API search (Client Credentials). Returns the best URI or nil.
-    public static func searchWebAPI(_ query: String, kind: String = "track", clientID: String, clientSecret: String) async -> String? {
+    /// Web API search (Client Credentials). Returns the URI of the item that fits the request (by artist when one is
+    /// named), or nil.
+    public static func searchWebAPI(_ query: String, wanted: SpotifyQuery.Parsed? = nil, kind: String = "track", clientID: String,
+                                    clientSecret: String) async -> String? {
         guard let tokenURL = URL(string: "https://accounts.spotify.com/api/token") else { return nil }
         var req = URLRequest(url: tokenURL)
         req.httpMethod = "POST"
@@ -296,12 +466,12 @@ public enum SpotifyTools {
         guard let (d, _) = try? await URLSession.shared.data(for: req),
               let tok = try? JSONDecoder().decode(JSONValue.self, from: d)["access_token"]?.stringValue,
               var comps = URLComponents(string: "https://api.spotify.com/v1/search") else { return nil }
-        comps.queryItems = [.init(name: "q", value: query), .init(name: "type", value: kind), .init(name: "limit", value: "5"), .init(name: "market", value: "IN")]
+        comps.queryItems = [.init(name: "q", value: query), .init(name: "type", value: kind), .init(name: "limit", value: "10"), .init(name: "market", value: "IN")]
         guard let url = comps.url else { return nil }
         var s = URLRequest(url: url)
         s.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
         guard let (sd, _) = try? await URLSession.shared.data(for: s), let json = try? JSONDecoder().decode(JSONValue.self, from: sd) else { return nil }
-        return json["\(kind)s"]?["items"]?.arrayValue?.first?["uri"]?.stringValue
+        return SpotifyQuery.pick(SpotifyQuery.items(fromSearch: json, kind: kind), for: wanted ?? SpotifyQuery.parse(query))?.uri
     }
 }
 

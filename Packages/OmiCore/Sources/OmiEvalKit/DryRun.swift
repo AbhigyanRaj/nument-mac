@@ -195,6 +195,14 @@ struct FakeClaudeCode: ClaudeCodeRunner {
     }
 }
 
+/// `dev.code` without opening Terminal: says it handed off, like the real one.
+struct FakeCodingHandoff: CodingHandoff {
+    func launch(engine: CodingEngine, directory: String, prompt: String) async -> ToolResult {
+        .ok("Handed to \(engine.displayName) in Terminal, in \((directory as NSString).lastPathComponent).",
+            data: ["engine": .string(engine.rawValue), "directory": .string(directory)], verified: false)
+    }
+}
+
 /// "now" is fixed by the fixture; time still passes (timeouts and latency stay real).
 struct ShiftedClock: OmiClock {
     let base: Date
@@ -211,9 +219,9 @@ struct ShiftedClock: OmiClock {
 public enum DryRunTools {
     /// Real executors that are safe because every effect goes through a faked service.
     static let realOverFakes: Set<String> = [
-        "whatsapp.unread_summary", "whatsapp.read_chat", "whatsapp.send_message", "whatsapp.call",
+        "whatsapp.unread_summary", "whatsapp.read_chat", "whatsapp.send_message", "whatsapp.reply", "whatsapp.call",
         "gmail.inbox_summary", "gmail.send", "calendar.agenda", "calendar.create_event",
-        "shell.run", "dev.claude_code", "system.now",
+        "shell.run", "dev.code", "system.now",
     ]
 
     public static func wrap(_ registry: ToolRegistry, world: EvalWorld, trace: CaseTrace) -> ToolRegistry {
@@ -298,6 +306,23 @@ public enum DryRunTools {
         case "files.trash":
             let n = args.strings("paths").count
             return .ok("Moved \(n) item\(n == 1 ? "" : "s") to the Trash.")
+        case "files.create_folder": return .ok("Created the folder \(s("name")) in \(args.string("location") ?? "Desktop").")
+        case "files.rename": return .ok("Renamed to \(s("new_name")).")
+        case "files.open": return .ok("Opened \((s("path") as NSString).lastPathComponent).")
+        case "files.reveal": return .ok("Showing \((s("path") as NSString).lastPathComponent) in Finder.")
+        case "system.get_volume": return .ok("Volume is 50.", data: .object(["level": .number(50), "muted": .bool(false)]))
+        case "system.open_settings": return .ok("Opened \(s("pane")) settings.")
+        case "chrome.profiles": return .ok("2 Chrome profiles: Abhigyan (personal); Abhigyan (IIITD, college).")
+        case "chrome.open": return .ok("Opened a new Chrome window\(args.string("profile").map { " in \($0)" } ?? "").")
+        case "reminders.list": return .ok("No open reminders.")
+        case "reminders.add": return .ok("Added “\(s("title"))” to Reminders.")
+        case "reminders.complete": return .ok("Marked “\(s("reminder"))” done.")
+        case "mail.unread_count": return .ok("No unread mail in Apple Mail.")
+        case "mail.latest": return .ok("The Apple Mail inbox is empty.")
+        case "mail.draft": return .ok("The draft is open in Mail for you to check.")
+        case "mail.send": return .ok("Sent from Apple Mail.")
+        case "links.open": return .ok("Opened the link.")
+        case "calendar.join_meeting": return .ok("No meeting with a link coming up today.")
         case "spotify.control": return .ok(s("op").capitalized + ".")
         case "spotify.now_playing": return .ok(world.nowPlaying ?? "Nothing is playing.")
         case "spotify.play": return .ok("Playing \(args.string("query") ?? args.string("uri") ?? "it") on Spotify.")

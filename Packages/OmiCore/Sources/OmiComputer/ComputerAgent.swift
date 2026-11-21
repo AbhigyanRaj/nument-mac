@@ -145,8 +145,27 @@ public final class ComputerAgent: Sendable {
             return finish(&run, .init(status: .limit, message: "This task hit the spending cap."))
         } catch {
             if Task.isCancelled { return finish(&run, .init(status: .cancelled, message: "Stopped.")) }
-            return finish(&run, .init(status: .failed, message: "Something went wrong on screen: \(Self.short(error))."))
+            return finish(&run, .init(status: .failed, message: Self.failureMessage(error)))
         }
+    }
+
+    /// A sentence the owner can hear: never a raw error type like "OmiError(LLM-002)".
+    static func failureMessage(_ error: any Error) -> String {
+        if let e = error as? OmiError { return e.code.userMessage(e.context) }
+        if let e = error as? LLMError { return e.omiError.code.userMessage() }
+        if let e = error as? ComputerError { return e.message }
+        if error is PlannerError { return blockedPlanMessage }
+        if error is PageChannelError { return "Something went wrong in Chrome: \(short(error))." }
+        return "Something went wrong on screen, so I stopped."
+    }
+
+    static let blockedPlanMessage = "I couldn't work out the next step on this screen, so I stopped."
+
+    /// Worth one more try after a short pause (rate limits, overload, timeouts).
+    static func isRetryable(_ error: any Error) -> Bool {
+        if let e = error as? OmiError { return e.code.retryable && e.code != .costCapReached }
+        if let e = error as? LLMError { return e.isRetryable }
+        return false
     }
 
     static func short(_ error: any Error) -> String {
@@ -157,7 +176,8 @@ public final class ComputerAgent: Sendable {
             case .badReply: return "Chrome sent a bad reply"
             }
         }
-        if let e = error as? LLMError { return e.description }
+        if let e = error as? LLMError { return e.omiError.code.userMessage().trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+        if let e = error as? OmiError { return e.code.userMessage(e.context).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
         return String(String(describing: error).prefix(80))
     }
 
@@ -193,6 +213,8 @@ public final class ComputerAgent: Sendable {
             run.target = try await AppTargeting.open(wantsChrome ? "Google Chrome" : app)
         } else {
             run.target = AppTargeting.frontmost()
+            // Finder, Terminal and Chrome stay frontmost with no window open: give them one before perceiving.
+            if let front = run.target, !AppTargeting.hasWindow(front) { run.target = try await AppTargeting.ensureWindow(front) }
         }
         guard let target = run.target else { throw ComputerError.noWindow("The front app") }
         if target.isChrome, run.channel == nil { run.channel = deps.browser?.channel(profileEmail: nil) }
@@ -218,7 +240,7 @@ public final class ComputerAgent: Sendable {
             // Bring that profile's active tab (and window) to the front.
             _ = try? await ch.call("tabs.activate", args: Data("{}".utf8), timeout: .seconds(4))
         }
-        return try await AppTargeting.open("Google Chrome")
+        return try await AppTargeting.open("Google Chrome", chromeProfile: chrome.directory)
     }
 
     // MARK: Perception
@@ -383,20 +405,39 @@ public final class ComputerAgent: Sendable {
                                  maskedExcerpt: "computer.do \(obs.layer.rawValue) step")
         request.promptCacheKey = "omi-computer-\(obs.layer.rawValue)"
         let spentBefore = await deps.llm.ledger?.spent(taskID: run.id) ?? 0
-        var completion = try await deps.llm.complete(request)
+        var completion = try await completeRetrying(request)
         var plan: PlannerOutput
         do {
             plan = try Planner.parse(completion.text)
         } catch {
-            // One retry with the parse error as a note (models occasionally wrap JSON in prose).
+            // One retry with the parse error as a note and more room (a batch cut off at the token limit is not JSON).
             request.messages[1].parts[0] = .text(Planner.userMessage(task: run.task, facts: run.facts, history: run.history,
                                                                       screen: obs.render(maxChars: config.maxScreenChars),
-                                                                      note: "Your last reply was not valid JSON. Reply with the JSON object only."))
-            completion = try await deps.llm.complete(request)
-            plan = try Planner.parse(completion.text)
+                                                                      note: Planner.retryNote))
+            request.maxOutputTokens = Planner.retryMaxOutputTokens
+            completion = try await completeRetrying(request)
+            if let retried = try? Planner.parse(completion.text) {
+                plan = retried
+                plan.actions = Array(plan.actions.prefix(Planner.retryMaxActions))
+            } else {
+                plan = PlannerOutput()
+                plan.status = .blocked
+                plan.message = Self.blockedPlanMessage
+            }
         }
         let spentAfter = await deps.llm.ledger?.spent(taskID: run.id) ?? spentBefore
         return (plan, max(0, spentAfter - spentBefore), completion.model?.rawValue)
+    }
+
+    /// One LLM call, retried once after ~3 s when the error is transient (rate limit, overload, timeout).
+    func completeRetrying(_ request: LLMRequest) async throws -> LLMCompletion {
+        do {
+            return try await deps.llm.complete(request)
+        } catch {
+            guard Self.isRetryable(error), !Task.isCancelled else { throw error }
+            try await Task.sleep(for: .seconds(3))
+            return try await deps.llm.complete(request)
+        }
     }
 
     // MARK: Acting

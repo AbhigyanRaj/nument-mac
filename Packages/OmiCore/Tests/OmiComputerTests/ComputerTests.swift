@@ -369,3 +369,35 @@ enum ModelIDForTests {
         #expect(await ConfirmRace.run(timeout: .seconds(5)) { true })
     }
 }
+
+@Suite struct AppTargetingTests {
+    @Test func windowRecipes() {
+        #expect(AppTargeting.windowRecipe(bundleID: "com.apple.finder") == .reopen)
+        #expect(AppTargeting.windowRecipe(bundleID: "com.apple.Terminal") == .reopen)
+        #expect(AppTargeting.windowRecipe(bundleID: "com.google.Chrome", chromeProfile: "Profile 2") == .chromeNewWindow(profileDirectory: "Profile 2"))
+        #expect(AppTargeting.chromeNewWindowArguments(profileDirectory: "Profile 2")
+                == ["-na", "Google Chrome", "--args", "--new-window", "--profile-directory=Profile 2"])
+        #expect(AppTargeting.chromeNewWindowArguments(profileDirectory: nil) == ["-na", "Google Chrome", "--args", "--new-window"])
+        #expect(AppTargeting.newWindowScript(bundleID: "com.apple.finder")?.contains("make new Finder window") == true)
+        #expect(AppTargeting.newWindowScript(bundleID: "com.apple.Terminal")?.contains("do script") == true)
+        #expect(AppTargeting.newWindowScript(bundleID: "com.example.app") == nil)
+    }
+}
+
+@Suite struct ComputerErrorMessageTests {
+    @Test func errorsBecomeSentences() {
+        #expect(ComputerAgent.failureMessage(OmiError(.llmRateLimited)) == "The AI service is busy. Try again in a minute.")
+        #expect(ComputerAgent.failureMessage(LLMError.http(status: 503, message: nil, retryAfter: nil)) == "The AI service is busy. Try again in a minute.")
+        #expect(ComputerAgent.failureMessage(PlannerError.unparseable("{")) == ComputerAgent.blockedPlanMessage)
+        #expect(ComputerAgent.failureMessage(ComputerError.noWindow("Finder")) == "Finder has no open window.")
+        #expect(!ComputerAgent.failureMessage(OmiError(.llmRateLimited)).contains("LLM-002"))
+    }
+
+    @Test func retryableErrors() {
+        #expect(ComputerAgent.isRetryable(OmiError(.llmRateLimited)))
+        #expect(ComputerAgent.isRetryable(LLMError.timeout(.firstToken)))
+        #expect(!ComputerAgent.isRetryable(OmiError(.costCapReached)))
+        #expect(!ComputerAgent.isRetryable(OmiError(.llmAuthFailed)))
+        #expect(!ComputerAgent.isRetryable(PlannerError.unparseable("x")))
+    }
+}

@@ -4,6 +4,8 @@
 <dict>
     <key>com.apple.security.automation.apple-events</key><true/>
     <key>com.apple.security.device.audio-input</key><true/>
+    <!-- Calendar and Reminders through EventKit (hardened runtime). -->
+    <key>com.apple.security.personal-information.calendars</key><true/>
     <!-- Load the bundled transcribe.cpp dylib (self-signed, no Team ID). -->
     <key>com.apple.security.cs.disable-library-validation</key><true/>
 </dict>

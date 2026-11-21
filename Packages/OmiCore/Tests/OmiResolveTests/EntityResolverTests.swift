@@ -95,3 +95,21 @@ struct EntityResolverTests {
         #expect(r.resolve("personal").isAsk)
     }
 }
+
+@Suite("Spoken app names for computer.do")
+struct SpokenAppNameTests {
+    static let apps = AppResolver(apps: [
+        AppCandidate(id: "com.anthropic.claudefordesktop", name: "Claude"),
+        AppCandidate(id: "com.vpnsuper.mac", name: "VPN Super"),
+        AppCandidate(id: "com.apple.finder", name: "Finder"),
+        AppCandidate(id: "com.google.Chrome", name: "Google Chrome"),
+        AppCandidate(id: "com.apple.Terminal", name: "Terminal"),
+    ])
+
+    @Test(arguments: [("Cloud", "com.anthropic.claudefordesktop"), ("claude", "com.anthropic.claudefordesktop"),
+                      ("VPN", "com.vpnsuper.mac"), ("my VPN", "com.vpnsuper.mac"), ("finder", "com.apple.finder"),
+                      ("chrome", "com.google.Chrome")])
+    func resolves(_ spoken: String, _ id: String) {
+        #expect(Self.apps.resolve(spoken).picked?.id == id, "\(spoken)")
+    }
+}

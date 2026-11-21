@@ -132,6 +132,7 @@ final class SettingsWindowController {
         model.cloudSpeechFallback = s.asrCloudFallback
         model.listeningMode = Self.listeningNames.first { $0.0 == s.listeningMode }?.1 ?? "Smart"
         model.voiceLab = s.voiceLabEnabled
+        model.codingEngine = s.devCodingEngine.displayName
         loadProactive(s)
     }
 
@@ -294,6 +295,7 @@ final class SettingsWindowController {
             s.listeningMode = Self.listeningNames.first { $0.1 == m.listeningMode }?.0 ?? .smart
             if s.voiceLabEnabled && !m.voiceLab { VoiceLab.deleteAll() }
             s.voiceLabEnabled = m.voiceLab
+            s.devCodingEngine = CodingEngine.allCases.first { $0.displayName == m.codingEngine } ?? .claude
             Self.saveProactive(m, into: &s)
         }
         let snap = store.snapshot

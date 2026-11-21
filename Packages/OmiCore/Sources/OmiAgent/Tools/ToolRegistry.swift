@@ -14,7 +14,7 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
                 + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
-                + ShortcutsPack.all + WatchPack.all + ComputerPack.all)
+                + ShortcutsPack.all + WatchPack.all + ComputerPack.all + RemindersPack.all + MailPack.all + LinksPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -74,15 +74,22 @@ public struct ToolRegistry: Sendable {
         func any(_ list: [String]) -> Bool { Self.matches(lower: lower, words: words, list) }
         var packs: Set<ToolPack> = [.core]
         if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread"]) { packs.insert(.gmail) }
+        if any(["mail", "email", "emails", "inbox", "apple mail", "mail app", "draft", "unread"]) { packs.insert(.mail) }
         if any(["meeting", "meetings", "calendar", "event", "schedule", "free", "agenda", "kal", "tomorrow", "today",
-                "remind", "invite", "busy"]) { packs.insert(.calendar) }
+                "remind", "invite", "busy", "join", "zoom", "meet"]) { packs.insert(.calendar) }
+        if any(["reminders", "reminder", "todo", "todos", "to-do", "to do", "grocery", "groceries", "checklist"]) {
+            packs.insert(.reminders)
+        }
         if any(["volume", "awaaz", "mute", "unmute", "battery", "screenshot", "dark", "light mode", "display", "brightness",
-                "sound"]) { packs.insert(.system) }
-        if any(["quit", "close", "hide", "window", "windows", "arrange", "left", "right", "maximize", "side by side"]) {
+                "sound", "settings", "wifi", "wi-fi", "bluetooth", "notifications", "focus", "do not disturb", "permission"]) {
+            packs.insert(.system)
+        }
+        if any(["quit", "close", "hide", "window", "windows", "arrange", "left", "right", "maximize", "side by side", "zoom",
+                "slack link", "meet link", "link"]) {
             packs.insert(.apps)
         }
-        if any(["file", "files", "folder", "move", "trash", "delete", "pdf", "downloads", "desktop", "documents", "screenshots",
-                "dhoondo", "rakhi"]) {
+        if any(["file", "files", "folder", "folders", "move", "trash", "delete", "pdf", "downloads", "desktop", "documents",
+                "screenshots", "dhoondo", "rakhi", "create", "rename", "naam badal", "reveal", "show in finder", "finder"]) {
             packs.insert(.files)
         }
         if any(["terminal", "command", "run", "shell", "git", "npm", "bun", "port", "server", "install", "process", "processes",
@@ -91,7 +98,7 @@ public struct ToolRegistry: Sendable {
             packs.insert(.shell)
         }
         if any(["code", "bug", "fix", "refactor", "test", "tests", "repo", "project", "claude", "implement", "feature", "add",
-                "backend", "frontend", "app"]) {
+                "backend", "frontend", "app", "claude code", "cloud code", "codex", "opencode", "open code"]) {
             packs.insert(.dev)
             packs.insert(.shell)
         }
@@ -102,7 +109,8 @@ public struct ToolRegistry: Sendable {
                 "reply", "group", "forward", "sister", "brother", "didi", "bhai*", "dad", "mummy", "ping", "wish", "padh*"]) {
             packs.insert(.whatsapp)
         }
-        if any(["chrome", "page", "tab", "tabs", "youtube", "website", "site", "browser", "video", "article", "link", "gist"]) {
+        if any(["chrome", "page", "tab", "tabs", "youtube", "website", "site", "browser", "video", "article", "link", "gist",
+                "profile", "profiles", "incognito", "new window"]) {
             packs.insert(.chrome)
         }
         if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
@@ -123,8 +131,8 @@ public struct ToolRegistry: Sendable {
             packs.formUnion([.shell, .dev])
         case .some(let app) where app.contains("spotify"): packs.insert(.spotify)
         case .some(let app) where app.contains("notes"): packs.insert(.notes)
-        case .some(let app) where app.contains("mail"): packs.insert(.gmail)
-        case .some(let app) where app.contains("finder"): packs.insert(.files)
+        case .some(let app) where app.contains("mail"): packs.formUnion([.gmail, .mail])
+        case .some(let app) where app.contains("finder"): packs.formUnion([.files, .dev])
         case .some(let app) where app.contains("whatsapp"): packs.insert(.whatsapp)
         case .some(let app) where app.contains("chrome"): packs.insert(.chrome)
         default: break

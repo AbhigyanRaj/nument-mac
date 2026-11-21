@@ -203,6 +203,141 @@ public enum FileTools {
                           verification: .verified, undo: .putBackFromTrash(pairs))
     }
 
+    // MARK: Folders by name ("on my Desktop", "in Downloads", "here")
+
+    /// Folders the owner names out loud → path under home.
+    static let knownFolders: [(words: [String], path: String)] = [
+        (["desktop", "dekstop"], "Desktop"), (["documents", "document", "docs"], "Documents"),
+        (["downloads", "download"], "Downloads"), (["pictures", "photos", "pics"], "Pictures"), (["music"], "Music"),
+        (["movies", "videos"], "Movies"), (["home", "home folder"], ""), (["applications", "apps"], "/Applications"),
+    ]
+
+    static let hereWords: Set<String> = ["here", "this folder", "current folder", "this", "finder", "the finder", "open folder",
+                                         "current finder folder", "yahan", "isme", "is folder"]
+
+    /// Resolves a spoken location to a folder path. nil/empty or "here" → the front Finder folder when there is one,
+    /// else the Desktop. Known names (desktop, documents, downloads…), absolute and ~ paths, and "Desktop/projects"
+    /// style paths resolve directly; a bare folder name is looked up under home, Desktop and Documents. nil = unknown.
+    public static func resolveFolder(_ spoken: String?, home: String, finderFolder: String?,
+                                     exists: (String) -> Bool = { FileTools.isDirectory($0) }) -> String? {
+        var raw = (spoken ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["on my ", "in my ", "on the ", "in the ", "on ", "in ", "my ", "the "] where raw.lowercased().hasPrefix(prefix) {
+            raw = String(raw.dropFirst(prefix.count))
+            break
+        }
+        for suffix in [" folder", " directory"] where raw.lowercased().hasSuffix(suffix) && raw.count > suffix.count {
+            raw = String(raw.dropLast(suffix.count))
+        }
+        let lower = raw.lowercased()
+        if lower.isEmpty || hereWords.contains(lower) { return finderFolder ?? (home as NSString).appendingPathComponent("Desktop") }
+        if raw.hasPrefix("/") { return raw }
+        if raw.hasPrefix("~") { return home + raw.dropFirst() }
+        let parts = raw.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard let first = parts.first else { return nil }
+        func known(_ word: String) -> String? {
+            knownFolders.first { $0.words.contains(word.lowercased()) }.map { $0.path.hasPrefix("/") ? $0.path : (home as NSString).appendingPathComponent($0.path) }
+        }
+        if let base = known(first) ?? (parts.count == 1 ? known(lower) : nil) {
+            return parts.dropFirst().reduce(base) { ($0 as NSString).appendingPathComponent($1) }
+        }
+        for root in ["", "Desktop", "Documents", "Downloads"] {
+            let candidate = ((home as NSString).appendingPathComponent(root) as NSString).appendingPathComponent(raw)
+            if exists(candidate) { return candidate }
+        }
+        return nil
+    }
+
+    public static func isDirectory(_ path: String) -> Bool {
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &dir) && dir.boolValue
+    }
+
+    /// A folder name the owner gave, made safe: no slashes at the ends, no "..", trimmed. nil = unusable.
+    public static func sanitizeName(_ name: String) -> String? {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .replacingOccurrences(of: ":", with: "-")
+        guard !t.isEmpty, !t.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { return nil }
+        return t
+    }
+
+    /// The folder of the front Finder window (nil when Finder has no window). Uses Automation for Finder.
+    public static func frontFinderFolder() async -> String? {
+        let r = await AppleScriptRunner.shared.run("""
+            tell application "Finder"
+                if (count of Finder windows) is 0 then return ""
+                try
+                    return POSIX path of (target of front Finder window as alias)
+                on error
+                    return ""
+                end try
+            end tell
+            """)
+        guard case .success(let path) = r, !path.isEmpty else { return nil }
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
+    /// Creates a folder (and missing parents). Already there → ok, nothing to undo. Undo moves it to the Trash.
+    public static func createFolder(_ path: String) -> ToolResult {
+        let fm = FileManager.default
+        let name = (path as NSString).lastPathComponent
+        let parent = (path as NSString).deletingLastPathComponent
+        let shown = (parent as NSString).abbreviatingWithTildeInPath
+        if isDirectory(path) { return .ok("\(name) already exists in \(shown).", data: ["path": .string(path), "noop": true]) }
+        if fm.fileExists(atPath: path) { return .fail("There's already a file called \(name) in \(shown).") }
+        do { try fm.createDirectory(atPath: path, withIntermediateDirectories: true) } catch {
+            return .fail("Couldn't create \(name): \(error.localizedDescription)")
+        }
+        let ok = isDirectory(path)
+        return ToolResult(ok: ok, summary: ok ? "Created the folder \(name) in \(shown)." : "I tried to create \(name), but it isn't there.",
+                          data: ["path": .string(path)], verification: ok ? .verified : .failed("missing after create"),
+                          undo: ok ? .deletePaths([path]) : nil)
+    }
+
+    /// The new full path for a rename: keeps the old extension when the new name has none ("report" → "report.pdf").
+    public static func renamedPath(_ path: String, to newName: String) -> String? {
+        guard let clean = sanitizeName(newName), !clean.contains("/") else { return nil }
+        let ext = (path as NSString).pathExtension
+        let finalName = (clean as NSString).pathExtension.isEmpty && !ext.isEmpty && !isDirectory(path) ? "\(clean).\(ext)" : clean
+        return ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(finalName)
+    }
+
+    public static func rename(_ path: String, to newName: String) -> ToolResult {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path) else { return .fail("I can't find \((path as NSString).lastPathComponent).") }
+        guard let dest = renamedPath(path, to: newName) else { return .fail("That name can't be used for a file.") }
+        if dest == path { return .ok("It's already called that.", data: ["path": .string(path), "noop": true]) }
+        if fm.fileExists(atPath: dest) { return .fail("Something called \((dest as NSString).lastPathComponent) is already there.") }
+        do { try fm.moveItem(atPath: path, toPath: dest) } catch { return .fail("Couldn't rename it: \(error.localizedDescription)") }
+        let ok = fm.fileExists(atPath: dest) && !fm.fileExists(atPath: path)
+        return ToolResult(ok: ok, summary: "Renamed to \((dest as NSString).lastPathComponent).", data: ["path": .string(dest)],
+                          verification: ok ? .verified : .failed("missing after rename"), undo: .moveFiles([[dest, path]]))
+    }
+
+    /// Opens a file or folder with its default app (or `appURL`).
+    @MainActor
+    public static func open(_ path: String, appURL: URL? = nil) async -> ToolResult {
+        guard FileManager.default.fileExists(atPath: path) else { return .fail("I can't find \((path as NSString).lastPathComponent).") }
+        let url = URL(fileURLWithPath: path)
+        if let appURL {
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            do { _ = try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: cfg) } catch {
+                return .fail("Couldn't open it: \(error.localizedDescription)")
+            }
+            return .ok("Opened \(url.lastPathComponent).", data: ["path": .string(path)], verified: false)
+        }
+        return NSWorkspace.shared.open(url) ? .ok("Opened \(url.lastPathComponent).", data: ["path": .string(path)], verified: false)
+            : .fail("Couldn't open \(url.lastPathComponent).")
+    }
+
+    /// Shows a file or folder selected in a Finder window.
+    @MainActor
+    public static func reveal(_ path: String) -> ToolResult {
+        guard FileManager.default.fileExists(atPath: path) else { return .fail("I can't find \((path as NSString).lastPathComponent).") }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        return .ok("Showing \((path as NSString).lastPathComponent) in Finder.", data: ["path": .string(path)], verified: false)
+    }
+
     public static func undo(_ recipe: UndoRecipe) -> Bool {
         let fm = FileManager.default
         switch recipe {

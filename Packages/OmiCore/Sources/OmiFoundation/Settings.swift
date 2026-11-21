@@ -53,6 +53,7 @@ public enum SettingsKeys {
     public static let meetingsMode = "meetings.mode"
     public static let whatsappOpenChatsForSummary = "whatsapp.openChatsForSummary"
     public static let devBranchSafety = "dev.branchSafety"
+    public static let devCodingEngine = "dev.codingEngine"
     public static let remindersBackend = "reminders.backend"
     public static let backupEnabled = "backup.enabled"
     public static let backupFolder = "backup.folder"
@@ -87,6 +88,22 @@ public enum MeetingsMode: String, CaseIterable, Sendable, Codable { case ask, al
 /// When the mic stays open for the wake word. Smart: only while the owner is at the Mac (not locked, idle or in a call).
 public enum ListeningMode: String, CaseIterable, Sendable, Codable { case always, smart, keyOnly }
 public enum RemindersBackend: String, CaseIterable, Sendable, Codable { case googleCalendar, appleReminders }
+
+/// The coding agent `dev.code` hands work to (Settings → Terminal & coding; a name in the request wins).
+public enum CodingEngine: String, CaseIterable, Sendable, Codable {
+    case claude, codex, opencode
+    public var displayName: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .opencode: "OpenCode"
+        }
+    }
+    /// The engine stored in Settings (the default when unset or unknown). Safe off the main actor.
+    public static var current: CodingEngine {
+        OmiIdentifiers.defaults.string(forKey: SettingsKeys.devCodingEngine).flatMap(CodingEngine.init(rawValue:)) ?? .claude
+    }
+}
 
 // MARK: - Setting values
 
@@ -212,6 +229,7 @@ extension HindiScript: SettingValueConvertible {}
 extension MeetingsMode: SettingValueConvertible {}
 extension ListeningMode: SettingValueConvertible {}
 extension RemindersBackend: SettingValueConvertible {}
+extension CodingEngine: SettingValueConvertible {}
 
 // MARK: - Snapshot
 
@@ -272,6 +290,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var meetingsMode = MeetingsMode.ask
     public var whatsappOpenChatsForSummary = false
     public var devBranchSafety = true
+    public var devCodingEngine = CodingEngine.claude
     public var remindersBackend = RemindersBackend.googleCalendar
     public var backupEnabled = true
     public var backupFolder = SettingsSnapshot.defaultBackupFolder
@@ -388,6 +407,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.meetingsMode, \.meetingsMode),
             field(K.whatsappOpenChatsForSummary, \.whatsappOpenChatsForSummary),
             field(K.devBranchSafety, \.devBranchSafety),
+            field(K.devCodingEngine, \.devCodingEngine),
             field(K.remindersBackend, \.remindersBackend),
             field(K.backupEnabled, \.backupEnabled),
             field(K.backupFolder, \.backupFolder),

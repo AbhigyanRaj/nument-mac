@@ -97,6 +97,11 @@ public enum Planner {
         return [.system(systemPrompt + (vision ? visionAddendum : "")), Message(role: .user, parts: parts)]
     }
 
+    /// Note and limits for the one retry after an unparseable reply (often a batch cut off at the token limit).
+    public static let retryNote = "Your last reply was cut off or was not valid JSON. Reply with the JSON object only, with at most 8 actions."
+    public static let retryMaxOutputTokens = 2_500
+    public static let retryMaxActions = 8
+
     /// Lenient parse: tolerates fences, missing fields and unknown ops (dropped).
     public static func parse(_ text: String) throws -> PlannerOutput {
         var body = text.trimmingCharacters(in: .whitespacesAndNewlines)

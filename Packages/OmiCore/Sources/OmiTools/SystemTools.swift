@@ -177,3 +177,65 @@ public actor AppleScriptRunner {
         return .success(out.stringValue ?? "")
     }
 }
+
+// MARK: - System Settings deep links
+
+/// Spoken pane names → `x-apple.systempreferences:` URLs (macOS 13+ pane identifiers). Pure, so it is unit-tested.
+public enum SettingsLinks {
+    static let base = "x-apple.systempreferences:"
+    static let privacy = "com.apple.settings.PrivacySecurity.extension"
+    /// Most specific first: "screen recording" must win over "screen".
+    static let panes: [(words: [String], id: String)] = [
+        (["accessibility permission", "accessibility access"], "\(privacy)?Privacy_Accessibility"),
+        (["screen recording", "screen capture"], "\(privacy)?Privacy_ScreenCapture"),
+        (["microphone permission", "microphone access", "mic permission"], "\(privacy)?Privacy_Microphone"),
+        (["camera permission", "camera access"], "\(privacy)?Privacy_Camera"),
+        (["automation"], "\(privacy)?Privacy_Automation"),
+        (["full disk access", "full disk"], "\(privacy)?Privacy_AllFiles"),
+        (["input monitoring"], "\(privacy)?Privacy_ListenEvent"),
+        (["location services", "location"], "\(privacy)?Privacy_LocationServices"),
+        (["privacy", "security"], privacy),
+        (["wi-fi", "wifi", "wi fi", "wireless"], "com.apple.wifi-settings-extension"),
+        (["bluetooth"], "com.apple.BluetoothSettings"),
+        (["network", "vpn"], "com.apple.Network-Settings.extension"),
+        (["sound", "audio", "volume", "output", "input"], "com.apple.Sound-Settings.extension"),
+        (["display", "displays", "monitor", "night shift", "resolution"], "com.apple.Displays-Settings.extension"),
+        (["battery", "power", "energy"], "com.apple.Battery-Settings.extension"),
+        (["notifications", "notification"], "com.apple.Notifications-Settings.extension"),
+        (["focus", "do not disturb", "dnd"], "com.apple.Focus-Settings.extension"),
+        (["keyboard", "dictation"], "com.apple.Keyboard-Settings.extension"),
+        (["trackpad"], "com.apple.Trackpad-Settings.extension"),
+        (["mouse"], "com.apple.Mouse-Settings.extension"),
+        (["software update", "update", "updates", "macos update"], "com.apple.Software-Update-Settings.extension"),
+        (["storage", "disk space"], "com.apple.settings.Storage"),
+        (["login items", "startup apps", "open at login"], "com.apple.LoginItems-Settings.extension"),
+        (["appearance", "dark mode", "light mode", "accent color"], "com.apple.Appearance-Settings.extension"),
+        (["wallpaper", "background", "desktop picture"], "com.apple.Wallpaper-Settings.extension"),
+        (["screen saver", "screensaver"], "com.apple.ScreenSaver-Settings.extension"),
+        (["lock screen", "screen lock", "password after sleep"], "com.apple.Lock-Screen-Settings.extension"),
+        (["control center", "control centre", "menu bar"], "com.apple.ControlCenter-Settings.extension"),
+        (["desktop & dock", "desktop and dock", "dock", "mission control", "hot corners"], "com.apple.Desktop-Settings.extension"),
+        (["date & time", "date and time", "time zone", "timezone", "clock"], "com.apple.Date-Time-Settings.extension"),
+        (["language", "region", "language & region"], "com.apple.Localization-Settings.extension"),
+        (["users", "user accounts", "groups"], "com.apple.Users-Groups-Settings.extension"),
+        (["touch id", "fingerprint", "passwords"], "com.apple.Touch-ID-Settings.extension"),
+        (["accessibility"], "com.apple.Accessibility-Settings.extension"),
+        (["sharing", "airdrop", "screen sharing", "file sharing"], "com.apple.Sharing-Settings.extension"),
+        (["time machine", "backup"], "com.apple.Time-Machine-Settings.extension"),
+        (["general", "about", "about this mac"], "com.apple.SystemProfiler.AboutExtension"),
+        (["siri", "apple intelligence"], "com.apple.Siri-Settings.extension"),
+        (["printers", "printer", "scanners"], "com.apple.Print-Scan-Settings.extension"),
+        (["internet accounts", "accounts", "mail accounts"], "com.apple.Internet-Accounts-Settings.extension"),
+        (["screen time"], "com.apple.Screen-Time-Settings.extension"),
+    ]
+
+    /// The deep link for a spoken pane name; nil when nothing matches (open System Settings itself).
+    public static func url(for pane: String) -> URL? {
+        let q = " " + pane.lowercased().replacingOccurrences(of: "settings", with: " ").split(whereSeparator: { $0 == " " || $0 == "," })
+            .joined(separator: " ") + " "
+        let best = panes.flatMap { p in p.words.map { (word: $0, id: p.id) } }
+            .filter { q.contains(" \($0.word) ") }
+            .max { $0.word.count < $1.word.count }
+        return best.flatMap { URL(string: base + $0.id) }
+    }
+}

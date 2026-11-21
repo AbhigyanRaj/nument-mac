@@ -117,7 +117,7 @@ public struct AppResolver: Sendable {
         "com.figma.Desktop": ["figma"],
         "notion.id": ["notion"],
         "com.openai.chat": ["chatgpt", "chat gpt"],
-        "com.anthropic.claudefordesktop": ["claude"],
+        "com.anthropic.claudefordesktop": ["claude", "cloud", "claude app", "cloud app", "clod", "claud"],
         "com.apple.Preview": ["preview"],
         "com.apple.TextEdit": ["textedit", "text edit"],
         "com.apple.mobilesms": ["messages", "imessage"],
