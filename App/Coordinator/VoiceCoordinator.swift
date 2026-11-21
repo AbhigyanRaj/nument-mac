@@ -629,13 +629,6 @@ final class VoiceCoordinator {
                     return
                 }
             }
-            let lower = said.lowercased()
-            if (lower.contains("last dictation") || lower.contains("last transcript")) && (lower.contains("copy") || lower.contains("paste")) {
-                self.mode = .idle
-                let ok = self.copyLastDictation()
-                self.endConversation(say: ok ? "Copied your last dictation. Press Command V to paste it." : "There's no dictation yet.")
-                return
-            }
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
             // Voice ID on the whole utterance: someone else talking in the room is ignored.
@@ -782,7 +775,19 @@ final class VoiceCoordinator {
         run(text, source: .typed)
     }
 
+    static func isCopyLastDictation(_ said: String) -> Bool {
+        let t = said.lowercased()
+        return ["last dictation", "last transcript", "previous dictation", "previous transcript"].contains { t.contains($0) }
+            && ["copy", "paste", "give", "again"].contains { t.contains($0) }
+    }
+
     private func run(_ said: String, source: InputSource) {
+        if Self.isCopyLastDictation(said) {
+            mode = .idle
+            let ok = copyLastDictation()
+            endConversation(say: ok ? "Copied your last dictation. Press Command V to paste it." : "There's no dictation yet.")
+            return
+        }
         guard let runtime else {
             panel.model.state = .permission(title: "Add your AI provider.", why: "Settings → Providers. Simple commands and dictation still work.")
             mode = .idle
