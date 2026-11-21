@@ -99,7 +99,7 @@ public final class OnboardingModel {
     public func escape() { step == .welcome ? close() : back() }
 
     /// Six numbered steps between Welcome and Done: progress segments filled, and the eyebrow.
-    public var progress: Int { min(step.rawValue, 6) }
+    public var progress: Int { max(1, min(step.rawValue, 6)) }
     public var eyebrow: String {
         switch step {
         case .welcome: "Welcome"
