@@ -6,7 +6,7 @@ struct OnboardingModelTests {
     @Test func sixNumberedStepsBetweenWelcomeAndDone() {
         let m = OnboardingModel()
         #expect(m.eyebrow == "Welcome")
-        #expect(m.progress == 0)
+        #expect(m.progress == 1)   // Welcome shows the first segment, like the approved design
         m.step = .permissions
         #expect(m.eyebrow == "Step 3 of 6")
         #expect(m.progress == 3)
