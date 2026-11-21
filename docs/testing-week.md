@@ -14,6 +14,7 @@
 | "thanks" / "bye" / "bas", or **Esc** | Closes the conversation |
 | Tap **Option** while it talks | Stops it, listens to you (on headphones just talk) |
 | Tap **Control**, talk, tap **Control** | Dictation typed into the app you're in |
+| Double-tap **Control**, or say "copy last dictation" | Pastes / copies your last dictation again |
 | "That was wrong" | Saves a report in Desktop → Omi reports |
 | Right-click the menu-bar icon | Status, What can I say?, Report a problem, Settings, Quit |
 
@@ -33,7 +34,7 @@ Desktop → Omi reports with what you said, what Omi did, timings and logs (no k
 Send me those folders.
 
 ## Known limits in this beta
-- Hinglish replies use an English voice (Phonon); fine for Roman Hinglish, not for pure Hindi.
+- Hindi/Hinglish questions get Hindi replies (Devanagari) in the Supertonic voice.
 - Voice ID accuracy was tuned on synthetic voices; tell me if it ever ignores you (Settings → Voice → Teach again).
 - Downloaded voices take 1–2 minutes to prepare the first time.
 - Gmail/Calendar need your own Google Cloud OAuth client (Settings → Google explains).
