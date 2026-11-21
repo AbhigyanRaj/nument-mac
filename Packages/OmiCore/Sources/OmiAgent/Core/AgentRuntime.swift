@@ -17,6 +17,10 @@ final class TurnRun: @unchecked Sendable {
     var spoken = ""
     var display = ""
     var steps: [AgentStep] = []
+    /// A real tool ran this turn (so a question now is informed, not a guess).
+    var lookedUp: Bool { !steps.isEmpty }
+    /// The first uninformed ask_user was sent back once.
+    var askDeferred = false
     var toolNotes: [String] = []
     var models: Set<String> = []
     var saidOnIt = false
@@ -670,13 +674,20 @@ public actor AgentRuntime {
             sessionSummary: await working.render(), memories: memories, live: live, now: clock.now,
             timeZone: config.timeZone, turns: await working.turns, userText: text, language: language, compact: slim)
         let built = (slim ? chatBuilder : builder).build(input, masker: masker)
+        if ProcessInfo.processInfo.environment["OMI_DUMP_CONTEXT"] == "1" {
+            for m in built.messages { FileHandle.standardError.write(Data("--- \(m.role)\n\(m.parts.map { "\($0)" }.joined(separator: "\n"))\n".utf8)) }
+        }
         return TurnContext(
             job: job, slim: slim, packs: packs, messages: built.messages, cachePrefixEnd: built.cachePrefixEnd,
             maskResults: built.maskResults)
     }
 
     private func tools(for context: TurnContext) -> [ToolSpec] {
-        context.slim ? self.tools.chatSpecs() : self.tools.specs(for: context.packs)
+        let specs = context.slim ? self.tools.chatSpecs() : self.tools.specs(for: context.packs)
+        if ProcessInfo.processInfo.environment["OMI_DUMP_CONTEXT"] == "1" {
+            FileHandle.standardError.write(Data("--- tools packs=\(context.packs.map(\.rawValue).sorted()) \(specs.map(\.name))\n".utf8))
+        }
+        return specs
     }
 
     private func runLLM(_ text: String, _ run: TurnRun, masker: Masker, mentioned: [String], prefetched: Speculation? = nil)
@@ -864,6 +875,32 @@ public actor AgentRuntime {
     private func handleCalls(
         _ calls: [LLMCompletion.ToolCall], _ run: TurnRun, masker: Masker, packs: inout Set<ToolPack>, seen: inout Set<String>
     ) async throws -> CallsResult {
+        // Asking in the same breath as loading tools means asking before looking anything up (it invents choices like
+        // "Priya A / Priya B"). Load first; the question is answered with "look it up", and the model goes on.
+        if calls.contains(where: { $0.name == ControlTool.loadTools }), calls.contains(where: { $0.name == ControlTool.askUser }) {
+            var deferred = calls.filter { $0.name != ControlTool.askUser }
+            if deferred.isEmpty { deferred = calls }
+            let asks = calls.filter { $0.name == ControlTool.askUser }
+            switch try await handleCalls(deferred, run, masker: masker, packs: &packs, seen: &seen) {
+            case .stop(let outcome): return .stop(outcome)
+            case .proceed(let parts):
+                let notes = asks.map { Self.errorPart($0, "look_first", "Tools are loaded now. Use them to act or look it up; ask only if a lookup shows two real matches.") }
+                return .proceed(parts + notes)
+            }
+        }
+        // The first question of a turn, before any lookup ran, goes back once: look it up (or just try) first.
+        if let ask = calls.first(where: { $0.name == ControlTool.askUser }), !run.lookedUp, !run.askDeferred {
+            run.askDeferred = true
+            var parts = [Self.errorPart(ask, "look_first", "Try the action or look it up with your tools first (they resolve names and the app confirms); ask only if a result shows two real matches.")]
+            let rest = calls.filter { $0.name != ControlTool.askUser }
+            if !rest.isEmpty {
+                switch try await handleCalls(rest, run, masker: masker, packs: &packs, seen: &seen) {
+                case .stop(let outcome): return .stop(outcome)
+                case .proceed(let more): parts = more + parts
+                }
+            }
+            return .proceed(parts)
+        }
         if let ask = calls.first(where: { $0.name == ControlTool.askUser }) {
             let args = (try? JSONValue.parse(ask.argumentsJSON)) ?? .null
             let question = mask.unmask(args["question"]?.stringValue ?? "")

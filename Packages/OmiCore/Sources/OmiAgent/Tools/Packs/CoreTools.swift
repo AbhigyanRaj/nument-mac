@@ -88,7 +88,7 @@ enum CoreTools {
         + "shell (terminal: git, disk space, ports, processes, versions), "
         + "dev (hand coding work to Claude Code, Codex or OpenCode in a Terminal window), "
         + "spotify, notes (Apple Notes), reminders (Apple Reminders list), gmail (inbox, send), "
-        + "mail (Apple Mail: unread, latest, draft, send), calendar (agenda, create events, join the next meeting), "
+        + "mail (the Apple Mail app, only when the owner says Apple Mail or Gmail isn't connected), calendar (agenda, create events, join the next meeting), "
         + "watch (remind me at a time, tell me when someone replies or a build finishes), "
         + "whatsapp (unread, read a chat, send, reply, call), "
         + "chrome (profiles, a new window in a profile or incognito, read the page, switch tabs, YouTube, video controls), "
@@ -209,7 +209,9 @@ enum CoreTools {
 
     static let askUser = ToolDefinition(
         name: ControlTool.askUser,
-        description: "Ask the owner one short question with 2–3 concrete options when WHO or WHICH is unclear.",
+        description: "Ask the owner one short question with 2–3 concrete options, only after a tool result showed a real "
+            + "ambiguity (two chats, files or events that both fit). Never to check a contact, message or call type before "
+            + "trying: tools resolve names themselves and the app confirms risky actions.",
         schema: .object([
             .init("question", .string(description: "One short question")),
             .init("options", .array(items: .string(), minItems: 2, maxItems: 3)),

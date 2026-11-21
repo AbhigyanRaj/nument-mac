@@ -104,8 +104,9 @@
   domain: whatsapp
   say: "reply to Rahul Mehta on WhatsApp: yes, 11 am works"
   expect:
-    tools:
+    tools_any:
       - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: "11" }
+      - whatsapp.reply: { to: { fuzzy: "Rahul Mehta" }, text: "11" }
     confirmation: required
 
 - id: wa-voice-call-mom

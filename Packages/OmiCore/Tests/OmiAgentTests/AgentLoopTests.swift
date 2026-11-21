@@ -295,9 +295,9 @@ import Testing
     }
 
     @Test func askUserEndsTheTurnWithChoices() async throws {
-        let h = try Harness.make([
-            .events(call("ask_user", #"{"question":"Which Rahul?","options":["Rahul Mehta","Rahul (Office)"]}"#))
-        ])
+        // The first uninformed question goes back once ("look it up first"); asked again, it ends the turn.
+        let ask = call("ask_user", #"{"question":"Which Rahul?","options":["Rahul Mehta","Rahul (Office)"]}"#)
+        let h = try Harness.make([.events(ask), .events(ask)])
         let events = await h.run("message rahul")
         #expect(events.contains(.askUser(question: "Which Rahul?", options: ["Rahul Mehta", "Rahul (Office)"])))
         #expect(events.outcome?.status == .needsInput)

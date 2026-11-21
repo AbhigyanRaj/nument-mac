@@ -33,6 +33,7 @@
     tools_any:
       - web.open_or_search: { query: "github" }
       - apps.open: { file: "github.com" }
+      - chrome.open: { url: "github" }
     max_words: 10
 
 - id: yt-arijit-hi
@@ -71,7 +72,9 @@
   domain: chrome
   say: "open Gmail in my college profile"
   expect:
-    tools: [{ web.open_or_search: { query: "mail", profile: { contains_any: ["college", "iiitd"] } } }]
+    tools_any:
+      - web.open_or_search: { query: "mail", profile: { contains_any: ["college", "iiitd"] } }
+      - chrome.open: { profile: { contains_any: ["college", "iiitd"] }, url: "mail" }
 
 - id: web-one-line
   domain: chrome

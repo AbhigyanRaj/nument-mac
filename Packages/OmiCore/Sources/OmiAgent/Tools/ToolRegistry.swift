@@ -74,7 +74,7 @@ public struct ToolRegistry: Sendable {
         func any(_ list: [String]) -> Bool { Self.matches(lower: lower, words: words, list) }
         var packs: Set<ToolPack> = [.core]
         if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread"]) { packs.insert(.gmail) }
-        if any(["mail", "email", "emails", "inbox", "apple mail", "mail app", "draft", "unread"]) { packs.insert(.mail) }
+        if any(["apple mail", "mail app"]) { packs.insert(.mail) }   // Gmail stays the default for "mail"
         if any(["meeting", "meetings", "calendar", "event", "schedule", "free", "agenda", "kal", "tomorrow", "today",
                 "remind", "invite", "busy", "join", "zoom", "meet"]) { packs.insert(.calendar) }
         if any(["reminders", "reminder", "todo", "todos", "to-do", "to do", "grocery", "groceries", "checklist"]) {

@@ -66,7 +66,9 @@
   domain: files
   say: "open the Goa trip photos folder"
   expect:
-    tools: [{ apps.open: { _any: "Goa trip photos" } }]
+    tools_any:
+      - apps.open: { _any: "Goa trip photos" }
+      - files.open: { path: "Goa trip photos" }
 
 - id: files-find-pdf-today
   domain: files

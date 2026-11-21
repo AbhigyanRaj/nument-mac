@@ -57,7 +57,9 @@
   domain: system
   say: "settings khol do mac ki"
   expect:
-    tools: [{ apps.open: { app: { contains_any: ["setting", "systempreferences"] } } }]
+    tools_any:
+      - apps.open: { app: { contains_any: ["setting", "systempreferences"] } }
+      - system.open_settings: {}
 
 - id: sys-now-playing
   domain: system
