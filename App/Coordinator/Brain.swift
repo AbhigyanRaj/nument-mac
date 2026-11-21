@@ -63,7 +63,9 @@ enum Brain {
         let appResolver = AppResolver(apps: apps)
         let rulesData = try Data(contentsOf: res.appendingPathComponent("rules.yaml"))
         let rules = try RulesEngine(data: rulesData, appLookup: RulesEngine.appLookup(appResolver))
-        let recall = Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
+        // On-device embeddings (Apple NaturalLanguage) when available; plain full-text recall otherwise.
+        let recall = env.memoryIndexer.map { Recall(store: env.memory, indexer: $0) }
+            ?? Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
         let lexicon = (try? Data(contentsOf: res.appendingPathComponent("Lexicons/relationships.json"))).flatMap { try? RelationshipLexicon(data: $0) }
         let whatsapp = AppWhatsApp(vision: WhatsAppVisionReader(llm: llm))
         var gmail: (@Sendable () async -> (any MailService)?)?
@@ -81,8 +83,12 @@ enum Brain {
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res),
             confirmations: confirmations, services: services, rules: rules,
-            stores: AgentStores(database: env.database), connectors: MCPConnectorTools(manager: env.connectors))
-        var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "there" : ownerName)
+            stores: AgentStores(database: env.database),
+            // People learned from conversations are recognised by name (masked, linked to their facts).
+            knownEntities: { [memory = env.memory] in (try? await memory.knownPeople()) ?? [] },
+            connectors: MCPConnectorTools(manager: env.connectors))
+        // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
+        var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
         config.doNotMask.formUnion(["Omi", "Voicely", "omi"])   // Omi is "me", never a hidden person
         return AgentRuntime(configuration: config, dependencies: deps)
     }

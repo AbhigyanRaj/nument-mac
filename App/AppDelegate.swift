@@ -4,6 +4,7 @@ import OmiAudio
 import OmiAX
 import OmiBridge
 import OmiFoundation
+import OmiAgent
 import OmiInput
 import OmiMemory
 import OmiStore
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var gesturesRunning = false
     private var env: AppEnvironment?
     private var voice: VoiceCoordinator?
+    private var runtime: AgentRuntime?
     private lazy var capsule = CapsuleController()
     private var voiceID: VoiceIDService?
     private var proactive: ProactiveCoordinator?
@@ -41,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        // Local log file (~/Library/Logs/Omi/omi.log, rotating, masked): unified logging drops info lines.
+        Log.installFileSink(FileLogSink(directory: AppPaths.standard.logs))
+        Log.event(.app, "app_launched")
         NSApp.setActivationPolicy(.accessory)
         OmiTheme.registerFonts()
 
@@ -134,6 +139,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler,
                                                         bridge: self.bridge, meetings: self.meetings?.store, google: env.google)
                     voice.attach(runtime: runtime)
+                    self.runtime = runtime
+                    // Memory for past conversations whose extraction never ran (quit, crash, offline), oldest first.
+                    Task.detached(priority: .utility) {
+                        try? await Task.sleep(for: .seconds(20))
+                        await runtime.extractPendingSessions(limit: 20, spacing: .seconds(6))
+                    }
                 } catch {
                     Log.app.error("agent runtime failed to start")
                 }
@@ -493,6 +504,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Lifecycle
 
     /// Opening Omi again (Spotlight, Launchpad, Finder) while it runs shows the panel.
+    /// Quitting: end the open conversation and extract its memory, waiting at most 3 s. Whatever doesn't finish is
+    /// picked up from the stored turns at the next launch.
+    func applicationWillTerminate(_ notification: Notification) {
+        Log.event(.app, "app_quitting")
+        if let runtime {
+            let done = DispatchSemaphore(value: 0)
+            Task.detached(priority: .userInitiated) {
+                await runtime.extractNow()
+                done.signal()
+            }
+            if done.wait(timeout: .now() + 3) == .timedOut { Log.event(.memory, "memory_extract_on_quit_timed_out") }
+        }
+        env?.stop()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if OnboardingWindowController.isComplete { showHome() } else { onboarding.show() }
         return false

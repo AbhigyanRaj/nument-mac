@@ -71,6 +71,10 @@ public final class SettingsExtras {
     public var feature = ""
     public var onForget: (Int64) -> Void = { _ in }
     public var onPin: (Int64, Bool) -> Void = { _, _ in }
+    /// Memory page: promises and open loops with ids, fact edits, marking a loop done.
+    public var loops: [MemoryLoopRow] = []
+    public var onEditFact: (Int64, String) -> Void = { _, _ in }
+    public var onCloseLoop: (Int64) -> Void = { _ in }
     public var onTestProvider: (ProviderDraft) -> Void = { _ in }
     public var onSaveProvider: (ProviderDraft) -> Void = { _ in }
     public var onRoutingChange: (RoutingRow) -> Void = { _ in }
@@ -93,57 +97,6 @@ public final class SettingsExtras {
     public var onRemoveConnector: (String) -> Void = { _ in }
     public var onReconnectConnector: (String) -> Void = { _ in }
     public init() {}
-}
-
-struct MemoryPage: View {
-    @Bindable var x: SettingsExtras
-    @State private var query = ""
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TextField("Search what Omi knows…", text: $query).textFieldStyle(.plain).font(OmiTheme.body(14.5))
-                .padding(.horizontal, 14).frame(height: 38).background(OmiTheme.soft, in: Capsule())
-            if !x.openLoops.isEmpty {
-                SettingsCard {
-                    Text("Open loops").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
-                    ForEach(x.openLoops, id: \.self) { l in
-                        HStack { Image(systemName: "circle.dashed").foregroundStyle(OmiTheme.accent); Text(l).font(OmiTheme.body()) }.padding(.vertical, 6)
-                    }
-                }
-            }
-            let shown = x.facts.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
-            let groups = Dictionary(grouping: shown, by: \.category).sorted { $0.key < $1.key }
-            if groups.isEmpty {
-                SettingsCard { Text("Nothing yet. Omi learns as you talk, or say “remember that…”.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14) }
-            }
-            ForEach(groups, id: \.key) { cat, rows in
-                SettingsCard {
-                    Text(cat).font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
-                    ForEach(rows) { f in
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.text).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)
-                                Text(f.tentative ? "\(f.source) · not sure yet" : f.source).font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4)
-                            }
-                            Spacer()
-                            Button { x.onPin(f.id, !f.pinned) } label: { Image(systemName: f.pinned ? "pin.fill" : "pin") }.buttonStyle(.plain)
-                                .foregroundStyle(f.pinned ? OmiTheme.accent : OmiTheme.tx4).help(f.pinned ? "Unpin" : "Always keep in mind")
-                            Button { x.onForget(f.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(OmiTheme.tx4).help("Forget")
-                        }
-                        .padding(.vertical, 8)
-                        .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
-                    }
-                }
-            }
-            if !x.nicknames.isEmpty {
-                SettingsCard {
-                    Text("Nicknames").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
-                    ForEach(x.nicknames, id: \.0) { n in
-                        HStack { Text("“\(n.0)”").font(OmiTheme.body()); Image(systemName: "arrow.right").foregroundStyle(OmiTheme.tx4); Text(n.1).font(OmiTheme.body()) }.padding(.vertical, 6)
-                    }
-                }
-            }
-        }
-    }
 }
 
 struct HistoryPage: View {

@@ -232,6 +232,9 @@ final class VoiceCoordinator {
     static let stopWords: Set<String> = ["stop", "ruko", "ruk", "bas", "wait", "chup", "enough", "cancel", "रुको", "बस", "रुक", "चुप"]
     private var duplexTask: Task<Void, Never>?
     private var currentTurnID = UUID()
+    /// Tool steps running in this turn and their last sign of life (the thinking watchdog waits for them).
+    private var runningSteps = 0
+    private var lastStepActivity = ContinuousClock.now
     private var speechPlayer: SpeechPlayer?
     private var duckTask: Task<Void, Never>?
     private var energyBargeTask: Task<Void, Never>?
@@ -819,8 +822,15 @@ final class VoiceCoordinator {
         }
         let watchdogTurn = UUID()
         currentTurnID = watchdogTurn
+        runningSteps = 0
         Task { [weak self] in
+            let started = ContinuousClock.now
             try? await Task.sleep(for: .seconds(35))
+            // A tool step that is running or just reported progress has its own timeout: wait while it works (≤10 min).
+            while let s = self, s.currentTurnID == watchdogTurn, s.mode == .thinking, ContinuousClock.now - started < .seconds(600),
+                  s.runningSteps > 0 || ContinuousClock.now - s.lastStepActivity < .seconds(35) {
+                try? await Task.sleep(for: .seconds(5))
+            }
             guard let self, self.currentTurnID == watchdogTurn, self.mode == .thinking else { return }
             Log.app.error("watchdog: turn took too long, resetting")
             self.turnTask?.cancel()
@@ -854,6 +864,7 @@ final class VoiceCoordinator {
                 case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
+                    self.runningSteps += 1; self.lastStepActivity = .now
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
                     // Slow task, nothing said yet: a quick human "on it" so silence doesn't feel broken.
                     if steps.count == 1, spoken.isEmpty, let out = voiceOut {
@@ -867,9 +878,11 @@ final class VoiceCoordinator {
                     }
                     self.panel.model.state = .working(said: said, steps: steps, footer: "")
                 case .stepProgress(let id, let line):
+                    self.lastStepActivity = .now
                     if let i = steps.firstIndex(where: { $0.id == id }) { steps[i].text = line }
                     self.panel.model.state = .working(said: said, steps: steps, footer: "")
                 case .stepFinished(let s):
+                    self.runningSteps = max(0, self.runningSteps - 1); self.lastStepActivity = .now
                     if let i = steps.firstIndex(where: { $0.id == s.id }) {
                         steps[i].status = s.status == .done ? .done : (s.status == .failed ? .failed : .warning)
                         if let sum = s.summary { steps[i].text = sum }

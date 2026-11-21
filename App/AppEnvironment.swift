@@ -21,6 +21,9 @@ final class AppEnvironment {
     static let sharedSecrets: any SecretStore = devSecrets ? InMemorySecretStore() : ProviderKeyFallbackStore(primary: VaultSecretStore())
     let database: OmiDatabase
     let memory: MemoryStore
+    /// Fact and episode vectors (on-device embedder); nil when this Mac has no embedding model.
+    let memoryIndexer: MemoryIndexer?
+    let launchedAt = Date()
     let timeline: TimelineStore
     let recorder: ActivityRecorder
     lazy var google = GoogleAccounts(secrets: secrets)
@@ -43,6 +46,8 @@ final class AppEnvironment {
         database = opened.database
         startupNotice = opened.outcome.notice?.userMessage
         memory = MemoryStore(database)
+        let store = memory
+        memoryIndexer = AppleEmbedder.make().map { MemoryIndexer(store: store, embedder: $0) }
         timeline = TimelineStore(database)
         recorder = ActivityRecorder(store: timeline)
     }
@@ -51,8 +56,17 @@ final class AppEnvironment {
         recorder.timelineEnabled = settings.timelineEnabled
         recorder.clipboardEnabled = settings.clipboardEnabled
         recorder.start()
-        // Crash recovery: running tasks from a previous launch become "interrupted" (Step 3.11).
-        Task { [database] in _ = try? await TaskRepository(database).markRunningAsInterrupted() }
+        // Health check + crash recovery: integrity, tasks/steps a previous launch left running become "interrupted",
+        // open sessions are ended, extraction backlog counted. One log line (Step 3.11).
+        let launchedAt = self.launchedAt
+        Task.detached(priority: .userInitiated) { [database] in _ = await DatabaseHealth(database).run(launchedAt: launchedAt) }
+        // Embed existing memories that have no vector yet, after launch has settled.
+        if let indexer = memoryIndexer {
+            Task.detached(priority: .utility) {
+                try? await Task.sleep(for: .seconds(45))
+                await indexer.start()
+            }
+        }
         // Daily maintenance: retention + encrypted backup (first run 2 min after launch, then every 6 h; backup once a day).
         let tick = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.maintenance() } }
         timers.append(tick)
@@ -119,15 +133,19 @@ final class AppEnvironment {
             if let x { Task { await self?.refreshSettingsExtras(x) } }
         }
         await Connectors.refresh(x, manager: connectors)
-        let facts = (try? await memory.allActiveFacts(limit: 500)) ?? []
+        let facts = (try? await memory.allActiveFacts(limit: 1_000)) ?? []
         let df = DateFormatter(); df.dateFormat = "d MMM"
         x.facts = facts.map { f in
-            MemoryFactRow(id: f.id, category: Self.category(f.type), text: f.text,
-                          source: "Learned \(df.string(from: f.createdAt))", pinned: f.pinned, tentative: f.tentative)
+            MemoryFactRow(id: f.id, category: Self.category(f), text: f.text,
+                          source: (f.isOwnerSaved ? "You asked me to remember, " : "Learned ") + df.string(from: f.createdAt),
+                          pinned: f.pinned, tentative: f.tentative)
         }
-        x.openLoops = ((try? await memory.openLoops()) ?? []).map { l in
-            l.dueAt.map { "\(l.text), due \(df.string(from: $0))" } ?? l.text
+        let loops = (try? await memory.openLoops()) ?? []
+        x.openLoops = loops.map { l in l.dueAt.map { "\(l.text), due \(df.string(from: $0))" } ?? l.text }
+        x.loops = loops.map { l in
+            MemoryLoopRow(id: l.id, text: l.text, detail: l.dueAt.map { "Due \(df.string(from: $0))" } ?? (l.ownerSide == "me" ? "You promised" : "Waiting on them"))
         }
+        x.nicknames = ((try? await memory.aliases(limit: 100)) ?? []).filter { $0.phrase != $0.display.lowercased() }.map { ($0.phrase, $0.display) }
         let tasks = (try? await TaskRepository(database).recent(limit: 50)) ?? []
         let tf = DateFormatter(); tf.dateFormat = "d MMM, h:mm a"
         x.history = tasks.map { t in
@@ -141,17 +159,28 @@ final class AppEnvironment {
         x.onPin = { [weak self, weak x] id, pin in
             Task { try? await self?.memory.setPinned(id, pin); if let x { await self?.refreshSettingsExtras(x) } }
         }
+        x.onEditFact = { [weak self, weak x] id, text in
+            Task {
+                try? await self?.memory.editText(id, text)
+                self?.memoryIndexer?.noteWrite()
+                if let x { await self?.refreshSettingsExtras(x) }
+            }
+        }
+        x.onCloseLoop = { [weak self, weak x] id in
+            Task { try? await self?.memory.closeLoop(id); if let x { await self?.refreshSettingsExtras(x) } }
+        }
     }
 
-    static func category(_ t: FactType) -> String {
-        switch t {
-        case .profile: "About you"
-        case .relationship, .personInfo: "People"
-        case .project: "Projects"
-        case .preference: "Preferences"
-        case .routine: "Routines"
-        case .plan: "Plans"
-        default: "Other"
+    /// Memory page groups: people, projects, preferences, about you, plans; facts about a person go under People.
+    static func category(_ f: Fact) -> String {
+        if f.subject?.hasPrefix("person:") == true || f.subject?.hasPrefix("contact:") == true { return "People" }
+        switch f.type {
+        case .profile: return "About you"
+        case .relationship, .personInfo: return "People"
+        case .project: return "Projects"
+        case .preference, .opinion, .skillHint: return "Preferences"
+        case .routine, .plan: return "Plans and routines"
+        case .other: return f.isOwnerSaved ? "Noted" : "Other"
         }
     }
 }
