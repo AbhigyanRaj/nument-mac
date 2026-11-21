@@ -419,7 +419,14 @@ final class MicMeter: @unchecked Sendable {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { return }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: makeTap(onLevel))
+        do { try engine.start(); running = true } catch { input.removeTap(onBus: 0) }
+    }
+
+    /// The tap runs on the realtime audio thread: it must not be main-actor isolated (Swift 6 traps on that).
+    /// It only computes the level and hops to the main actor to show it.
+    private nonisolated func makeTap(_ onLevel: @escaping @MainActor (Double) -> Void) -> AVAudioNodeTapBlock {
+        { [weak self] buffer, _ in
             guard let self, let data = buffer.floatChannelData?[0] else { return }
             let n = Int(buffer.frameLength)
             var sum: Float = 0
@@ -428,9 +435,8 @@ final class MicMeter: @unchecked Sendable {
             let level = min(1, max(0, (20 * log10(max(rms, 1e-6)) + 55) / 40))   // -55 dB…-15 dB → 0…1
             self.smoothed = self.smoothed * 0.6 + level * 0.4
             let v = self.smoothed
-            Task { @MainActor in onLevel(v) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { onLevel(v) } }
         }
-        do { try engine.start(); running = true } catch { input.removeTap(onBus: 0) }
     }
 
     func stop() {

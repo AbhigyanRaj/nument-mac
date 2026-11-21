@@ -647,6 +647,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if done.wait(timeout: .now() + 3) == .timedOut { Log.event(.memory, "memory_extract_on_quit_timed_out") }
         }
         env?.stop()
+        // The speech-recognition library's static destructors abort during exit() (Metal teardown), which showed
+        // up as a crash on every Quit. Everything is saved by now, so leave without running them.
+        OmiIdentifiers.defaults.synchronize()
+        _exit(0)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
