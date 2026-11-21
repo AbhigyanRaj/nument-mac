@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 // Apple-native look for the panel, onboarding and Settings: system fonts and colours, Liquid Glass surfaces
 // with a material fallback (Reduce Transparency). The dictation capsule keeps its own look (OmiTheme).
 
-/// System type scale. Sizes follow macOS: 13 pt body, 11 pt footnotes.
+/// Type scale for Settings pages (Paper: Figtree UI, Newsreader titles). 13 pt body, 11.5 pt captions.
 public enum OmiType {
-    public static func body(_ size: CGFloat = 13) -> Font { .system(size: scaled(size)) }
-    public static func label(_ size: CGFloat = 13) -> Font { .system(size: scaled(size), weight: .medium) }
-    public static func meta(_ size: CGFloat = 11.5) -> Font { .system(size: scaled(size)) }
-    public static func title(_ size: CGFloat = 22) -> Font { .system(size: size * 0.78, weight: .bold) }
+    public static func body(_ size: CGFloat = 13) -> Font { Paper.ui(scaled(size)) }
+    public static func label(_ size: CGFloat = 13) -> Font { Paper.ui(scaled(size), .medium) }
+    public static func meta(_ size: CGFloat = 11.5) -> Font { Paper.ui(scaled(size)) }
+    public static func title(_ size: CGFloat = 22) -> Font { Paper.title(size * 0.9) }
     public static let code = Font.system(size: 11.5, design: .monospaced)
 
     /// The older views were written for Figtree at roomier sizes; map them onto the system scale.
@@ -27,13 +27,13 @@ public enum OmiType {
 
 /// Semantic colours (system, so light, dark and increased contrast all work).
 public enum OmiColor {
-    public static let primary = Color(nsColor: .labelColor)
-    public static let secondary = Color(nsColor: .secondaryLabelColor)
-    public static let tertiary = Color(nsColor: .tertiaryLabelColor)
-    public static let separator = Color(nsColor: .separatorColor)
-    /// Fill for grouped rows (System Settings style).
-    public static let groupFill = OmiTheme.dyn(0xFFFFFF, 0x2A2A2D).opacity(0.72)
-    public static let groupStroke = Color.primary.opacity(0.06)
+    public static let primary = Paper.ink
+    public static let secondary = Paper.ink3
+    public static let tertiary = Paper.ink4
+    public static let separator = Paper.hairline
+    /// Fill and hairline for grouped rows.
+    public static let groupFill = Paper.surface
+    public static let groupStroke = Paper.hairline
     /// Quiet fill for chips, fields and secondary buttons.
     public static let fill = Color.primary.opacity(0.07)
     public static let fillStrong = Color.primary.opacity(0.11)
@@ -202,14 +202,14 @@ public struct InsetGroup<Content: View>: View {
             .padding(.horizontal, padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(OmiColor.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(OmiColor.groupStroke, lineWidth: 1))
     }
 }
 
 /// Hairline between rows inside a group.
 public struct RowDivider: View {
     public init() {}
-    public var body: some View { Rectangle().fill(OmiColor.separator.opacity(0.6)).frame(height: 0.5) }
+    public var body: some View { Rectangle().fill(OmiColor.separator).frame(height: 1) }
 }
 
 /// A real app icon (by bundle id), or a coloured symbol tile when the app isn't installed.

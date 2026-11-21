@@ -165,7 +165,7 @@ struct SpeedPage: View {
     }
     func metric(_ v: String, _ k: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(v).font(.system(size: 22).weight(.semibold)).monospacedDigit().foregroundStyle(OmiColor.primary)
+            Text(v).font(Paper.title(24)).monospacedDigit().foregroundStyle(OmiColor.primary)
             Text(k).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -261,7 +261,7 @@ struct SettingsCard<C: View>: View {
             .padding(.horizontal, 14).padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(OmiColor.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(OmiColor.groupStroke, lineWidth: 1))
     }
 }
 
