@@ -113,7 +113,11 @@ public struct RetentionJob: Sendable {
         let factCutoff = cutoff(policy.softDeletedFactDays)
         let purge = "SELECT id FROM fact WHERE deleted_at IS NOT NULL AND deleted_at < ?"
         try db.execute(sql: "DELETE FROM fact_history WHERE fact_id IN (\(purge))", arguments: [factCutoff])
-        try db.execute(sql: "UPDATE fact SET superseded_by = NULL WHERE superseded_by IN (\(purge))", arguments: [factCutoff])
+        // Facts the purged ones had replaced stay retired: detaching `superseded_by` alone would make them active
+        // again, so they are soft-deleted now (and purged on a later run).
+        try db.execute(
+            sql: "UPDATE fact SET superseded_by = NULL, deleted_at = COALESCE(deleted_at, ?) WHERE superseded_by IN (\(purge))",
+            arguments: [now.epochMilliseconds, factCutoff])
         try db.execute(
             sql: "DELETE FROM memory_vector WHERE owner_kind = 'fact' AND owner_id IN (SELECT CAST(id AS TEXT) FROM fact WHERE deleted_at IS NOT NULL AND deleted_at < ?)",
             arguments: [factCutoff])

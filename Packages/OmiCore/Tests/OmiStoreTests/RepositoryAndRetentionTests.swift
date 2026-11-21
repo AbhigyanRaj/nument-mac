@@ -149,7 +149,7 @@ import Testing
             try db.execute(sql: "INSERT INTO session (id, started_at, trigger) VALUES ('s', ?, 'tap')", arguments: [old])
             try db.execute(sql: "INSERT INTO turn (id, session_id, role, text, created_at) VALUES ('t-old', 's', 'user', 'old secret words', ?)", arguments: [old])
             try db.execute(sql: "INSERT INTO turn (id, session_id, role, text, created_at) VALUES ('t-new', 's', 'user', 'new words', ?)", arguments: [recent])
-            try db.execute(sql: "INSERT INTO turn_fts (rowid, text) SELECT rowid, text FROM turn")
+            // turn_fts is filled by the v9 trigger.
             try db.execute(sql: "INSERT INTO episode (id, session_id, started_at, ended_at, summary) VALUES ('ep', 's', ?, ?, 'Talked about music')", arguments: [old, old])
 
             try db.execute(sql: "INSERT INTO activity (kind, title, started_at) VALUES ('app', 'old app', ?), ('app', 'new app', ?)", arguments: [now - 31 * Self.day, recent])
@@ -208,12 +208,14 @@ import Testing
         #expect(try optionals("SELECT masked_excerpt FROM llm_call ORDER BY created_at") == [nil, "new excerpt"])
         #expect(try all(Int.self, "SELECT id FROM fact ORDER BY id") == [2, 3])
         #expect(try one(Int.self, "SELECT superseded_by FROM fact WHERE id = 3") == nil)
+        // The fact the purged one had replaced is not revived.
+        #expect(try one(Int64.self, "SELECT deleted_at FROM fact WHERE id = 3") == now)
         #expect(try one(Int.self, "SELECT count(*) FROM fact_history") == 0)
         #expect(try all(String.self, "SELECT owner_id FROM memory_vector") == ["3"])
         #expect(try one(Int.self, "SELECT count(*) FROM fact_fts WHERE fact_fts MATCH 'purge'") == 0)
         #expect(try one(Int.self, "PRAGMA foreign_key_check") == nil)
 
-        // Running again changes nothing.
+        // Running again changes nothing (fact 3 waits for its own purge window).
         #expect(try await RetentionJob(db, clock: clock).run().total == 0)
     }
 

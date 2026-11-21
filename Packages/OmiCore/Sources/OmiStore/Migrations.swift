@@ -6,11 +6,12 @@ import GRDB
 /// Conventions:
 /// - Every `*_at` column is Unix epoch **milliseconds**.
 /// - External-content FTS5 tables (`fact_fts`, `activity_fts`, `clipboard_fts`, `meeting_fts`) are kept in sync
-///   by triggers. Standalone FTS tables (`turn_fts`, `episode_fts`, `digest_fts`) are written by their owners;
-///   `turn_fts.rowid` must equal the `turn` row's rowid (retention relies on it).
+///   by triggers. Standalone FTS tables (`episode_fts`, `digest_fts`) are written by their owners. `turn_fts` is
+///   kept in sync by triggers since v9; `turn_fts.rowid` must equal the `turn` row's rowid (retention relies on it).
 public enum OmiMigrations {
     public static let identifiers = [
         "v1_core", "v2_memory", "v3_resolve", "v4_privacy", "v5_timeline", "v6_meetings", "v7_skills", "v8_proactive",
+        "v9_memory_reliability",
     ]
 
     public static var migrator: DatabaseMigrator {
@@ -23,6 +24,7 @@ public enum OmiMigrations {
         migrator.registerMigration("v6_meetings") { db in try db.execute(sql: v6Meetings) }
         migrator.registerMigration("v7_skills") { db in try db.execute(sql: v7Skills) }
         migrator.registerMigration("v8_proactive") { db in try db.execute(sql: v8Proactive) }
+        migrator.registerMigration("v9_memory_reliability") { db in try db.execute(sql: v9MemoryReliability) }
         return migrator
     }
 
@@ -216,5 +218,34 @@ public enum OmiMigrations {
         CREATE INDEX proactive_log_key ON proactive_log(key, shown_at);
         CREATE INDEX proactive_log_time ON proactive_log(shown_at);
         CREATE TABLE proactive_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """
+
+    /// Memory reliability (Phase 2):
+    /// - `turn_fts` is written by triggers (it was never written before) and backfilled from existing turns.
+    /// - `episode(started_at)` index for recap and backfill queries.
+    /// - Facts written while the owner name was empty started with "there " ("there lives in Pune"): repaired.
+    static let v9MemoryReliability = """
+        CREATE TRIGGER turn_fts_ai AFTER INSERT ON turn WHEN new.text IS NOT NULL BEGIN
+          INSERT INTO turn_fts(rowid, text) VALUES (new.rowid, new.text);
+        END;
+        CREATE TRIGGER turn_fts_ad AFTER DELETE ON turn BEGIN
+          DELETE FROM turn_fts WHERE rowid = old.rowid;
+        END;
+        CREATE TRIGGER turn_fts_au AFTER UPDATE OF text ON turn BEGIN
+          DELETE FROM turn_fts WHERE rowid = old.rowid;
+          INSERT INTO turn_fts(rowid, text) SELECT new.rowid, new.text WHERE new.text IS NOT NULL;
+        END;
+        INSERT INTO turn_fts(rowid, text)
+          SELECT rowid, text FROM turn WHERE text IS NOT NULL AND rowid NOT IN (SELECT rowid FROM turn_fts);
+
+        CREATE INDEX IF NOT EXISTS episode_started ON episode(started_at);
+        CREATE INDEX IF NOT EXISTS episode_session ON episode(session_id);
+        CREATE INDEX IF NOT EXISTS turn_session_role ON turn(session_id, role);
+        CREATE INDEX IF NOT EXISTS step_status ON step(status) WHERE status = 'running';
+
+        UPDATE fact SET text = 'The owner''s ' || substr(text, 9) WHERE substr(text, 1, 8) = 'there''s ';
+        UPDATE fact SET text = 'The owner ' || substr(text, 7) WHERE substr(text, 1, 6) = 'there ';
+        UPDATE episode SET summary = 'The owner''s ' || substr(summary, 9) WHERE substr(summary, 1, 8) = 'there''s ';
+        UPDATE episode SET summary = 'The owner ' || substr(summary, 7) WHERE substr(summary, 1, 6) = 'there ';
         """
 }
