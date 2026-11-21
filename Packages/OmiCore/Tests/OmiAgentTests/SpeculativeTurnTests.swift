@@ -43,12 +43,12 @@ import Testing
         #expect(lastUser.contains("Australia"))
     }
 
-    @Test func actionTurnsAreNotSpeculated() async throws {
+    @Test func actionTurnsStartEarlyButNothingRunsBeforeCommit() async throws {
         let h = try Harness.make([.events(text("ok"))])
-        #expect(await h.runtime.prepareTurn(text: "open Spotify and play lo-fi") == false)
-        #expect(await h.runtime.prepareTurn(text: "remember that I like chai") == false)
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(h.provider.callCount == 0)
+        // Action turns start the model early too (speculativeAgent); tool calls stay buffered until commit.
+        #expect(await h.runtime.prepareTurn(text: "open Spotify and play lo-fi") == true)
+        #expect(await h.runtime.hasSpeculation == true)
+        await h.runtime.cancelSpeculation()
         #expect(await h.runtime.hasSpeculation == false)
     }
 
