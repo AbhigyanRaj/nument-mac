@@ -51,6 +51,10 @@ final class VoiceCoordinator {
     private var capturePrefix = ""
     /// Qwen's final text started early (at the first short pause) so it's ready when the turn ends.
     private var earlyFinal: (voiceEnd: Int64, task: Task<Transcript?, Never>)?
+    /// When the recognized words last changed (Apple partials or Qwen's early pass); noise alone never keeps a turn open.
+    private var lastWordsAt = Date.distantPast
+    private var lastEarlyText = ""
+    private var turnStartedAt = Date.distantPast
     /// Per-user words (apps, people, repos, connectors) that both recognizers are biased toward; rebuilt per session.
     var vocabulary: () async -> [String] = { [] }
     private var sessionHints: [String] = []
@@ -513,7 +517,9 @@ final class VoiceCoordinator {
         let samples = ring.copy(from: captureStart, to: min(end ?? ring.endIndex, ring.endIndex)).samples
         guard samples.count > 8_000 else { return nil }   // < 0.5 s: keep Apple's text
         let terms = allHints
-        let hints = VocabularyHints(terms: terms, context: "Names you may hear: " + terms.prefix(40).joined(separator: ", ") + ".")
+        let noContext = ProcessInfo.processInfo.environment["OMI_QWEN_NOCONTEXT"] == "1"
+        let hints = VocabularyHints(terms: noContext ? Array(terms.prefix(20)) : terms,
+                                    context: noContext ? nil : "Names you may hear: " + terms.prefix(40).joined(separator: ", ") + ".")
         let t0 = Date()
         let t = await withDeadline(deadline) { try? await qwen.transcribe(samples, hints: hints) }
         if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" {
@@ -648,6 +654,7 @@ final class VoiceCoordinator {
         if p.isFinal { finalText = [finalText, p.text].filter { !$0.isEmpty }.joined(separator: " "); interimText = "" }
         else { interimText = p.text }
         lastPartialAt = Date()
+        lastWordsAt = Date()
         if inFollowUp, !dictation, !novelWords(finalText + " " + interimText).isEmpty {
             panel.model.followUp = false   // they started talking: switch to the live words view
         }
@@ -671,8 +678,12 @@ final class VoiceCoordinator {
                 return
             }
             guard self.mode == .listening else { return }
-            // Still talking (the recognizer is just slow): never cut the owner off.
-            if let quiet = self.voiceClock.silenceSeconds(), quiet < 0.8 { self.armSilenceTimer(seconds: 0.8); return }
+            // Still talking (the recognizer is just slow): never cut the owner off. But steady room noise (music, other
+            // people) with no new words for 3 s, or a 30 s turn, ends it.
+            if let quiet = self.voiceClock.silenceSeconds(), quiet < 0.8,
+               Date().timeIntervalSince(self.lastWordsAt) < 3, Date().timeIntervalSince(self.turnStartedAt) < 30 {
+                self.armSilenceTimer(seconds: 0.8); return
+            }
             let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
             if said.isEmpty && self.voiceClock.voicedMs() < 350 { if self.inFollowUp { self.endConversation() } else { self.cancelAll() } } else { self.endOfTurn() }
         }
@@ -1295,6 +1306,7 @@ final class VoiceCoordinator {
         captureStart = max(engine.ring.startIndex, engine.ring.preRollIndex(milliseconds: Int(lookback * 1000), before: engine.ring.endIndex))
         capturePrefix = ""
         earlyFinal?.task.cancel(); earlyFinal = nil
+        lastWordsAt = Date(); lastEarlyText = ""; turnStartedAt = Date()
         if let qwen { Task { try? await qwen.prewarm() } }   // dictation and conversation both end on Qwen
         let processor = self.processor, live = self.live, hints = self.allHints
         feedTask = Task {
@@ -1313,9 +1325,16 @@ final class VoiceCoordinator {
         vadTask?.cancel()
         vadTask = Task {
             var model = EnergySpeechModel(frameSize: 512)
+            // The owner speaks close to the mic; a video or people across the room are much quieter. The first second
+            // of voice sets the owner's level, and only voice near it counts (so background talk never extends a turn).
+            var gate = OwnerLevelGate()
             for await f in await processor.frames(size: 512) {
                 if Task.isCancelled { return }
-                if f.samples.withUnsafeBufferPointer({ model.probability($0) }) > 0.6 {
+                let p = f.samples.withUnsafeBufferPointer { model.probability($0) }
+                guard p > 0.6 else { continue }
+                let r = OwnerLevelGate.rms(f.samples)
+                if ProcessInfo.processInfo.environment["OMI_VAD_LOG"] == "1" { print(String(format: "VAD rms=%.3f", r)) }
+                if gate.isOwner(rms: r) {
                     clock.mark(ms: 32, endSample: f.startIndex + Int64(f.samples.count))
                 }
             }
@@ -1359,7 +1378,9 @@ final class VoiceCoordinator {
         earlyFinal?.task.cancel()
         let end = voiceEnd + 4_800   // 0.3 s tail: the last syllable's release
         let task = Task { [weak self] () -> Transcript? in
-            await self?.qwenTranscript(deadline: .seconds(4), until: end)
+            let t = await self?.qwenTranscript(deadline: .seconds(4), until: end)
+            if let text = t?.text, let self, text != self.lastEarlyText { self.lastEarlyText = text; self.lastWordsAt = Date() }
+            return t
         }
         earlyFinal = (voiceEnd, task)
     }
@@ -1371,9 +1392,12 @@ final class VoiceCoordinator {
         if let e = earlyFinal, e.voiceEnd == voiceClock.voiceEnd() { earlyFinal = nil; if debug { print("FINAL reuse early") }; return e.task }
         if debug { print("FINAL fresh (early=\(earlyFinal != nil))") }
         earlyFinal?.task.cancel(); earlyFinal = nil
-        let seconds = Double(engine.ring.endIndex - captureStart) / 16_000
+        // Up to where the owner's voice ended (+ the last syllable), not the room noise after it.
+        let voiceEnd = voiceClock.voiceEnd()
+        let end: Int64? = voiceEnd > captureStart ? voiceEnd + 4_800 : nil
+        let seconds = Double((end ?? engine.ring.endIndex) - captureStart) / 16_000
         let budget = min(4.0, max(1.5, seconds * 0.15))
-        return Task { [weak self] in await self?.qwenTranscript(deadline: .milliseconds(Int(budget * 1000))) }
+        return Task { [weak self] in await self?.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)), until: end) }
     }
 
     /// Silence that ends a turn: short after a finished sentence, patient after "and / to / matlab…", never mid-word.
@@ -1599,6 +1623,31 @@ enum LiveContextCapture {
             }
         }
         return ctx
+    }
+}
+
+/// Learns the owner's speaking level from the first second of voice in a turn; quieter voice (under 45% of it) is background.
+struct OwnerLevelGate {
+    private var learned: [Float] = []
+    private var level: Float = 0
+    static let learnFrames = 30   // ≈ 1 s of 32 ms frames
+
+    static func rms(_ x: [Float]) -> Float {
+        guard !x.isEmpty else { return 0 }
+        var sum: Float = 0
+        for v in x { sum += v * v }
+        return (sum / Float(x.count)).squareRoot()
+    }
+
+    mutating func isOwner(rms: Float) -> Bool {
+        if learned.count < Self.learnFrames {
+            learned.append(rms)
+            let sorted = learned.sorted()
+            level = sorted[sorted.count * 3 / 4]
+            return true
+        }
+        if rms > level { level = level * 0.9 + rms * 0.1 }   // the owner got louder
+        return rms >= level * 0.45
     }
 }
 
