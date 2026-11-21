@@ -171,6 +171,7 @@ public final class SettingsModel {
     public var pageStatus: [String: [ConnectionRow]] = [:]
     public var cloudSpeechFallback = true
     public var listeningMode = "Smart"
+    public var echoCancellation = true
     public var voiceLab = true
     // Status rows
     public var providers: [ConnectionRow] = []
@@ -276,7 +277,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey
     }
 
     private var proactiveKey: String {
@@ -334,6 +335,9 @@ public struct SettingsView: View {
                 row("Listening", "Smart: the mic (orange icon) is on only while you're at the Mac; off when locked, idle 5 min or in a call. The ⌥ key always works.") {
                     Picker("", selection: $model.listeningMode) { ForEach(["Smart", "Always", "Key only"], id: \.self) { Text($0) } }
                         .labelsHidden().frame(width: 130)
+                }
+                row("Echo cancellation", "On speakers, Omi never hears its own voice. Off only if your mic sounds muffled.") {
+                    Toggle("", isOn: $model.echoCancellation).toggleStyle(.switch)
                 }
                 row("“Omi”", "Short wake word; may trigger by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
                 row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }

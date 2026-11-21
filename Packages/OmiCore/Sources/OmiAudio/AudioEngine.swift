@@ -286,7 +286,22 @@ final class TapProcessor: @unchecked Sendable {
     /// Builds with voice processing if configured; if that graph won't start (🔬 seen on macOS 26.5 with
     /// the built-in mic + a USB output: `kAUInitialize` fails on the output node), falls back to Idle-mode
     /// capture so Omi still hears, and reports it via `isVoiceProcessingActive`.
+    /// Echo cancellation chosen by where sound comes out: on (voice processing) for speakers, where Omi's own
+    /// voice leaks into the mic; off for headphones (Bluetooth would drop to call quality, and there's no echo).
+    /// Decided at every (re)build, so it never flips in the middle of a graph.
+    public var autoEchoCancellation = false
+
+    /// True when the default output is speakers (built-in, HDMI, AirPlay…), not a headset.
+    public nonisolated static func outputIsSpeakers() -> Bool {
+        guard let d = AudioDevices.defaultOutputDevice() else { return true }
+        switch d.transport {
+        case .bluetooth, .bluetoothLE, .usb: return false
+        default: return true
+        }
+    }
+
     private func build() throws(OmiError) {
+        if autoEchoCancellation { configuration.voiceProcessing = Self.outputIsSpeakers() }
         guard configuration.voiceProcessing else {
             try build(voiceProcessing: false)
             return
@@ -295,6 +310,7 @@ final class TapProcessor: @unchecked Sendable {
             try build(voiceProcessing: true)
         } catch {
             Log.error(.audio, error, context: "voice_processing_fallback")
+            if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("VP fallback: \(error) \(String(describing: error.underlying)) \(error.context)") }
             try build(voiceProcessing: false)
         }
     }
@@ -339,6 +355,15 @@ final class TapProcessor: @unchecked Sendable {
             hal = capture
         }
 
+        if voiceProcessing {
+            // With voice processing the implicit mixer→output link fails to initialize (-10875) once player nodes
+            // are connected: connect it explicitly in the hardware's format first.
+            // Never hand AVAudioEngine an invalid format (it raises an Objective-C exception that kills the app).
+            let candidates = [engine.outputNode.inputFormat(forBus: 0), engine.outputNode.outputFormat(forBus: 0)]
+            let hw = candidates.first { $0.sampleRate > 0 && $0.channelCount > 0 }
+                ?? AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: hw)
+        }
         engine.attach(earconNode)
         engine.attach(speechNode)
         engine.attach(speechSpeed)
@@ -434,6 +459,11 @@ final class TapProcessor: @unchecked Sendable {
 
     private func handleDeviceChange(_ change: AudioDeviceChangeListener.Change) {
         guard isRunning else { return }
+        // Headphones plugged in or out: switch echo cancellation to match the new output.
+        if autoEchoCancellation, change == .defaultOutput, Self.outputIsSpeakers() != usesEngineInput {
+            scheduleRebuild(.deviceChange)
+            return
+        }
         if usesEngineInput {
             // Voice processing follows the default devices.
             if change != .deviceList || inputDevice.map({ !AudioDevices.isAlive($0.id) }) ?? true {

@@ -225,7 +225,9 @@ final class VoiceCoordinator {
 
     func start() {
         audioStarted = true
+        let autoEC = settingsSnapshot().echoCancellation
         Task { @AudioActor [engine] in
+            engine.autoEchoCancellation = autoEC
             var failure = ""
             do { try engine.start() } catch { failure = "\(error)" }
             let ok = failure.isEmpty
@@ -315,15 +317,29 @@ final class VoiceCoordinator {
         replyWords.formUnion(PhraseSpotter.normalize(t))
         replyWords.formUnion(PhraseSpotter.normalize(speechText.normalize(t, language: language)))
     }
-    /// Drops up to 6 leading words that were Omi's own (the capture started inside Omi's last syllables).
+    /// Letters and digits only, lowercased: "Chrome’s," and "chrome's" compare equal (curly vs straight quotes).
+    static func echoKey(_ w: String) -> String {
+        String(w.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+    private var replyKeys: Set<String> { Set(replyWords.map(Self.echoKey)) }
+
+    /// Drops up to 8 leading words that were Omi's own (the capture started inside Omi's last syllables).
     func trimLeadingEcho(_ text: String) -> String {
+        let keys = replyKeys
         var words = text.split(separator: " ").map(String.init)
         var dropped = 0
-        while let first = words.first, dropped < 6,
-              let norm = PhraseSpotter.normalize(first).first, replyWords.contains(norm) {
+        while let first = words.first, dropped < 8, keys.contains(Self.echoKey(first)) {
             words.removeFirst(); dropped += 1
         }
         return words.joined(separator: " ")
+    }
+
+    /// Share of a transcript's words that Omi itself just said (0…1).
+    func echoShare(_ text: String) -> Double {
+        let keys = replyKeys
+        let words = text.split(separator: " ").map { Self.echoKey(String($0)) }.filter { !$0.isEmpty }
+        guard !words.isEmpty else { return 0 }
+        return Double(words.filter { keys.contains($0) }.count) / Double(words.count)
     }
 
     /// Words in a transcript that are not Omi's own voice.
@@ -350,17 +366,22 @@ final class VoiceCoordinator {
     private var lastSpeculationAt = Date.distantPast
     /// This turn started by talking over Omi: its first words may be the tail of Omi's own voice.
     private var echoTrimPending = false
+    private var bargeConfirmTask: Task<Void, Never>?
+    /// False barge-ins this session make the voice trigger stricter (0…3).
+    private var bargeStrictness = 0
+    /// When Omi's voice last played (a turn starting near it may contain Omi's own words).
+    private var lastSpokeAt = Date.distantPast
     /// Called when the owner starts talking to Omi (proactive engine uses it as "first activity").
     var onActivity: (() -> Void)?
     private var activeAudio = false
 
-    /// Echo cancellation + noise suppression for the whole conversation (Step 7.3); idle capture otherwise.
-    private func setActiveAudio(_ on: Bool) {
-        guard on != activeAudio else { return }
-        if on, !settingsSnapshot().bargeIn { return }
-        activeAudio = on
+    /// Echo cancellation follows the output (speakers on, headphones off), decided by the engine at each build;
+    /// never switched during a conversation (that rebuild used to cut off the owner's first words).
+    func applyEchoCancellation(_ auto: Bool) {
         Task { @AudioActor [engine] in
-            do { try engine.setVoiceProcessing(on) } catch { Log.audio.error("voice processing switch failed") }
+            guard engine.autoEchoCancellation != auto else { return }
+            engine.autoEchoCancellation = auto
+            if !auto { try? engine.setVoiceProcessing(false) } else if engine.isRunning { try? engine.rebuild(reason: .manual) }
         }
     }
 
@@ -377,11 +398,14 @@ final class VoiceCoordinator {
         let headphones = OutputRoute.current() == .headphones
         let route = OutputRoute.current()
         let meter = speechPlayer?.meter
+        let strictness = bargeStrictness
         let wake = wakeModel
         wake?.reset()
         energyBargeTask?.cancel()
         energyBargeTask = Task { [weak self] in
-            var watcher = BargeInWatcher(route: route)
+            var t = BargeInThresholds.forRoute(route)
+            for _ in 0..<strictness { t = t.stricter() }
+            var watcher = BargeInWatcher(route: route, thresholds: t)
             watcher.begin()
             var model = EnergySpeechModel(frameSize: 1_280)
             for await f in await processor.frames(size: AudioFormat.wakeFrameSize) {
@@ -399,7 +423,8 @@ final class VoiceCoordinator {
                     // The owner started talking (a voice louder than Omi's own echo for a moment): stop at once and
                     // listen, keeping the audio from just before so the first words aren't lost. No "stop" needed.
                     await MainActor.run { self?.interruptByVoice() }
-                    return
+                    if route == .headphones { return }
+                    watcher.begin()
                 }
             }
         }
@@ -438,8 +463,11 @@ final class VoiceCoordinator {
                 // louder than its echo and three new words confirm it.
                 let enrolled = await self.voiceID?.isEnrolled ?? false
                 if novel.count >= needed, Double(novel.count) / Double(max(words.count, 1)) >= 0.6,
-                   enrolled ? await self.isOwnerSpeaking(lastSeconds: 2.0) : (self.ducked && novel.count >= 3) {
-                    self.interruptAndListen(prefill: novel.joined(separator: " "))
+                   enrolled ? await self.isOwnerSpeaking(lastSeconds: 2.0) : (self.ducked && novel.count >= 2) {
+                    // Re-hear the whole sentence from just before it started (Qwen on 1.6 s of audio), rather than
+                    // stitching the live words onto the rest; Omi's own words are trimmed off the front.
+                    self.interruptAndListen(prefill: "", lookback: 1.6)
+                    self.echoTrimPending = true
                     return
                 }
             }
@@ -456,12 +484,16 @@ final class VoiceCoordinator {
         duckTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1_400))
             guard let self, !Task.isCancelled, self.ducked else { return }
+            // No one confirmed: a false alarm (echo, a cough, the room). Ask for stronger evidence from now on.
+            self.bargeStrictness = min(3, self.bargeStrictness + 1)
+            Log.event(.audio, "barge_in_false_alarm", ["level": .int(Int64(self.bargeStrictness))])
             self.restoreFromDuck()
         }
     }
 
     private func restoreFromDuck() {
         duckTask?.cancel(); duckTask = nil
+        bargeConfirmTask?.cancel(); bargeConfirmTask = nil
         guard ducked else { return }
         ducked = false
         if let player = speechPlayer { Task { @AudioActor in player.volume = 1 } }
@@ -569,10 +601,35 @@ final class VoiceCoordinator {
     /// ~0.3 s of voice before it fires).
     private func interruptByVoice() {
         guard isSpeaking else { return }
-        if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("BARGE voice -> listen"); fflush(stdout) }
-        Log.event(.audio, "barge_in_voice")
-        interruptAndListen(prefill: "", lookback: 0.8)
-        echoTrimPending = true
+        let debug = ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1"
+        if OutputRoute.current() == .headphones {
+            // No echo possible: stop at once and listen.
+            if debug { print("BARGE voice -> listen"); fflush(stdout) }
+            Log.event(.audio, "barge_in_voice")
+            interruptAndListen(prefill: "", lookback: 0.8)
+            echoTrimPending = true
+            return
+        }
+        // Speakers: drop Omi's voice right away (feels heard), stop only once it's confirmed to be the owner:
+        // Voice ID on the last moment of audio, or the duplex recognizer hearing new words (see startDuplex).
+        if debug { print("BARGE voice -> duck, confirming"); fflush(stdout) }
+        Log.event(.audio, "barge_in_duck")
+        duckForBargeIn()
+        bargeConfirmTask?.cancel()
+        bargeConfirmTask = Task { [weak self] in
+            guard let self, let vid = self.voiceID, await vid.isEnrolled else { return }
+            for _ in 0..<8 {   // up to ~1.2 s
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, self.ducked, self.isSpeaking else { return }
+                if await self.isOwnerSpeaking(lastSeconds: 0.8) {
+                    if debug { print("BARGE confirmed by voice -> listen"); fflush(stdout) }
+                    Log.event(.audio, "barge_in_voice")
+                    self.interruptAndListen(prefill: "", lookback: 1.2)
+                    self.echoTrimPending = true
+                    return
+                }
+            }
+        }
     }
 
     /// The owner talked over Omi: stop the voice (and an unfinished turn) and listen.
@@ -647,6 +704,7 @@ final class VoiceCoordinator {
     }
 
     private func stopSpeaking() {
+        if isSpeaking { lastSpokeAt = Date() }
         panel.model.speaking = false
         restoreFromDuck()
         bargeTask?.cancel(); bargeTask = nil
@@ -765,7 +823,25 @@ final class VoiceCoordinator {
             let q = await qwenFinal?.value
             let qwenText = q.map { DictationCleanup.clean($0.text, codeMode: false) } ?? ""
             var said = self.finalWords(apple: apple, qwen: qwenText, voicedMs: voicedMs, stripWake: false)
-            if self.echoTrimPending { said = self.trimLeadingEcho(said); self.echoTrimPending = false }
+            // A turn that began while or right after Omi spoke may be Omi's own voice: trim its words off the
+            // front, and if it's mostly Omi's words, it isn't the owner at all: drop it and keep listening.
+            // Only turns that began while Omi was still talking (talk-over), never normal follow-ups (they start
+            // 0.7 s after Omi finishes, when "send it" in reply to "Send it?" is a real answer).
+            let nearSpeech = self.echoTrimPending || self.turnStartedAt.timeIntervalSince(self.lastSpokeAt) < 0.3
+            self.echoTrimPending = false
+            if nearSpeech {
+                let share = self.echoShare(said)
+                if share >= 0.7, said.split(separator: " ").count >= 3 {
+                    Log.event(.audio, "turn_echo_discarded", ["share": .int(Int64(share * 100))])
+                    if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("ECHO discarded (\(Int(share * 100))%): \(said)"); fflush(stdout) }
+                    self.bargeStrictness = min(3, self.bargeStrictness + 1)
+                    self.stopFeeding()
+                    self.mode = .idle
+                    self.beginFollowUp()
+                    return
+                }
+                said = self.trimLeadingEcho(said)
+            }
             let finalMs = Int(Date().timeIntervalSince(endedAt) * 1000)
             if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("HEARD final_ms=\(finalMs)\n  apple: \(apple)\n  qwen:  \(qwenText)\n  final: \(said)"); fflush(stdout) }
             Log.event(.perf, "turn_transcript", ["final_ms": .int(Int64(finalMs)), "qwen": .bool(!qwenText.isEmpty), "apple_empty": .bool(apple.isEmpty)])
@@ -812,6 +888,7 @@ final class VoiceCoordinator {
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
         defer { applyListeningPolicy() }
+        applyEchoCancellation(snapshot.echoCancellation)
         if let voiceID { let strict = VoiceIDStrictness(onlyMyVoice: snapshot.voiceIDEnabled); Task { await voiceID.setStrictness(strict) } }
         EarconPlayerShared.volume = Float(snapshot.earconVolume)
         spotter.plainOmiEnabled = snapshot.wakePlainEnabled
@@ -871,7 +948,9 @@ final class VoiceCoordinator {
     func prepareAudio() {
         if !audioStarted {
             audioStarted = true
+            let autoEC = settingsSnapshot().echoCancellation
             Task { @AudioActor [engine] in
+                engine.autoEchoCancellation = autoEC
                 let ok = (try? engine.start()) != nil
                 await MainActor.run { [weak self] in self?.audioReady = ok; if !ok { self?.audioStarted = false } }
             }
@@ -1104,7 +1183,7 @@ final class VoiceCoordinator {
                         let lang = Self.spokenLanguage(for: said)
                         self.speakTask = Task { [weak self] in
                             _ = await speech.speak(outSpoken, language: lang).outcome()
-                            self?.isSpeaking = false
+                            self?.isSpeaking = false; self?.lastSpokeAt = Date()
                         }
                     } else if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(outSpoken) }
                     voiceOut?.finish()
@@ -1168,12 +1247,10 @@ final class VoiceCoordinator {
             panel.model.state = .answer(said: "", reply: goodbye, details: nil)
             Task { [weak self] in
                 _ = await speech.speak(goodbye, language: .english).outcome()
-                if self?.mode == .idle { self?.setActiveAudio(false) }
             }
             Task { [weak self] in try? await Task.sleep(for: .seconds(1.5)); if self?.mode == .idle { self?.panel.hide() } }
         } else {
             panel.collapse()
-            setActiveAudio(false)
         }
         startWakeListening()
         Task { [weak self] in
@@ -1205,7 +1282,6 @@ final class VoiceCoordinator {
             if case .confirm = self.panel.model.state { return }
             self.panel.collapse()
             self.unduck()
-            self.setActiveAudio(false)
             self.startWakeListening()
             try? await Task.sleep(for: .seconds(120))
             if self.mode == .idle, !self.panel.isVisible, self.sessionOpen {
@@ -1226,7 +1302,6 @@ final class VoiceCoordinator {
         Task { await runtime?.cancelSpeculation() }
         speculatedText = ""
         unduck()
-        setActiveAudio(false)
         stopConfirmListening()
         inFollowUp = false
         panel.model.followUp = false

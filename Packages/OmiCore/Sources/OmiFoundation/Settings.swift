@@ -23,6 +23,7 @@ public enum SettingsKeys {
     public static let bargeIn = "voice.bargeIn"
     public static let wakeMic = "audio.wakeMic"
     public static let listeningMode = "audio.listeningMode"
+    public static let echoCancellation = "audio.echoCancellation"
     public static let voiceLabEnabled = "privacy.voiceLab"
     public static let useAirPodsMicWhileActive = "audio.useAirPodsMicWhileActive"
     public static let wakeHeyEnabled = "wake.hey.enabled"
@@ -261,6 +262,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
     /// `builtIn`, `default`, or a device UID.
     public var wakeMic = "builtIn"
     public var listeningMode = ListeningMode.smart
+    /// Echo cancellation when Omi speaks through speakers (so it never hears itself). Off = raw mic always.
+    public var echoCancellation = true
     /// Keep the last 100 voice requests on this Mac for 7 days to measure accuracy (owner opt-in).
     public var voiceLabEnabled = true
     public var useAirPodsMicWhileActive = true
@@ -382,6 +385,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.earconVolume, \.earconVolume),
             field(K.bargeIn, \.bargeIn),
             field(K.listeningMode, \.listeningMode),
+            field(K.echoCancellation, \.echoCancellation),
             field(K.voiceLabEnabled, \.voiceLabEnabled),
             field(K.wakeMic, \.wakeMic),
             field(K.useAirPodsMicWhileActive, \.useAirPodsMicWhileActive),
