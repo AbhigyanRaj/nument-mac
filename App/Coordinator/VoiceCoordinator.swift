@@ -3,6 +3,7 @@ import OmiAgent
 import OmiASR
 import OmiAudio
 import OmiFoundation
+import OmiResolve
 import OmiInput
 import OmiTTS
 import OmiVAD
@@ -46,6 +47,16 @@ final class VoiceCoordinator {
     /// Final words (Step 8.3): Qwen3-ASR on the captured audio; Apple's live text is the preview and fallback.
     private let qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
     private var captureStart: Int64 = 0
+    /// Words heard before the capture window (talk-over prefill): Qwen's text is appended to them.
+    private var capturePrefix = ""
+    /// Qwen's final text started early (at the first short pause) so it's ready when the turn ends.
+    private var earlyFinal: (voiceEnd: Int64, task: Task<Transcript?, Never>)?
+    /// Per-user words (apps, people, repos, connectors) that both recognizers are biased toward; rebuilt per session.
+    var vocabulary: () async -> [String] = { [] }
+    private var sessionHints: [String] = []
+    private var hintsBuiltAt = Date.distantPast
+    /// Owner opted in: keep recent voice requests on this Mac for accuracy testing (7 days, 100 max).
+    var voiceLabEnabled: () -> Bool = { false }
     /// Conversation mode: after a spoken reply Omi keeps listening (no wake word) until silence, "bye" or Esc.
     private var inFollowUp = false
     private let voiceClock = VoiceClock()
@@ -86,7 +97,24 @@ final class VoiceCoordinator {
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
     var replyStyle: () -> OmiFoundation.ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
     var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
-    var hints: [String] = ["Omi", "Hey Omi", "WhatsApp", "Spotify", "Chrome", "nument", "Devin", "Gmail"]
+    var hints: [String] = ["Omi", "Hey Omi", "GitHub", "Claude", "Claude Code", "Codex", "OpenCode", "WhatsApp", "Spotify",
+                           "Chrome", "Gmail", "YouTube", "Finder", "Terminal", "Slack", "Notion", "Google Meet"]
+    /// Base words plus the owner's own vocabulary (first 100 = Apple's limit; Qwen keeps the first 50).
+    private var allHints: [String] {
+        var seen = Set<String>(), out: [String] = []
+        for h in hints + sessionHints where !h.isEmpty && seen.insert(h.lowercased()).inserted { out.append(h) }
+        return Array(out.prefix(100))
+    }
+
+    private func refreshVocabulary() {
+        guard Date().timeIntervalSince(hintsBuiltAt) > 300 else { return }
+        hintsBuiltAt = Date()
+        let provider = vocabulary
+        Task { [weak self] in
+            let words = await provider()
+            await MainActor.run { self?.sessionHints = words }
+        }
+    }
 
     init(panel: PanelController, capsule: CapsuleController) {
         self.panel = panel
@@ -137,6 +165,51 @@ final class VoiceCoordinator {
     /// Starts the microphone (idle mode) and, if enabled, wake-phrase spotting.
     private(set) var audioReady = false
     private var audioStarted = false
+    /// Smart listening: when the owner isn't at the Mac the mic is fully closed (no orange icon).
+    let listening = ListeningPolicy()
+    private(set) var micClosed = false
+    private var policyTimer: Timer?
+
+    private func startListeningPolicy() {
+        guard policyTimer == nil else { return }
+        listening.inCall = { [weak self] in self?.inCall() ?? false }
+        policyTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyListeningPolicy() }
+        }
+        applyListeningPolicy()
+    }
+
+    /// Opens or closes the mic for the wake word; only while nothing else is happening.
+    func applyListeningPolicy() {
+        guard audioStarted, mode == .idle, !isSpeaking, !panel.isVisible else { return }
+        let reason = listening.decide()
+        if reason == .listening {
+            if micClosed { openMic { [weak self] in self?.startWakeListening() } }
+        } else if !micClosed {
+            Log.event(.audio, "mic_closed", ["reason": .identifier(reason.rawValue)])
+            closeMic()
+        }
+    }
+
+    private func closeMic() {
+        stopWakeListening()
+        micClosed = true
+        audioReady = false
+        Task { @AudioActor [engine] in engine.stop() }
+    }
+
+    /// Reopens the mic (and voice output) before `then`; immediate when it's already open.
+    private func openMic(_ then: @escaping @MainActor () -> Void) {
+        guard micClosed else { then(); return }
+        micClosed = false
+        Task { @AudioActor [engine] in
+            let ok = (try? engine.start()) != nil
+            await MainActor.run { [weak self] in
+                self?.audioReady = ok
+                if ok { then() } else { self?.micClosed = true }
+            }
+        }
+    }
 
     func start() {
         audioStarted = true
@@ -161,6 +234,7 @@ final class VoiceCoordinator {
         }
         setUpSpeech()
         if wakeEnabled { startWakeListening() }
+        startListeningPolicy()
     }
 
     private func setUpSpeech() {
@@ -428,15 +502,20 @@ final class VoiceCoordinator {
         return text.isEmpty ? nil : text
     }
 
-    private func qwenTranscript(deadline: Duration) async -> Transcript? {
+    private func qwenTranscript(deadline: Duration, until end: Int64? = nil) async -> Transcript? {
         guard let qwen else { return nil }
         let ring = engine.ring
         // Longer than the ring holds (very long dictation): Apple's live text is complete, Qwen's would be cut.
         guard captureStart >= ring.startIndex else { return nil }
-        let samples = ring.copy(from: captureStart, to: ring.endIndex).samples
+        let samples = ring.copy(from: captureStart, to: min(end ?? ring.endIndex, ring.endIndex)).samples
         guard samples.count > 8_000 else { return nil }   // < 0.5 s: keep Apple's text
-        let hints = VocabularyHints(terms: hints)
+        let terms = allHints
+        let hints = VocabularyHints(terms: terms, context: "Names you may hear: " + terms.prefix(40).joined(separator: ", ") + ".")
+        let t0 = Date()
         let t = await withDeadline(deadline) { try? await qwen.transcribe(samples, hints: hints) }
+        if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" {
+            print("QWEN \(samples.count / 16)ms audio in \(Int(Date().timeIntervalSince(t0) * 1000))ms terms=\(terms.count) ok=\(t != nil)"); fflush(stdout)
+        }
         guard let t, !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return t
     }
@@ -529,6 +608,7 @@ final class VoiceCoordinator {
     // MARK: Omi (Option tap / wake phrase)
 
     func toggleOmi() {
+        if micClosed { openMic { [weak self] in self?.toggleOmi() }; return }
         if mode == .thinking || (isSpeaking && mode == .idle) { interruptAndListen(prefill: ""); return }
         if inFollowUp, (finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty { endConversation(); return }
         switch mode {
@@ -538,8 +618,10 @@ final class VoiceCoordinator {
         }
     }
 
-    func beginListening(prefill: String) {
+    /// `lookback`: seconds of audio before now that belong to this turn (the wake phrase and words said with it).
+    func beginListening(prefill: String, lookback: Double = 0.3) {
         guard mode == .idle else { return }
+        refreshVocabulary()
         onActivity?()
         speculatedText = ""
         stopWakeListening()
@@ -553,7 +635,9 @@ final class VoiceCoordinator {
         duck()
         Task { await runtime?.prewarm() }
         if let speech { Task { await speech.refreshVoices() } }   // picks up newly downloaded Premium voices
-        startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
+        startFeeding(lookback: lookback) { [weak self] p in self?.onPartial(p, dictation: false) }
+        // Talk-over: those words were heard before this capture; Qwen's text continues after them.
+        capturePrefix = lookback < 1 ? prefill : ""
         armSilenceTimer(seconds: prefill.isEmpty ? 6 : 2.5)
     }
 
@@ -570,7 +654,7 @@ final class VoiceCoordinator {
         } else {
             panel.model.state = .listening(final: finalText, interim: interimText)
             panel.reposition()
-            armSilenceTimer(seconds: 1.2)   // end of turn ≈ 1.2 s after the last words
+            armSilenceTimer(seconds: 1.8)   // backstop; the endpoint loop normally ends the turn first
         }
     }
 
@@ -584,8 +668,10 @@ final class VoiceCoordinator {
                 return
             }
             guard self.mode == .listening else { return }
+            // Still talking (the recognizer is just slow): never cut the owner off.
+            if let quiet = self.voiceClock.silenceSeconds(), quiet < 0.8 { self.armSilenceTimer(seconds: 0.8); return }
             let said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
-            if said.isEmpty { if self.inFollowUp { self.endConversation() } else { self.cancelAll() } } else { self.endOfTurn() }
+            if said.isEmpty && self.voiceClock.voicedMs() < 350 { if self.inFollowUp { self.endConversation() } else { self.cancelAll() } } else { self.endOfTurn() }
         }
     }
 
@@ -597,20 +683,41 @@ final class VoiceCoordinator {
         let wasFollowUp = inFollowUp
         inFollowUp = false
         panel.model.followUp = false
-        guard !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty else {
+        guard !(finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty || voiceClock.voicedMs() >= 350 else {
             if wasFollowUp { endConversation() } else { cancelAll() }
             return
         }
         mode = .thinking
         let live = self.live
+        let endedAt = Date()
+        // Same engine as dictation: Qwen on the whole captured utterance (usually already done at the first pause).
+        let voicedMs = voiceClock.voicedMs()
+        let qwenFinal = takeFinalTranscript()
+        // Voice ID runs alongside the transcript instead of after it.
+        let ownerVerdict: Task<OwnerVerdict, Never>? = (voiceID != nil ? ownerCheck(fromCapture: true) : nil).map { check in Task { await check() } }
+        let samplesForLab = voiceLabEnabled() ? engine.ring.copy(from: max(captureStart, engine.ring.startIndex), to: engine.ring.endIndex).samples : []
         Task { [weak self] in
             // Flush Apple's last words (it lags speech by ~0.4 s), but never wait long; skip if it already caught up.
             let caughtUp = await MainActor.run { [weak self] in (self?.voiceClock.silenceSeconds() ?? 0) > 0.5 && Date().timeIntervalSince(self?.lastPartialAt ?? .distantPast) > 0.3 }
             if !caughtUp { _ = await withDeadline(.milliseconds(200)) { await live.finish(); return true } }
             await Task.yield(); await Task.yield()
             guard let self else { return }
-            var said = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
+            let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
+            let q = await qwenFinal?.value
+            let qwenText = q.map { DictationCleanup.clean($0.text, codeMode: false) } ?? ""
+            var said = Self.chooseTranscript(apple: apple, qwen: qwenText, prefix: self.capturePrefix, voicedMs: voicedMs)
+            said = VocabularySnapper(terms: self.allHints).snap(Self.fixNames(said))
+            let finalMs = Int(Date().timeIntervalSince(endedAt) * 1000)
+            if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("HEARD final_ms=\(finalMs)\n  apple: \(apple)\n  qwen:  \(qwenText)\n  final: \(said)"); fflush(stdout) }
+            Log.event(.perf, "turn_transcript", ["final_ms": .int(Int64(finalMs)), "qwen": .bool(!qwenText.isEmpty), "apple_empty": .bool(apple.isEmpty)])
+            if !samplesForLab.isEmpty { VoiceLab.save(samples: samplesForLab, apple: apple, qwen: qwenText, final: said, finalMs: finalMs) }
             self.stopFeeding()
+            if ProcessInfo.processInfo.environment["OMI_HEAR_ONLY"] == "1" { self.mode = .idle; self.endConversation(); return }
+            guard !said.isEmpty else {
+                self.mode = .idle
+                if wasFollowUp { self.beginFollowUp() } else { self.cancelAll() }
+                return
+            }
             if ProblemReporter.isReportPhrase(said) {
                 self.mode = .idle
                 self.onReport?(said)
@@ -632,7 +739,7 @@ final class VoiceCoordinator {
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
             // Voice ID on the whole utterance: someone else talking in the room is ignored.
-            if self.voiceID != nil, let check = self.ownerCheck(fromCapture: true), await check() == .ignore {
+            if let ownerVerdict, await ownerVerdict.value == .ignore {
                 Log.app.info("voiceid: utterance ignored (not the owner)")
                 self.mode = .idle
                 if wasFollowUp { self.beginFollowUp() } else { self.cancelAll() }
@@ -645,6 +752,7 @@ final class VoiceCoordinator {
 
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
+        defer { applyListeningPolicy() }
         if let voiceID { let strict = VoiceIDStrictness(onlyMyVoice: snapshot.voiceIDEnabled); Task { await voiceID.setStrictness(strict) } }
         EarconPlayerShared.volume = Float(snapshot.earconVolume)
         spotter.plainOmiEnabled = snapshot.wakePlainEnabled
@@ -690,6 +798,7 @@ final class VoiceCoordinator {
     }
 
     func systemDidWake() {
+        micClosed = false
         Task { @AudioActor [engine] in
             let ok = (try? engine.start()) != nil
             await MainActor.run { [weak self] in
@@ -737,6 +846,7 @@ final class VoiceCoordinator {
 
     /// Proactive cards (brief, nudges, reminders) can say one short line when Omi is free.
     func speakNotice(_ text: String) {
+        if micClosed { openMic { [weak self] in self?.speakNotice(text) }; return }
         guard mode == .idle, !isSpeaking, !inCall(), let setup = speechSetup else { return }
         isSpeaking = true
         let lang = Self.spokenLanguage(for: text)
@@ -748,6 +858,23 @@ final class VoiceCoordinator {
 
     /// Test hook (OMI_INJECT_AUDIO=<16 kHz float32 raw file>): 1.5 s after Omi starts talking, feeds that audio into
     /// the microphone ring in real time, exactly as if the owner spoke over Omi. Used to test interruption.
+    /// Test hook (OMI_LISTEN_AUDIO=<16 kHz float32 raw file>): opens a turn as if ⌥ was tapped and feeds the clip
+    /// as the owner's words, so recognition and endpointing can be measured without a microphone.
+    func listenTestAudioIfRequested() {
+        guard let path = ProcessInfo.processInfo.environment["OMI_LISTEN_AUDIO"],
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let ring = engine.ring
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            self?.toggleOmi()
+            try? await Task.sleep(for: .milliseconds(400))
+            print("LISTEN inject \(samples.count) samples"); fflush(stdout)
+            let padded = samples + [Float](repeating: 0, count: 1_600)
+            padded.withUnsafeBufferPointer { ring.write($0) }
+        }
+    }
+
     func injectTestAudioIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["OMI_INJECT_AUDIO"],
               let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
@@ -933,6 +1060,7 @@ final class VoiceCoordinator {
         inFollowUp = true
         finalText = ""; interimText = ""
         panel.model.followUp = true       // the answer stays on screen with a "listening" footer
+        refreshVocabulary()
         Task { await runtime?.prewarm() }
         startFeeding { [weak self] p in self?.onPartial(p, dictation: false) }
         armSilenceTimer(seconds: Double(max(3, settingsSnapshot().followUpSeconds)))
@@ -1030,6 +1158,7 @@ final class VoiceCoordinator {
     // MARK: Dictation (Control tap → talk → Control tap to insert)
 
     func toggleDictation() {
+        if micClosed { openMic { [weak self] in self?.toggleDictation() }; return }
         if mode == .dictating { finishDictation() } else if mode == .idle { beginDictation() }
     }
 
@@ -1148,11 +1277,13 @@ final class VoiceCoordinator {
 
     // MARK: Audio feeding
 
-    private func startFeeding(_ onPartial: @escaping @MainActor (AppleLiveTranscriber.Partial) -> Void) {
+    private func startFeeding(lookback: Double = 0.3, _ onPartial: @escaping @MainActor (AppleLiveTranscriber.Partial) -> Void) {
         stopFeeding()
-        captureStart = engine.ring.preRollIndex(milliseconds: 300, before: engine.ring.endIndex)
-        if mode == .dictating, let qwen { Task { try? await qwen.prewarm() } }   // only dictation uses Qwen
-        let processor = self.processor, live = self.live, hints = self.hints
+        captureStart = max(engine.ring.startIndex, engine.ring.preRollIndex(milliseconds: Int(lookback * 1000), before: engine.ring.endIndex))
+        capturePrefix = ""
+        earlyFinal?.task.cancel(); earlyFinal = nil
+        if let qwen { Task { try? await qwen.prewarm() } }   // dictation and conversation both end on Qwen
+        let processor = self.processor, live = self.live, hints = self.allHints
         feedTask = Task {
             guard let partials = try? await live.start(hints: hints) else { return }
             let consumer = Task { @MainActor in for await p in partials { onPartial(p) } }
@@ -1171,7 +1302,9 @@ final class VoiceCoordinator {
             var model = EnergySpeechModel(frameSize: 512)
             for await f in await processor.frames(size: 512) {
                 if Task.isCancelled { return }
-                if f.samples.withUnsafeBufferPointer({ model.probability($0) }) > 0.6 { clock.mark() }
+                if f.samples.withUnsafeBufferPointer({ model.probability($0) }) > 0.6 {
+                    clock.mark(ms: 32, endSample: f.startIndex + Int64(f.samples.count))
+                }
             }
         }
         endpointTask?.cancel()
@@ -1180,17 +1313,19 @@ final class VoiceCoordinator {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard let self, self.mode == .listening || self.confirmListening else { continue }
                 let text = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
-                guard !text.isEmpty, let quietFor = clock.silenceSeconds() else { continue }
-                // Think early: after 0.2 s of quiet, start the AI on what's been said (chat turns only; no actions).
-                if quietFor >= 0.2, self.mode == .listening, !self.confirmListening, text != self.speculatedText {
-                    self.speculatedText = text
-                    let words = self.spotter.spot(text).map { $0.remainder.isEmpty ? text : $0.remainder } ?? text
-                    Task { await self.runtime?.prepareTurn(text: words) }
+                // The voice decides, not the recognizer: speech Apple missed still ends the turn (Qwen hears it).
+                guard !text.isEmpty || clock.voicedMs() >= 350, let quietFor = clock.silenceSeconds() else { continue }
+                // At the first short pause: start Qwen's final pass (so it's ready at the end of the turn) and
+                // think early on what's been said (chat turns only; no actions).
+                if quietFor >= 0.2, self.mode == .listening, !self.confirmListening {
+                    self.startEarlyFinal(voiceEnd: clock.voiceEnd())
+                    if !text.isEmpty, text != self.speculatedText {
+                        self.speculatedText = text
+                        let words = self.spotter.spot(text).map { $0.remainder.isEmpty ? text : $0.remainder } ?? text
+                        Task { await self.runtime?.prepareTurn(text: words) }
+                    }
                 }
-                // Apple adds punctuation: a finished sentence needs less waiting than a trailing phrase.
-                let last = PhraseSpotter.normalize(text).last ?? ""
-                let needed = Self.holdWords.contains(last) ? 1.0
-                    : text.hasSuffix("?") ? 0.35 : (text.hasSuffix(".") || text.hasSuffix("!")) ? 0.42 : 0.55
+                let needed = Self.endpointSilence(for: text)
                 if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.15 { self.endOfTurn(); return }
             }
         }
@@ -1204,7 +1339,65 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Starts Qwen on the audio up to `voiceEnd` (+ a little tail) unless that pass is already running.
+    private func startEarlyFinal(voiceEnd: Int64) {
+        guard qwen != nil, mode == .listening, voiceEnd > 0 else { return }
+        if let e = earlyFinal, e.voiceEnd == voiceEnd { return }
+        earlyFinal?.task.cancel()
+        let end = voiceEnd + 4_800   // 0.3 s tail: the last syllable's release
+        let task = Task { [weak self] () -> Transcript? in
+            await self?.qwenTranscript(deadline: .seconds(4), until: end)
+        }
+        earlyFinal = (voiceEnd, task)
+    }
+
+    /// The early pass if no voice came after it; otherwise a fresh pass over everything heard.
+    private func takeFinalTranscript() -> Task<Transcript?, Never>? {
+        guard qwen != nil else { return nil }
+        let debug = ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1"
+        if let e = earlyFinal, e.voiceEnd == voiceClock.voiceEnd() { earlyFinal = nil; if debug { print("FINAL reuse early") }; return e.task }
+        if debug { print("FINAL fresh (early=\(earlyFinal != nil))") }
+        earlyFinal?.task.cancel(); earlyFinal = nil
+        let seconds = Double(engine.ring.endIndex - captureStart) / 16_000
+        let budget = min(4.0, max(1.5, seconds * 0.15))
+        return Task { [weak self] in await self?.qwenTranscript(deadline: .milliseconds(Int(budget * 1000))) }
+    }
+
+    /// Silence that ends a turn: short after a finished sentence, patient after "and / to / matlab…", never mid-word.
+    static func endpointSilence(for text: String) -> Double {
+        let last = PhraseSpotter.normalize(text).last ?? ""
+        if holdWords.contains(last) { return 1.4 }
+        if text.hasSuffix("?") { return 0.5 }
+        if text.hasSuffix(".") || text.hasSuffix("!") || text.hasSuffix("।") { return 0.6 }
+        return 0.75
+    }
+
+    /// Qwen (dictation's engine) wins; Apple's live text is the fallback. A lone word from barely any voice is noise.
+    static func chooseTranscript(apple: String, qwen: String, prefix: String, voicedMs: Int) -> String {
+        var best = qwen.isEmpty ? apple : qwen
+        if apple.isEmpty, voicedMs < 500, best.split(separator: " ").count <= 1 { best = "" }
+        let p = prefix.trimmingCharacters(in: .whitespaces)
+        if !p.isEmpty, !best.lowercased().hasPrefix(p.lowercased()) { best = [p, best].filter { !$0.isEmpty }.joined(separator: " ") }
+        return best.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Well-known mishearings of the names Omi is asked about most.
+    static func fixNames(_ text: String) -> String {
+        var t = text
+        let fixes: [(String, String)] = [
+            ("\\bcloud code\\b", "Claude Code"), ("\\bclod code\\b", "Claude Code"), ("\\bcloud chat\\b", "Claude chat"),
+            ("\\bcloud desktop\\b", "Claude desktop"), ("\\bcloud app\\b", "Claude app"),
+            ("\\bgit hub\\b", "GitHub"), ("\\bget hub\\b", "GitHub"), ("\\bgithub\\b", "GitHub"),
+            ("\\bhey,? me\\b", "Hey Omi"), ("\\bopen code\\b", "OpenCode"), ("\\bco ?decks\\b", "Codex"),
+        ]
+        for (pattern, value) in fixes {
+            t = t.replacingOccurrences(of: pattern, with: value, options: [.regularExpression, .caseInsensitive])
+        }
+        return t
+    }
+
     private func stopFeeding() {
+        earlyFinal?.task.cancel(); earlyFinal = nil
         vadTask?.cancel(); vadTask = nil
         endpointTask?.cancel(); endpointTask = nil
         feedTask?.cancel(); feedTask = nil
@@ -1219,11 +1412,12 @@ final class VoiceCoordinator {
         guard mode == .idle else { return }
         stopWakeListening()
         EarconPlayerShared.play()
-        beginListening(prefill: remainder)
+        beginListening(prefill: remainder, lookback: remainder.isEmpty ? 0.3 : 4.0)
     }
 
     func startWakeListening() {
-        guard wakeEnabled, wakeTask == nil, mode == .idle else { return }
+        guard wakeEnabled, wakeTask == nil, mode == .idle, !micClosed else { return }
+        guard listening.decide() == .listening || panel.isVisible else { return }
         // Trained detector: ~1% CPU on 80 ms frames. Voice ID still decides whether it's the owner.
         if let model = wakeModel, modelWakeTask == nil {
             model.reset()
@@ -1375,8 +1569,16 @@ enum LiveContextCapture {
 final class VoiceClock: @unchecked Sendable {
     private let lock = NSLock()
     private var last: Date?
-    func reset() { lock.lock(); last = nil; lock.unlock() }
+    private var voiced = 0
+    private var end: Int64 = 0
+    func reset() { lock.lock(); last = nil; voiced = 0; end = 0; lock.unlock() }
     func mark() { lock.lock(); last = Date(); lock.unlock() }
+    /// One voiced frame of `ms` ending at ring index `endSample`.
+    func mark(ms: Int, endSample: Int64) { lock.lock(); last = Date(); voiced += ms; end = endSample; lock.unlock() }
+    /// Milliseconds of voice heard since `reset()`.
+    func voicedMs() -> Int { lock.lock(); defer { lock.unlock() }; return voiced }
+    /// Ring index where the last voiced frame ended (0 before any voice).
+    func voiceEnd() -> Int64 { lock.lock(); defer { lock.unlock() }; return end }
     /// Seconds since the voice stopped; nil if no voice yet.
     func silenceSeconds() -> Double? { lock.lock(); defer { lock.unlock() }; return last.map { Date().timeIntervalSince($0) } }
 }

@@ -99,6 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 voice.settingsSnapshot = { prefsStore.snapshot }
+                voice.vocabulary = { [weak env] in
+                    guard let env else { return [] }
+                    let connectorNames = await env.connectors.servers().map(\.name)
+                    return await Vocabulary.build(database: env.database, connectorNames: connectorNames)
+                }
+                voice.voiceLabEnabled = { prefsStore.snapshot.voiceLabEnabled }
+                voice.listening.mode = { prefsStore.snapshot.listeningMode }
                 voice.onReport = { [weak self] said in self?.reportProblem(note: said) }
                 settingsWindow.onSettingsChanged = { [weak self, weak voice] snap in
                     voice?.applySettings(snap)
@@ -153,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if OnboardingWindowController.isComplete { proactive.start() }
                 self.proactive = proactive
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
+                voice.listenTestAudioIfRequested()
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
                 }
@@ -190,6 +198,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: menu bar
 
+    @objc private func pauseListeningHour() { pauseListening(until: Date().addingTimeInterval(3600)) }
+    @objc private func pauseListeningTomorrow() {
+        let cal = Calendar.current
+        let morning = cal.date(bySettingHour: 8, minute: 0, second: 0, of: cal.date(byAdding: .day, value: 1, to: Date()) ?? Date()) ?? Date()
+        pauseListening(until: morning)
+    }
+    @objc private func resumeListening() { pauseListening(until: nil) }
+    private func pauseListening(until: Date?) {
+        voice?.listening.pausedUntil = until
+        voice?.applyListeningPolicy()
+    }
+
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
@@ -204,6 +224,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let last = voice?.lastDictation {
                 let preview = last.count > 40 ? String(last.prefix(40)) + "…" : last
                 menu.addItem(withTitle: "Copy last dictation: \u{201C}\(preview)\u{201D}", action: #selector(copyLastDictation), keyEquivalent: "").target = self
+            }
+            if let until = voice?.listening.pausedUntil, until > Date() {
+                menu.addItem(withTitle: "Resume listening for \u{201C}Hey Omi\u{201D}", action: #selector(resumeListening), keyEquivalent: "").target = self
+            } else {
+                menu.addItem(withTitle: "Pause listening for 1 hour", action: #selector(pauseListeningHour), keyEquivalent: "").target = self
+                menu.addItem(withTitle: "Pause listening until tomorrow", action: #selector(pauseListeningTomorrow), keyEquivalent: "").target = self
             }
             menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self

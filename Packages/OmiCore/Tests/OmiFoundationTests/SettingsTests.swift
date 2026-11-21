@@ -39,7 +39,7 @@ final class TestDefaults {
         #expect(Set(keys).count == keys.count)
         #expect(keys.contains("ff.speculativeLLM"))
         #expect(keys.contains("wake.plain.sensitivity"))
-        #expect(keys.count == 56 + FeatureFlag.allCases.count)   // +omiKey, +3 per-voice options, +8 proactive
+        #expect(keys.count == 58 + FeatureFlag.allCases.count)   // +omiKey, +3 per-voice options, +8 proactive, +listening mode, +voice lab
         #expect(keys.contains("proactive.brief.minutes"))
     }
 

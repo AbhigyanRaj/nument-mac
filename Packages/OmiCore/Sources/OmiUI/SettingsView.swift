@@ -108,6 +108,8 @@ public final class SettingsModel {
     /// Live status rows per feature page (WhatsApp, Spotify, Terminal, About…).
     public var pageStatus: [String: [ConnectionRow]] = [:]
     public var cloudSpeechFallback = true
+    public var listeningMode = "Smart"
+    public var voiceLab = true
     // Status rows
     public var providers: [ConnectionRow] = []
     public var chromeProfiles: [ConnectionRow] = []
@@ -178,7 +180,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)" + proactiveKey
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.voiceLab)" + proactiveKey
     }
 
     private var proactiveKey: String {
@@ -233,6 +235,10 @@ public struct SettingsView: View {
         case .voice:
             card {
                 row("“Hey Omi”", "Wake phrase") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
+                row("Listening", "Smart: the mic (orange icon) is on only while you're at the Mac; off when locked, idle 5 min or in a call. The ⌥ key always works.") {
+                    Picker("", selection: $model.listeningMode) { ForEach(["Smart", "Always", "Key only"], id: \.self) { Text($0) } }
+                        .labelsHidden().frame(width: 130)
+                }
                 row("“Omi”", "Short wake word; may trigger by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
                 row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }
                 row("Only my voice", "Others can't wake Omi or hear personal things") {
@@ -312,6 +318,9 @@ public struct SettingsView: View {
                 row("Meeting notes", "Google Meet calls in Chrome. Audio is deleted after the call.") {
                     Picker("", selection: $model.meetingsMode) { ForEach(["Ask each time", "Always", "Never"], id: \.self) { Text($0) } }
                         .labelsHidden().frame(width: 170)
+                }
+                row("Voice lab", "Keeps your last 100 voice requests on this Mac for 7 days so recognition can be tuned to your voice") {
+                    Toggle("", isOn: $model.voiceLab).toggleStyle(.switch)
                 }
                 row("Activity timeline", "Apps, page titles and files you used, so “that site from yesterday” works") {
                     Toggle("", isOn: $model.timelineEnabled).toggleStyle(.switch)

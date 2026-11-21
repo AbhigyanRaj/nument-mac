@@ -22,6 +22,8 @@ public enum SettingsKeys {
     public static let earconVolume = "voice.earconVolume"
     public static let bargeIn = "voice.bargeIn"
     public static let wakeMic = "audio.wakeMic"
+    public static let listeningMode = "audio.listeningMode"
+    public static let voiceLabEnabled = "privacy.voiceLab"
     public static let useAirPodsMicWhileActive = "audio.useAirPodsMicWhileActive"
     public static let wakeHeyEnabled = "wake.hey.enabled"
     public static let wakePlainEnabled = "wake.plain.enabled"
@@ -82,6 +84,8 @@ public enum ReplyStyle: String, CaseIterable, Sendable, Codable { case speakAndS
 public enum GestureKey: String, CaseIterable, Sendable, Codable { case control, option, rightOption, rightCommand, fn }
 public enum HindiScript: String, CaseIterable, Sendable, Codable { case roman, devanagari, asTranscribed }
 public enum MeetingsMode: String, CaseIterable, Sendable, Codable { case ask, always, never }
+/// When the mic stays open for the wake word. Smart: only while the owner is at the Mac (not locked, idle or in a call).
+public enum ListeningMode: String, CaseIterable, Sendable, Codable { case always, smart, keyOnly }
 public enum RemindersBackend: String, CaseIterable, Sendable, Codable { case googleCalendar, appleReminders }
 
 // MARK: - Setting values
@@ -206,6 +210,7 @@ extension ReplyStyle: SettingValueConvertible {}
 extension GestureKey: SettingValueConvertible {}
 extension HindiScript: SettingValueConvertible {}
 extension MeetingsMode: SettingValueConvertible {}
+extension ListeningMode: SettingValueConvertible {}
 extension RemindersBackend: SettingValueConvertible {}
 
 // MARK: - Snapshot
@@ -235,6 +240,9 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var bargeIn = true
     /// `builtIn`, `default`, or a device UID.
     public var wakeMic = "builtIn"
+    public var listeningMode = ListeningMode.smart
+    /// Keep the last 100 voice requests on this Mac for 7 days to measure accuracy (owner opt-in).
+    public var voiceLabEnabled = true
     public var useAirPodsMicWhileActive = true
     public var wakeHeyEnabled = true
     public var wakePlainEnabled = true
@@ -348,6 +356,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.voiceSupertonicSteps, \.voiceSupertonicSteps),
             field(K.earconVolume, \.earconVolume),
             field(K.bargeIn, \.bargeIn),
+            field(K.listeningMode, \.listeningMode),
+            field(K.voiceLabEnabled, \.voiceLabEnabled),
             field(K.wakeMic, \.wakeMic),
             field(K.useAirPodsMicWhileActive, \.useAirPodsMicWhileActive),
             field(K.wakeHeyEnabled, \.wakeHeyEnabled),

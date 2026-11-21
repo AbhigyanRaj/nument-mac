@@ -21,6 +21,7 @@ final class SettingsWindowController {
     var onReport: () -> Void = {}
     var onReteachVoice: () -> Void = {}
     private static let meetingNames: [(MeetingsMode, String)] = [(.ask, "Ask each time"), (.always, "Always"), (.never, "Never")]
+    private static let listeningNames: [(ListeningMode, String)] = [(.smart, "Smart"), (.always, "Always"), (.keyOnly, "Key only")]
 
     static let keyNames: [(GestureKey, String)] = [(.option, "Option"), (.rightOption, "Right Option"), (.control, "Control"), (.rightCommand, "Right Command"), (.fn, "fn")]
 
@@ -129,6 +130,8 @@ final class SettingsWindowController {
         model.fasterSingleTap = s.fasterSingleTap
         model.localOnly = s.privacyLocalOnly
         model.cloudSpeechFallback = s.asrCloudFallback
+        model.listeningMode = Self.listeningNames.first { $0.0 == s.listeningMode }?.1 ?? "Smart"
+        model.voiceLab = s.voiceLabEnabled
         loadProactive(s)
     }
 
@@ -288,6 +291,9 @@ final class SettingsWindowController {
             s.fasterSingleTap = m.fasterSingleTap
             s.privacyLocalOnly = m.localOnly
             s.asrCloudFallback = m.cloudSpeechFallback
+            s.listeningMode = Self.listeningNames.first { $0.1 == m.listeningMode }?.0 ?? .smart
+            if s.voiceLabEnabled && !m.voiceLab { VoiceLab.deleteAll() }
+            s.voiceLabEnabled = m.voiceLab
             Self.saveProactive(m, into: &s)
         }
         let snap = store.snapshot
