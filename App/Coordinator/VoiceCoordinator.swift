@@ -315,6 +315,17 @@ final class VoiceCoordinator {
         replyWords.formUnion(PhraseSpotter.normalize(t))
         replyWords.formUnion(PhraseSpotter.normalize(speechText.normalize(t, language: language)))
     }
+    /// Drops up to 6 leading words that were Omi's own (the capture started inside Omi's last syllables).
+    func trimLeadingEcho(_ text: String) -> String {
+        var words = text.split(separator: " ").map(String.init)
+        var dropped = 0
+        while let first = words.first, dropped < 6,
+              let norm = PhraseSpotter.normalize(first).first, replyWords.contains(norm) {
+            words.removeFirst(); dropped += 1
+        }
+        return words.joined(separator: " ")
+    }
+
     /// Words in a transcript that are not Omi's own voice.
     func novelWords(_ text: String) -> [String] {
         PhraseSpotter.normalize(text).filter { !replyWords.contains($0) }
@@ -337,6 +348,8 @@ final class VoiceCoordinator {
     /// Text already sent ahead to the AI during the owner's last pause (speculative start).
     private var speculatedText = ""
     private var lastSpeculationAt = Date.distantPast
+    /// This turn started by talking over Omi: its first words may be the tail of Omi's own voice.
+    private var echoTrimPending = false
     /// Called when the owner starts talking to Omi (proactive engine uses it as "first activity").
     var onActivity: (() -> Void)?
     private var activeAudio = false
@@ -383,8 +396,10 @@ final class VoiceCoordinator {
                     return (model.probability(buf), r)
                 }
                 if watcher.process(BargeInFrame(probability: p, micLevel: rms, playbackLevel: meter?.level() ?? 0, durationMs: 80)) != nil {
-                    await MainActor.run { self?.duckForBargeIn() }
-                    watcher.begin()
+                    // The owner started talking (a voice louder than Omi's own echo for a moment): stop at once and
+                    // listen, keeping the audio from just before so the first words aren't lost. No "stop" needed.
+                    await MainActor.run { self?.interruptByVoice() }
+                    return
                 }
             }
         }
@@ -550,20 +565,29 @@ final class VoiceCoordinator {
     /// Laptop/external speakers: the echo-cancelled mic is transcribed while Omi talks; two or more words that
     /// aren't in Omi's own reply mean the owner is talking over it.
 
+    /// Voice detected over Omi's speech: interrupt and listen, starting the capture 0.8 s back (the detector needs
+    /// ~0.3 s of voice before it fires).
+    private func interruptByVoice() {
+        guard isSpeaking else { return }
+        if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("BARGE voice -> listen"); fflush(stdout) }
+        Log.event(.audio, "barge_in_voice")
+        interruptAndListen(prefill: "", lookback: 0.8)
+        echoTrimPending = true
+    }
+
     /// The owner talked over Omi: stop the voice (and an unfinished turn) and listen.
-    private func interruptAndListen(prefill: String) {
+    private func interruptAndListen(prefill: String, lookback: Double = 0.3) {
         guard isSpeaking || mode == .thinking else { return }
         stopDuplex()
         stopSpeaking()
-        if mode == .thinking {
-            turnTask?.cancel()
-            Task { await runtime?.cancel() }
-            mode = .idle
-        }
+        // Cancel the whole reply, not only its voice: a reply still streaming would otherwise speak again and,
+        // when it ends, reset the new listening turn to idle.
+        if let t = turnTask { t.cancel(); turnTask = nil; Task { await runtime?.cancel() } }
+        if mode == .thinking { mode = .idle }
         if mode == .listening { return }
         inFollowUp = false
         panel.model.followUp = false
-        beginListening(prefill: prefill)
+        beginListening(prefill: prefill, lookback: lookback)
     }
 
     enum OwnerVerdict { case proceed, ignore }
@@ -648,6 +672,7 @@ final class VoiceCoordinator {
     /// `lookback`: seconds of audio before now that belong to this turn (the wake phrase and words said with it).
     func beginListening(prefill: String, lookback: Double = 0.3) {
         guard mode == .idle else { return }
+        echoTrimPending = false
         refreshVocabulary()
         onActivity?()
         speculatedText = ""
@@ -672,7 +697,9 @@ final class VoiceCoordinator {
         if p.isFinal { finalText = [finalText, p.text].filter { !$0.isEmpty }.joined(separator: " "); interimText = "" }
         else { interimText = p.text }
         lastPartialAt = Date()
-        lastWordsAt = Date()
+        // Words only count as "still talking" when the owner's own voice was just heard (background talk that
+        // Apple also transcribes must not keep a turn open).
+        if let quiet = voiceClock.silenceSeconds(), quiet < 1.0 { lastWordsAt = Date() }
         if inFollowUp, !dictation, !novelWords(finalText + " " + interimText).isEmpty {
             panel.model.followUp = false   // they started talking: switch to the live words view
         }
@@ -738,6 +765,7 @@ final class VoiceCoordinator {
             let q = await qwenFinal?.value
             let qwenText = q.map { DictationCleanup.clean($0.text, codeMode: false) } ?? ""
             var said = self.finalWords(apple: apple, qwen: qwenText, voicedMs: voicedMs, stripWake: false)
+            if self.echoTrimPending { said = self.trimLeadingEcho(said); self.echoTrimPending = false }
             let finalMs = Int(Date().timeIntervalSince(endedAt) * 1000)
             if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("HEARD final_ms=\(finalMs)\n  apple: \(apple)\n  qwen:  \(qwenText)\n  final: \(said)"); fflush(stdout) }
             Log.event(.perf, "turn_transcript", ["final_ms": .int(Int64(finalMs)), "qwen": .bool(!qwenText.isEmpty), "apple_empty": .bool(apple.isEmpty)])
@@ -906,6 +934,18 @@ final class VoiceCoordinator {
     }
 
     func injectTestAudioIfRequested() {
+        // OMI_BARGE_AUDIO: real-time feed (mic replaced by silence) and the clip spoken 1.5 s after Omi starts talking.
+        if let path = ProcessInfo.processInfo.environment["OMI_BARGE_AUDIO"],
+           let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
+            let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+            TestAudioFeed.shared.arm()
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(1_500))
+                print("BARGE inject \(samples.count) samples"); fflush(stdout)
+                TestAudioFeed.shared.enqueue(samples)
+            }
+            return
+        }
         guard let path = ProcessInfo.processInfo.environment["OMI_INJECT_AUDIO"],
               let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
         let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
@@ -1081,9 +1121,9 @@ final class VoiceCoordinator {
                 }
                 self.panel.reposition()
             }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }   // interrupted: the new turn owns the state now
             self.mode = .idle
-            if source == .voice, !Task.isCancelled { self.followUpAfterReply() } else { self.scheduleAutoClose() }
+            if source == .voice { self.followUpAfterReply() } else { self.scheduleAutoClose() }
         }
     }
 

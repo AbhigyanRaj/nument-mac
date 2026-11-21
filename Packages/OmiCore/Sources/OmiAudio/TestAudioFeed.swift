@@ -6,6 +6,7 @@ import Foundation
 public final class TestAudioFeed: @unchecked Sendable {
     public static let shared = TestAudioFeed()
     public static let enabled = ProcessInfo.processInfo.environment["OMI_LISTEN_AUDIO"] != nil
+        || ProcessInfo.processInfo.environment["OMI_BARGE_AUDIO"] != nil
 
     private let lock = NSLock()
     private var queue: [Float] = []
