@@ -106,9 +106,9 @@ public struct InkButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(tint == nil ? OmiPalette.current.primaryText : .white)
                 .padding(.horizontal, 14).frame(minHeight: 28)
-                .background((tint ?? Color.accentColor).gradient, in: Capsule())
+                .background(tint ?? OmiPalette.current.primaryFill, in: Capsule())
                 .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

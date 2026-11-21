@@ -137,25 +137,38 @@ public struct SettingsView: View {
             List(selection: Binding(get: { model.page }, set: { if let p = $0 { model.page = p } })) {
                 ForEach(groups, id: \.0) { group, pages in
                     Section(group) {
-                        ForEach(pages) { p in Label(p.rawValue, systemImage: p.symbol).tag(p) }
+                        ForEach(pages) { p in
+                            Label { Text(p.rawValue) } icon: { SymbolTile(p.symbol, color: OmiColor.gray, size: 20) }
+                                .tag(p)
+                        }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 232)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 210, ideal: 228)
         } detail: {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(model.page.rawValue).font(OmiTheme.title(30)).tracking(-0.6).foregroundStyle(OmiTheme.tx)
-                    Text(subtitle).font(OmiTheme.body(15)).foregroundStyle(OmiTheme.tx3).padding(.bottom, 6)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        SymbolTile(model.page.symbol, color: OmiColor.gray, size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.page.rawValue).font(.system(size: 20, weight: .bold)).foregroundStyle(OmiColor.primary)
+                            Text(subtitle).font(.system(size: 12.5)).foregroundStyle(OmiColor.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.bottom, 6)
                     page
                 }
-                .padding(.horizontal, 36).padding(.vertical, 28)
-                .frame(maxWidth: 760, alignment: .leading)
+                .controlSize(.small)
+                .padding(.horizontal, 28).padding(.vertical, 24)
+                .frame(maxWidth: 700, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .background(OmiTheme.bg)
+            .scrollContentBackground(.hidden)
         }
         .onChange(of: snapshotKey) { model.onChange(model) }
-        .tint(OmiTheme.accent)
+        
         .sheet(isPresented: Binding(get: { model.extras.addingProvider }, set: { model.extras.addingProvider = $0 })) { AddProviderSheet(x: model.extras) }
         .frame(minWidth: 900, minHeight: 620)
     }
@@ -255,7 +268,7 @@ public struct SettingsView: View {
                 row("Interrupt by talking", "Omi stops when you start speaking") { Toggle("", isOn: $model.bargeIn).toggleStyle(.switch) }
                 row("Sound volume", nil) { Slider(value: $model.earconVolume, in: 0...1).frame(width: 200) }
             }
-            Text("How Omi sounds").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            groupHeader("How Omi sounds")
             card {
                 row("English voice", "Used when you talk in English") {
                     voicePicker($model.voiceEnglish, model.englishVoices, hinglish: false)
@@ -303,7 +316,7 @@ public struct SettingsView: View {
                     Toggle("", isOn: $model.memoryReview).toggleStyle(.switch)
                 }
             }
-            Text("Quiet hours").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            groupHeader("Quiet hours")
             card {
                 row("Quiet hours", "No brief or nudges. Reminders you asked for still come.") {
                     Toggle("", isOn: $model.quietHours).toggleStyle(.switch)
@@ -314,7 +327,7 @@ public struct SettingsView: View {
                 }
             }
             Text("Never during calls or dictation. Reminders and watches: say “remind me at 6 to call Maa” or “tell me when Rahul replies”.")
-                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+                .font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary).fixedSize(horizontal: false, vertical: true)
         case .providers:
             statusCard(model.providers, empty: "No providers yet. Add the ET gateway or any OpenAI/Gemini-compatible URL.")
             HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }
@@ -341,12 +354,12 @@ public struct SettingsView: View {
                 }
             }
             Text("Stays on this Mac: your voice, memory, timeline, clipboard and voice print. Sent to your AI provider: the text of a request, with names masked.")
-                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+                .font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary).fixedSize(horizontal: false, vertical: true)
             statusCard(model.permissions, empty: "")
         case .chrome:
             ChromeProfilesList(model: model.chrome)
             Text("Do it once in each profile you want Omi to use. No Web Store needed.")
-                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                .font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
             examplesCard(["Summarize this page", "Switch to my Gmail tab", "Play lo-fi on YouTube", "Open my college mail in the iiitd profile"])
         case .memory: MemoryPage(x: model.extras)
         case .history: HistoryPage(x: model.extras)
@@ -359,7 +372,7 @@ public struct SettingsView: View {
         case .whatsapp:
             statusCard(model.pageStatus["whatsapp"] ?? [], empty: "")
             examplesCard(["Any unread on WhatsApp?", "Read Maa's last messages", "Message Rahul: running 10 min late", "Call Papa on WhatsApp"])
-            Text("Omi reads the WhatsApp app on your Mac and always asks before sending or calling.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text("Omi reads the WhatsApp app on your Mac and always asks before sending or calling.").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
         case .spotify:
             statusCard(model.pageStatus["spotify"] ?? [], empty: "")
             examplesCard(["Play lo-fi", "Next song", "What's playing?", "Pause the music"])
@@ -372,7 +385,7 @@ public struct SettingsView: View {
                 }
             }
             examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
-            Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
         case .skills:
             examplesCard(["What's my battery at?", "Set volume to 30", "Open Slack", "Find the PDF I downloaded yesterday", "Clean up my Downloads"], title: "Your Mac")
             examplesCard(["Remember that my sister's birthday is 12 March", "What did I promise Rahul?", "Make a note: call the bank"], title: "Memory and notes")
@@ -387,7 +400,7 @@ public struct SettingsView: View {
                 Button("Open reports folder") { model.onAction("reports.open") }.buttonStyle(SoftButtonStyle())
                 Spacer()
             }
-            Text("Open source under the MIT licence. Voices: Phonon (Apache-2.0), Kokoro (Apache-2.0), Pocket TTS by Kyutai (CC-BY-4.0), Supertonic by Supertone (OpenRAIL-M). Speech: Qwen3-ASR (Apache-2.0).").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text("Open source under the MIT licence. Voices: Phonon (Apache-2.0), Kokoro (Apache-2.0), Pocket TTS by Kyutai (CC-BY-4.0), Supertonic by Supertone (OpenRAIL-M). Speech: Qwen3-ASR (Apache-2.0).").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
         default:
             statusCard(model.pageStatus[model.page.rawValue] ?? [], empty: "Nothing to set here yet.")
         }
@@ -395,51 +408,62 @@ public struct SettingsView: View {
 
     private func examplesCard(_ items: [String], title: String = "Try saying") -> some View {
         card {
-            Text(title).font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12).padding(.bottom, 4)
+            Text(title).font(OmiType.label(13)).foregroundStyle(OmiColor.secondary).padding(.top, 12).padding(.bottom, 4)
             ForEach(items, id: \.self) { t in
-                Text("“\(t)”").font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx).padding(.vertical, 5)
+                Text("“\(t)”").font(OmiType.body(14.5)).foregroundStyle(OmiColor.primary).padding(.vertical, 5)
             }
             Spacer().frame(height: 8)
         }
     }
 
+    /// A grouped inset section (System Settings style). The last row's divider is clipped away.
     func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(.horizontal, 20).padding(.vertical, 4)
-            .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: OmiTheme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
+            .padding(.horizontal, 14)
+            .padding(.bottom, -1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .background(OmiColor.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
     }
 
     func row<C: View>(_ title: String, _ detail: String?, @ViewBuilder control: () -> C) -> some View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)
-                if let detail { Text(detail).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                Text(title).font(.system(size: 13)).foregroundStyle(OmiColor.primary)
+                if let detail {
+                    Text(detail).font(.system(size: 11.5)).foregroundStyle(OmiColor.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer()
+            Spacer(minLength: 12)
             control()
         }
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Rectangle().fill(OmiColor.separator.opacity(0.7)).frame(height: 0.5) }
+    }
+
+    /// Header above a group.
+    func groupHeader(_ title: String) -> some View {
+        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(OmiColor.primary).padding(.top, 10).padding(.leading, 2)
     }
 
     @ViewBuilder private func statusCard(_ rows: [ConnectionRow], empty: String) -> some View {
         if rows.isEmpty {
-            if !empty.isEmpty { card { Text(empty).font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14) } }
+            if !empty.isEmpty { card { Text(empty).font(OmiType.body()).foregroundStyle(OmiColor.secondary).padding(.vertical, 14) } }
         } else {
             card {
                 ForEach(rows) { r in
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(r.title).font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                            Text(r.detail).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                            Text(r.title).font(OmiType.body(15).weight(.medium)).foregroundStyle(OmiColor.primary)
+                            Text(r.detail).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
                         }
                         Spacer()
                         Badge(r.status, tone: r.ok ? .green : .gray)
-                        if let l = r.latency { Text(l).font(OmiTheme.code).foregroundStyle(OmiTheme.tx3).frame(width: 64, alignment: .trailing) }
+                        if let l = r.latency { Text(l).font(OmiType.code).foregroundStyle(OmiColor.secondary).frame(width: 64, alignment: .trailing) }
                     }
-                    .padding(.vertical, 12)
-                    .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+                    .padding(.vertical, 10)
+                    .overlay(alignment: .bottom) { Rectangle().fill(OmiColor.separator.opacity(0.7)).frame(height: 0.5) }
                 }
             }
         }

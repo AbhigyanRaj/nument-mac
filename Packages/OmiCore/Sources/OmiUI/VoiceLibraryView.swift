@@ -38,7 +38,7 @@ extension SettingsView {
     /// Settings → Voice: the downloadable voices, then options for the voice in use.
     @ViewBuilder var voiceLibrarySection: some View {
         if !model.voiceLibrary.isEmpty {
-            Text("Voice library").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            groupHeader("Voice library")
             card {
                 ForEach(model.voiceLibrary) { r in libraryRow(r) }
             }
@@ -72,28 +72,28 @@ extension SettingsView {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(r.name).font(OmiTheme.body(14.5).weight(.medium)).foregroundStyle(OmiTheme.tx)
+                    Text(r.name).font(OmiType.body(14.5).weight(.medium)).foregroundStyle(OmiColor.primary)
                     if let badge = r.badge { Badge(badge, tone: .indigo) }
                     if r.isActive { Badge("In use", tone: .green) }
                     Text([r.model, r.size, r.licence].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(OmiTheme.meta(12)).foregroundStyle(OmiTheme.tx4).lineLimit(1)
+                        .font(OmiType.meta(12)).foregroundStyle(OmiColor.tertiary).lineLimit(1)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Label(r.pros, systemImage: "plus").labelStyle(TightLabel()).foregroundStyle(OmiTheme.tx3)
-                    Label(r.cons, systemImage: "minus").labelStyle(TightLabel()).foregroundStyle(OmiTheme.tx4)
+                    Label(r.pros, systemImage: "plus").labelStyle(TightLabel()).foregroundStyle(OmiColor.secondary)
+                    Label(r.cons, systemImage: "minus").labelStyle(TightLabel()).foregroundStyle(OmiColor.tertiary)
                 }
-                .font(OmiTheme.meta(12.5)).lineLimit(1)
+                .font(OmiType.meta(12.5)).lineLimit(1)
                 if case .failed(let message) = r.state {
-                    Text(message).font(OmiTheme.meta(12.5)).foregroundStyle(OmiTheme.danger)
+                    Text(message).font(OmiType.meta(12.5)).foregroundStyle(OmiColor.red)
                 } else if let credit = r.attribution, r.canSpeak {
-                    Text(credit).font(OmiTheme.meta(11.5)).foregroundStyle(OmiTheme.tx4)
+                    Text(credit).font(OmiType.meta(11.5)).foregroundStyle(OmiColor.tertiary)
                 }
             }
             Spacer(minLength: 8)
             libraryControls(r)
         }
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Rectangle().fill(OmiColor.separator.opacity(0.7)).frame(height: 0.5) }
     }
 
     @ViewBuilder private func libraryControls(_ r: VoiceLibraryRow) -> some View {
@@ -103,8 +103,8 @@ extension SettingsView {
                 Button { model.onVoiceLibrary("download", r.id) } label: { Label("Download", systemImage: "arrow.down.circle") }
                     .buttonStyle(SoftButtonStyle())
             case .downloading(let p):
-                ProgressView(value: p).progressViewStyle(.linear).tint(OmiTheme.accent).frame(width: 90)
-                Text("\(Int(p * 100))%").font(OmiTheme.meta(12)).foregroundStyle(OmiTheme.tx3).monospacedDigit().frame(width: 34, alignment: .trailing)
+                ProgressView(value: p).progressViewStyle(.linear).frame(width: 90)
+                Text("\(Int(p * 100))%").font(OmiType.meta(12)).foregroundStyle(OmiColor.secondary).monospacedDigit().frame(width: 34, alignment: .trailing)
                 Button { model.onVoiceLibrary("cancel", r.id) } label: { Image(systemName: "xmark") }
                     .buttonStyle(SoftButtonStyle()).help("Stop download")
             case .failed:

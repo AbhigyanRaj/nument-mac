@@ -97,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if demo == "tour-onboarding" {
                 onboarding.startDemo()
+                if let raw = ProcessInfo.processInfo.environment["OMI_ONBOARDING_STEP"].flatMap(Int.init),
+                   let step = OnboardingModel.Step(rawValue: raw) { onboarding.model.step = step }
             } else {
                 let tour = DemoTour(panel: panel)
                 demoTour = tour
@@ -611,7 +613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureOnboarding()
         onboarding.model.enrolled = [false, false, false]
         enrollClips = [[], [], []]
-        onboarding.model.step = .voiceID
+        onboarding.model.step = .voice
         onboarding.show()
     }
 

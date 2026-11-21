@@ -3,7 +3,7 @@ import SwiftUI
 /// First-run onboarding (implementation.md Step 29.1). Permission checks/requests are injected by the app.
 @MainActor @Observable
 public final class OnboardingModel {
-    public enum Step: Int, CaseIterable, Sendable { case welcome, aboutYou, microphone, keyboard, voice, voiceID, chrome, tryIt, done }
+    public enum Step: Int, CaseIterable, Sendable { case welcome, permissions, voice, chrome, tryIt, done }
     public var step: Step = .welcome
     public var micAllowed = false
     public var inputMonitoringAllowed = false
@@ -43,244 +43,371 @@ public final class OnboardingModel {
     public var finish: (String) -> Void = { _ in }
     public init() {}
 
+    /// Microphone, Accessibility and Input Monitoring are needed; Screen Recording is optional.
+    public var requiredPermissionsGranted: Bool { micAllowed && accessibilityAllowed && inputMonitoringAllowed }
+    /// Closes the window without finishing (Esc / ⌘W).
+    public var close: () -> Void = {}
+
     public func next() { if let n = Step(rawValue: step.rawValue + 1) { step = n } }
     public func back() { if let p = Step(rawValue: step.rawValue - 1) { step = p } }
 }
 
+/// Setup: one glass surface (the window itself), six quiet steps. Each step: a large symbol, a title, one
+/// sentence, at most one interactive element, and one primary button at the bottom.
 public struct OnboardingView: View {
     @Bindable var model: OnboardingModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @State private var forward = true
     public init(model: OnboardingModel) { self.model = model }
 
+    public static let size = CGSize(width: 620, height: 520)
+    static let radius: CGFloat = 30
+
     public var body: some View {
-        HStack(spacing: 0) {
-            art.frame(width: 430)
-            VStack(alignment: .leading, spacing: 0) {
-                dots.padding(.bottom, 28)
-                Spacer(minLength: 0)
-                content
-                Spacer(minLength: 0)
-            }
-            .padding(48)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(OmiTheme.card)
-        }
-        .frame(minWidth: 900, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
-        .ignoresSafeArea()
-        .tint(OmiTheme.accent)
-        .animation(OmiTheme.morphAnimation, value: model.step)
-    }
-
-    private var art: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Spacer()
-            OmiMark(height: 34)
-            Text(headline).font(OmiTheme.title(50)).tracking(-1.2).foregroundStyle(OmiTheme.tx)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(44)
-        .frame(width: 430, alignment: .bottomLeading)
-        .frame(maxHeight: .infinity, alignment: .bottomLeading)
-        .background {
+        VStack(spacing: 0) {
+            topBar
             ZStack {
-                OmiTheme.bg
-                Glow(mode: model.step == .tryIt ? .live : .calm, level: 0.5)
-                    .frame(width: 620, height: 620).offset(x: 40, y: -140)
-                    .opacity(model.step == .tryIt ? 1 : 2.2)
+                page
+                    .id(model.step)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: forward ? 40 : -40)),
+                        removal: .opacity.combined(with: .offset(x: forward ? -40 : 40))))
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .clipped()
+        .frame(width: Self.size.width, height: Self.size.height)
+        .omiGlass(in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+        .omiPaletteText()
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.86), value: model.step)
     }
 
-    private var headline: String {
-        switch model.step {
-        case .welcome: "Your Mac,\nby voice."
-        case .aboutYou: "First,\nhello."
-        case .microphone: "So Omi\ncan hear you."
-        case .keyboard: "Two quick\nswitches."
-        case .voice: "Pick\na voice."
-        case .voiceID: "Teach Omi\nyour voice."
-        case .chrome: "Omi in\nChrome."
-        case .tryIt: "Say it.\nOmi does it."
-        case .done: "You're\nall set."
-        }
+    private func go(_ forward: Bool) {
+        self.forward = forward
+        forward ? model.next() : model.back()
     }
 
-    private var dots: some View {
-        HStack(spacing: 6) {
+    // MARK: chrome
+
+    private var topBar: some View {
+        ZStack {
+            HStack {
+                if model.step != .welcome {
+                    Button { go(false) } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+                            .frame(width: 30, height: 30).contentShape(Circle())
+                    }
+                    .buttonStyle(HoverCircleStyle()).accessibilityLabel("Back")
+                    .transition(.opacity)
+                }
+                Spacer()
+            }
+            progress
+        }
+        .padding(.horizontal, 16).padding(.top, 14)
+        .frame(height: 48)
+    }
+
+    private var progress: some View {
+        HStack(spacing: 4) {
             ForEach(OnboardingModel.Step.allCases, id: \.self) { s in
-                Capsule().fill(s.rawValue <= model.step.rawValue ? OmiTheme.tx : OmiTheme.line2).frame(width: 22, height: 4)
+                Capsule()
+                    .fill(s.rawValue <= model.step.rawValue ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary))
+                    .frame(width: 18, height: 3)
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel("Step \(model.step.rawValue + 1) of \(OnboardingModel.Step.allCases.count)")
     }
 
-    @ViewBuilder private var content: some View {
+    // MARK: steps
+
+    @ViewBuilder private var page: some View {
         switch model.step {
         case .welcome:
-            VStack(alignment: .leading, spacing: 18) {
-                lead("Say what you want done. Omi does it, right here on your Mac.")
-                promise("Runs on your Mac", "Your voice is processed on this Mac and never saved.")
-                promise("Asks before anything risky", "Sending, deleting and paying always wait for your OK.")
-                promise("Remembers you", "People, plans and preferences, stored only on this Mac.")
-                Button("Get started") { model.next() }.buttonStyle(InkButtonStyle()).padding(.top, 8)
+            step("waveform", "Hi, I'm Omi", "Your Mac, by voice. What should I call you?") {
+                VStack(spacing: 6) {
+                    TextField("Your name", text: $model.name)
+                        .textFieldStyle(.plain).font(.system(size: 18)).multilineTextAlignment(.center)
+                        .frame(width: 240)
+                        .onSubmit { if hasName { go(true) } }
+                    Rectangle().fill(.quaternary).frame(width: 240, height: 1)
+                }
+            } bottom: {
+                primary("Continue", enabled: hasName) { go(true) }
             }
-        case .microphone:
-            VStack(alignment: .leading, spacing: 16) {
-                lead("Omi listens only when you call it, “Hey Omi”, “Omi”, or a tap on Option.")
-                permission("Microphone", "To hear you. Audio stays on this Mac.", allowed: model.micAllowed, action: "Allow", model.requestMic)
-                nav(canContinue: model.micAllowed)
-            }
-        case .keyboard:
-            VStack(alignment: .leading, spacing: 16) {
-                lead("These let Omi notice your Option and Control taps and type for you. Omi turns on by itself as soon as you flip them.")
-                permission("Input Monitoring", "To notice when you tap Option or Control.", allowed: model.inputMonitoringAllowed, action: "Open Settings", model.requestInputMonitoring)
-                permission("Accessibility", "To type your dictation and press buttons in apps.", allowed: model.accessibilityAllowed, action: "Open Settings", model.openAccessibility)
-                permission("Screen Recording", "So Omi can see and work in any app for you (optional).", allowed: model.screenAllowed, action: "Allow", model.requestScreen)
-                Text("Mail and Calendar are asked later, only when you first use them.")
-                    .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
-                nav(canContinue: model.inputMonitoringAllowed && model.accessibilityAllowed)
+        case .permissions:
+            step("lock.shield", "A few permissions", "Omi asks once. Everything stays on this Mac.") {
+                VStack(spacing: 11) {
+                    permissionRow("mic", "Microphone", "To hear you", granted: model.micAllowed, run: model.requestMic)
+                    permissionRow("accessibility", "Accessibility", "To type and click", granted: model.accessibilityAllowed,
+                                  run: model.openAccessibility)
+                    permissionRow("keyboard", "Input Monitoring", "To notice your keys", granted: model.inputMonitoringAllowed,
+                                  run: model.requestInputMonitoring)
+                    permissionRow("rectangle.dashed", "Screen Recording", "Optional, to see apps", granted: model.screenAllowed,
+                                  run: model.requestScreen)
+                }
+                .frame(width: 400)
+            } bottom: {
+                primary("Continue", enabled: model.requiredPermissionsGranted) { go(true) }
             }
         case .voice:
-            VStack(alignment: .leading, spacing: 12) {
-                lead("How should Omi sound? You can change it any time in Settings.")
-                ForEach(model.voices) { v in
-                    HStack(spacing: 12) {
-                        Image(systemName: model.chosenVoice == v.id ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(model.chosenVoice == v.id ? OmiTheme.accent : OmiTheme.tx4).font(.system(size: 17))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(v.name).font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                            Text(v.detail).font(OmiTheme.body(13)).foregroundStyle(OmiTheme.tx3)
-                        }
-                        Spacer()
-                        Button { model.previewVoice(v.id) } label: { Image(systemName: "play.fill") }.buttonStyle(SoftButtonStyle())
+            step("person.wave.2", "Your voice", "Pick how Omi sounds, then teach it how you sound.") {
+                VStack(spacing: 22) {
+                    HStack(spacing: 8) {
+                        ForEach(model.voices) { v in voiceChip(v) }
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(OmiTheme.bg, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(model.chosenVoice == v.id ? OmiTheme.accentLine : OmiTheme.line))
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.chosenVoice = v.id; model.chooseVoice(v.id); model.previewVoice(v.id) }
+                    teachLine
                 }
-                nav(canContinue: true)
-            }
-        case .voiceID:
-            VStack(alignment: .leading, spacing: 12) {
-                lead("Say these three lines so only you can wake Omi. It also tunes “Omi” to how you say it.")
-                ForEach(0..<3, id: \.self) { i in
-                    HStack(spacing: 12) {
-                        Image(systemName: model.enrolled[i] ? "checkmark.circle.fill" : (model.recordingIndex == i ? "waveform.circle.fill" : "mic.circle"))
-                            .foregroundStyle(model.enrolled[i] || model.recordingIndex == i ? OmiTheme.accent : OmiTheme.tx4).font(.system(size: 20))
-                        Text("“\(OnboardingModel.enrollPhrases[i])”").font(OmiTheme.body(15)).foregroundStyle(OmiTheme.tx)
-                        Spacer()
-                        if !model.enrolled[i] {
-                            Button(model.recordingIndex == i ? "Listening…" : "Record") { model.recordPhrase(i) }
-                                .buttonStyle(InkButtonStyle()).disabled(model.recordingIndex != nil || !model.enrollAvailable)
-                        }
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(OmiTheme.bg, in: RoundedRectangle(cornerRadius: 14))
-                }
-                if !model.enrollMessage.isEmpty {
-                    Text(model.enrollMessage).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
-                }
-                nav(canContinue: true, label: model.enrolled.allSatisfy { $0 } ? "Continue" : "Skip for now")
+            } bottom: {
+                let taught = model.enrolled.allSatisfy { $0 }
+                if !taught { skipBalance }
+                primary("Continue") { go(true) }
+                if !taught { skip { go(true) } }
             }
         case .chrome:
-            VStack(alignment: .leading, spacing: 14) {
-                lead("Optional: let Omi read pages, switch tabs and play YouTube in Chrome.")
-                if model.chrome.chromeInstalled, !model.chrome.profiles.isEmpty {
-                    ChromeProfilesList(model: model.chrome, compact: true)
-                    Text("Click Set up for each profile you use.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
-                } else {
-                    stepRow(1, "Open Chrome's extensions page and switch on Developer mode.") {
-                        Button("Open in Chrome", action: model.openChromeExtensions).buttonStyle(SoftButtonStyle())
-                    }
-                    stepRow(2, "Click “Load unpacked” and pick the Omi extension folder.") {
-                        Button("Show folder", action: model.revealExtension).buttonStyle(SoftButtonStyle())
-                    }
-                    stepRow(3, "Do it once in each Chrome profile you use.") { EmptyView() }
-                    if model.chromeConnected { Badge("Chrome connected", tone: .green) }
-                }
-                nav(canContinue: true, label: model.chromeConnected || model.chrome.anyConnected ? "Continue" : "Skip for now")
+            step("globe", "Omi in Chrome", "Optional. Read pages, switch tabs, play YouTube.") {
+                chromeRows.frame(width: 420)
+            } bottom: {
+                let connected = model.chromeConnected || model.chrome.anyConnected
+                if !connected { skipBalance }
+                primary("Continue") { go(true) }
+                if !connected { skip { go(true) } }
             }
         case .tryIt:
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) { Text("Tap").font(OmiTheme.title(28)); KeyCap("option"); Text("and say").font(OmiTheme.title(28)) }
-                Text("“what's the time?”").font(OmiTheme.title(34)).tracking(-0.6)
-                lead("Then just keep talking, Omi listens for a follow-up. Tap Control to dictate into any app, and tap it again to insert.")
-                nav(canContinue: true, label: model.triedIt ? "Continue" : "Skip for now")
-            }
-        case .aboutYou:
-            VStack(alignment: .leading, spacing: 16) {
-                lead("What should Omi call you?")
-                TextField("Your name", text: $model.name).textFieldStyle(.plain).font(OmiTheme.body(16))
-                    .padding(.horizontal, 16).frame(height: 44).background(OmiTheme.soft, in: Capsule())
-                Text("You can tell Omi more any time: “remember that…”").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
-                nav(canContinue: !model.name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        case .done:
-            VStack(alignment: .leading, spacing: 12) {
-                tip("“Hey Omi” or tap Option", "Ask anything, then keep talking. Say “stop” or tap Option to interrupt; “thanks” or Esc when done.")
-                tip("Tap Control", "Dictate into any app; tap again to insert. Double-tap to paste your last dictation.")
-                tip("“That was wrong”", "Saves a report so it gets fixed.")
-                tip("Settings", "Voices, speed, memory and privacy. Right-click the menu-bar icon.")
-                Toggle(isOn: $model.sendErrorReports) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Send error reports").font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                        Text("When a task fails or gets stuck: timings and error codes, names masked. Never audio or messages.")
-                            .font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+            step("sparkles", "Try it", "Say \u{201C}Hey Omi\u{201D}, or tap a key.") {
+                HStack(spacing: 28) {
+                    keycap("\u{2325}", "Talk")
+                    keycap("\u{2303}", "Dictate")
+                }
+                .overlay(alignment: .bottom) {
+                    if model.triedIt {
+                        Label("Nice.", systemImage: "checkmark.circle.fill").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(OmiColor.green).offset(y: 30).transition(.opacity)
                     }
                 }
-                .toggleStyle(.checkbox).padding(.top, 4)
-                Button("Start using Omi") { model.finish(model.name) }.buttonStyle(InkButtonStyle()).padding(.top, 6)
+            } bottom: {
+                primary("Continue") { go(true) }
+            }
+        case .done:
+            step("checkmark.circle", "You're all set", "Omi lives in your menu bar.", symbolColor: OmiColor.green) {
+                EmptyView()
+            } bottom: {
+                primary("Done") { model.finish(model.name) }
+            } footer: {
+                Toggle(isOn: $model.sendErrorReports) {
+                    Text("Send error reports when something fails. Names masked, never audio.")
+                        .font(.system(size: 11)).foregroundStyle(.tertiary)
+                }
+                .toggleStyle(.checkbox).controlSize(.small)
             }
         }
     }
 
-    private func stepRow<T: View>(_ n: Int, _ text: String, @ViewBuilder trailing: () -> T) -> some View {
-        HStack(spacing: 12) {
-            Text("\(n)").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx)
-                .frame(width: 24, height: 24).background(OmiTheme.soft, in: Circle())
-            Text(text).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx2).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            trailing()
+    private var hasName: Bool { !model.name.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    // MARK: layout
+
+    private func step<C: View, B: View, F: View>(
+        _ symbol: String, _ title: String, _ sentence: String, symbolColor: Color? = nil,
+        @ViewBuilder content: () -> C, @ViewBuilder bottom: () -> B, @ViewBuilder footer: () -> F = { EmptyView() }
+    ) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 8).frame(maxHeight: 26)
+            BouncingSymbol(name: symbol, color: symbolColor).frame(height: 72)
+            Text(title).font(.system(size: 30, weight: .semibold)).tracking(-0.4)
+                .multilineTextAlignment(.center).padding(.top, 20)
+            Text(sentence).font(.system(size: 14)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 400).padding(.top, 8)
+                .fixedSize(horizontal: false, vertical: true)
+            content().padding(.top, 26)
+            Spacer(minLength: 16)
+            HStack(spacing: 16) { bottom() }
+                .frame(maxWidth: .infinity)
+            footer().padding(.top, 14)
         }
+        .padding(.horizontal, 48).padding(.bottom, 30)
     }
-    private func tip(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-            Text(detail).font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx3)
-        }
+
+    /// Primary action: white on dark, near-black on light. Never blue.
+    private func primary(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title) }
+            .buttonStyle(SetupPillStyle())
+            .disabled(!enabled)
+            .keyboardShortcut(.defaultAction)
     }
-    private func lead(_ t: String) -> some View {
-        Text(t).font(OmiTheme.title(24)).tracking(-0.4).lineSpacing(3).foregroundStyle(OmiTheme.tx)
-            .fixedSize(horizontal: false, vertical: true)
+
+    /// Quiet "Skip" to the right of the primary button (optional steps only).
+    private func skip(_ action: @escaping () -> Void) -> some View {
+        Button("Skip", action: action).buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(.secondary)
+            .frame(width: 44, alignment: .leading)
     }
-    private func promise(_ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(OmiTheme.accent).font(.system(size: 18))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                Text(detail).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx3)
-            }
-        }
-    }
-    private func permission(_ title: String, _ why: String, allowed: Bool, action: String, _ run: @escaping () -> Void) -> some View {
+
+    /// Keeps the primary pill centred when a Skip sits beside it.
+    private var skipBalance: some View { Color.clear.frame(width: 44, height: 1) }
+
+    private func permissionRow(_ symbol: String, _ name: String, _ reason: String, granted: Bool,
+                               run: @escaping () -> Void) -> some View {
         HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                Text(why).font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx3)
+            Image(systemName: symbol).font(.system(size: 17, weight: .regular)).symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary).frame(width: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 14, weight: .medium))
+                Text(reason).font(.system(size: 12)).foregroundStyle(.tertiary)
             }
             Spacer()
-            if allowed { Badge("Allowed", tone: .green) } else { Button(action, action: run).buttonStyle(InkButtonStyle()) }
+            ZStack(alignment: .trailing) {
+                if granted {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(OmiColor.green)
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                } else {
+                    Button("Allow", action: run).buttonStyle(FillChipStyle(height: 28))
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: 70, alignment: .trailing)
+            .animation(.spring(response: 0.35, dampingFraction: 0.7), value: granted)
         }
-        .padding(16)
-        .background(OmiTheme.bg, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(allowed ? OmiTheme.line : OmiTheme.accentLine))
     }
-    private func nav(canContinue: Bool, label: String = "Continue") -> some View {
-        HStack {
-            Button("Back") { model.back() }.buttonStyle(SoftButtonStyle())
-            Spacer()
-            Button(label) { model.next() }.buttonStyle(InkButtonStyle()).disabled(!canContinue).opacity(canContinue ? 1 : 0.4)
-        }.padding(.top, 10)
+
+    private func voiceChip(_ v: OnboardingModel.VoiceOption) -> some View {
+        let chosen = model.chosenVoice == v.id
+        return Button {
+            model.chosenVoice = v.id; model.chooseVoice(v.id); model.previewVoice(v.id)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: chosen ? "speaker.wave.2.fill" : "play.fill").font(.system(size: 10, weight: .semibold))
+                Text(v.name).font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 14).frame(height: 32)
+            .background(Color.primary.opacity(chosen ? 0.14 : 0.06), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(v.detail)
+    }
+
+    /// One line at a time: the next phrase to say, a Record capsule and how many are done.
+    @ViewBuilder private var teachLine: some View {
+        let next = model.enrolled.firstIndex(of: false)
+        VStack(spacing: 10) {
+            Text("Teach Omi your voice").font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary)
+            if let i = next {
+                Text("\u{201C}\(OnboardingModel.enrollPhrases[i])\u{201D}").font(.system(size: 15))
+                    .multilineTextAlignment(.center).contentTransition(.opacity)
+                HStack(spacing: 10) {
+                    Button(model.recordingIndex == i ? "Listening" : "Record") { model.recordPhrase(i) }
+                        .buttonStyle(FillChipStyle(height: 28))
+                        .disabled(model.recordingIndex != nil || !model.enrollAvailable)
+                    HStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { k in
+                            Circle().fill(model.enrolled[k] ? AnyShapeStyle(OmiColor.green) : AnyShapeStyle(.quaternary))
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                }
+            } else {
+                Label("Omi knows your voice", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(OmiColor.green)
+            }
+            if !model.enrollMessage.isEmpty {
+                Text(model.enrollMessage).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.enrolled)
+    }
+
+    @ViewBuilder private var chromeRows: some View {
+        let c = model.chrome
+        if c.chromeInstalled, !c.profiles.isEmpty {
+            VStack(spacing: 14) {
+                ForEach(c.profiles.prefix(4)) { p in
+                    HStack(spacing: 12) {
+                        Text(String(p.name.prefix(1)).uppercased()).font(.system(size: 13, weight: .semibold))
+                            .frame(width: 30, height: 30).background(Color.primary.opacity(0.1), in: Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(p.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            Text(p.email.isEmpty ? "Not signed in" : p.email).font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1)
+                        }
+                        Spacer()
+                        if p.connected {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(OmiColor.green)
+                                .transition(.scale(scale: 0.5).combined(with: .opacity))
+                        } else if c.settingUp == p.id {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("Set up") { c.setUp(p.id) }.buttonStyle(FillChipStyle(height: 28))
+                        }
+                    }
+                }
+                if let id = c.settingUp, let p = c.profiles.first(where: { $0.id == id }), !p.connected {
+                    Text("In Chrome: turn on Developer mode, click Load unpacked, then \u{2318}\u{21E7}G and \u{2318}V. The folder path is copied.")
+                        .font(.system(size: 11.5)).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: c.profiles)
+            .animation(.easeOut(duration: 0.2), value: c.settingUp)
+        } else {
+            VStack(spacing: 12) {
+                Text(c.chromeInstalled ? "Open Chrome once, then come back." : "Chrome isn't installed.")
+                    .font(.system(size: 13)).foregroundStyle(.tertiary)
+                if c.chromeInstalled {
+                    Button("Open Extensions", action: model.openChromeExtensions).buttonStyle(FillChipStyle(height: 28))
+                }
+            }
+        }
+    }
+
+    private func keycap(_ key: String, _ label: String) -> some View {
+        VStack(spacing: 10) {
+            Text(key).font(.system(size: 30, weight: .regular))
+                .frame(width: 76, height: 76)
+                .omiGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Setup's primary pill: white on dark, near-black on light.
+struct SetupPillStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { SetupPillBody(configuration: configuration) }
+    private struct SetupPillBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                .frame(minWidth: 200).frame(height: 40)
+                .padding(.horizontal, 8)
+                .background(scheme == .dark ? Color.white : Color(hex: 0x1D1D1F), in: Capsule())
+                .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.3)
+                .scaleEffect(configuration.isPressed ? 0.98 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+}
+
+/// The step's large symbol; bounces once when the step appears (not under Reduce Motion).
+struct BouncingSymbol: View {
+    let name: String
+    let color: Color?
+    @State private var bump = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 60, weight: .light))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
+            .symbolEffect(.bounce, value: bump)
+            .onAppear {
+                guard !reduceMotion else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { bump += 1 }
+            }
+            .accessibilityHidden(true)
     }
 }

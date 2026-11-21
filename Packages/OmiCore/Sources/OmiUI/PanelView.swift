@@ -921,13 +921,15 @@ struct ChoiceChip: View {
     }
 }
 
-/// The one accent: a white pill with black text in dark mode, the system accent in light mode.
+/// The one accent: the primary action, filled with the palette's primary colour (system accent by default).
 struct PrimaryPillStyle: ButtonStyle {
     var destructive = false
-    func makeBody(configuration: Configuration) -> some View { PillBody(configuration: configuration, destructive: destructive) }
+    var height: CGFloat = 32
+    func makeBody(configuration: Configuration) -> some View { PillBody(configuration: configuration, destructive: destructive, height: height) }
     private struct PillBody: View {
         let configuration: ButtonStyleConfiguration
         let destructive: Bool
+        let height: CGFloat
         @Environment(\.colorScheme) private var scheme
         var body: some View {
             let bg: Color = destructive ? OmiColor.red : OmiPalette.current.primaryFill
@@ -935,7 +937,7 @@ struct PrimaryPillStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(fg)
-                .padding(.horizontal, 16).frame(height: 32)
+                .padding(.horizontal, 16).frame(height: height)
                 .background(bg, in: Capsule())
                 .opacity(configuration.isPressed ? 0.82 : 1)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)

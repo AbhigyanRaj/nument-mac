@@ -9,7 +9,7 @@ import SwiftUI
 @MainActor
 final class OnboardingWindowController {
     let model = OnboardingModel()
-    private var window: NSWindow?
+    private var window: SetupWindow?
     private var poll: Timer?
     var onFinished: (String) -> Void = { _ in }
 
@@ -40,19 +40,23 @@ final class OnboardingWindowController {
     }
 
     func show() {
+        defer { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.window?.invalidateShadow() } }
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.isMovableByWindowBackground = true
+            let size = OnboardingView.size
+            let w = SetupWindow(contentRect: NSRect(origin: .zero, size: size),
+                                styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
+            w.isMovableByWindowBackground = true
+            w.backgroundColor = .clear
+            w.isOpaque = false
+            w.hasShadow = true
             let host = NSHostingView(rootView: OnboardingView(model: model))
             host.sizingOptions = []
+            host.frame = NSRect(origin: .zero, size: size)
             w.contentView = host
-            w.setContentSize(NSSize(width: 900, height: 600))
             w.center()
             window = w
+            model.close = { [weak w] in w?.close() }
         }
         refresh()
         if !demo { poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -128,5 +132,19 @@ final class OnboardingWindowController {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
         }
+    }
+}
+
+/// Borderless window whose whole surface is the setup glass. Esc and ⌘W close it.
+final class SetupWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+            close()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
