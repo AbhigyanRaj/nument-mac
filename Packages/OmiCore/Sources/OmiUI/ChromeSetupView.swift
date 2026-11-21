@@ -70,22 +70,22 @@ public struct ChromeProfilesList: View {
                     row(p)
                     if model.settingUp == p.id, !p.connected { instructions(p).padding(.bottom, 12) }
                 }
-                .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(OmiColor.separator.opacity(0.7)).frame(height: 0.5) }
             }
         }
         .padding(.horizontal, compact ? 14 : 20).padding(.vertical, 2)
-        .background(compact ? OmiTheme.bg : OmiTheme.card, in: RoundedRectangle(cornerRadius: compact ? 14 : OmiTheme.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: compact ? 14 : OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
+        .background(compact ? OmiColor.fill : OmiColor.groupFill, in: RoundedRectangle(cornerRadius: compact ? 14 : 12))
+        .overlay(RoundedRectangle(cornerRadius: compact ? 14 : 12).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
     }
 
     private func row(_ p: ChromeProfileRow) -> some View {
         HStack(spacing: 12) {
             Text(String(p.name.prefix(1)).uppercased())
-                .font(OmiTheme.label(13)).foregroundStyle(OmiTheme.accent)
-                .frame(width: 28, height: 28).background(OmiTheme.accentSoft, in: Circle())
+                .font(OmiType.label(13)).foregroundStyle(Color.accentColor)
+                .frame(width: 28, height: 28).background(Color.accentColor.opacity(0.14), in: Circle())
             VStack(alignment: .leading, spacing: 1) {
-                Text(p.name).font(OmiTheme.body(compact ? 14 : 15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                Text(p.email.isEmpty ? "Not signed in" : p.email).font(OmiTheme.meta(12.5)).foregroundStyle(OmiTheme.tx3)
+                Text(p.name).font(OmiType.body(compact ? 14 : 15).weight(.medium)).foregroundStyle(OmiColor.primary)
+                Text(p.email.isEmpty ? "Not signed in" : p.email).font(OmiType.meta(12.5)).foregroundStyle(OmiColor.secondary)
             }
             Spacer()
             if p.connected {
@@ -101,34 +101,34 @@ public struct ChromeProfilesList: View {
     private func instructions(_ p: ChromeProfileRow) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Chrome is open on the extensions page in \(p.name). The folder path is copied.")
-                .font(OmiTheme.meta(12.5)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+                .font(OmiType.meta(12.5)).foregroundStyle(OmiColor.secondary).fixedSize(horizontal: false, vertical: true)
             step(1) { Text("Turn on \(Text("Developer mode").bold()) (top right)") }
             step(2) { Text("Click \(Text("Load unpacked").bold()), press ⌘⇧G, paste (⌘V), Enter") }
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Waiting for Chrome to connect").font(OmiTheme.meta(12.5)).foregroundStyle(OmiTheme.tx3)
+                Text("Waiting for Chrome to connect").font(OmiType.meta(12.5)).foregroundStyle(OmiColor.secondary)
                 Spacer()
-                Button("Copy path again", action: model.onCopyPath).buttonStyle(.link).font(OmiTheme.meta(12.5))
+                Button("Copy path again", action: model.onCopyPath).buttonStyle(.link).font(OmiType.meta(12.5))
             }
         }
         .padding(12)
-        .background(OmiTheme.accentSoft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(OmiTheme.accentLine))
+        .background(Color.accentColor.opacity(0.14).opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.3)))
     }
 
     private func step(_ n: Int, _ text: () -> Text) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("\(n)").font(OmiTheme.label(12)).foregroundStyle(OmiTheme.accent)
-                .frame(width: 20, height: 20).background(OmiTheme.card, in: Circle())
-            text().font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx).fixedSize(horizontal: false, vertical: true)
+            Text("\(n)").font(OmiType.label(12)).foregroundStyle(Color.accentColor)
+                .frame(width: 20, height: 20).background(OmiColor.groupFill, in: Circle())
+            text().font(OmiType.body(13.5)).foregroundStyle(OmiColor.primary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func message(_ text: String) -> some View {
-        Text(text).font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3)
+        Text(text).font(OmiType.body()).foregroundStyle(OmiColor.secondary)
             .padding(.horizontal, compact ? 14 : 20).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(compact ? OmiTheme.bg : OmiTheme.card, in: RoundedRectangle(cornerRadius: compact ? 14 : OmiTheme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: compact ? 14 : OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
+            .background(compact ? OmiColor.fill : OmiColor.groupFill, in: RoundedRectangle(cornerRadius: compact ? 14 : 12))
+            .overlay(RoundedRectangle(cornerRadius: compact ? 14 : 12).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
     }
 }

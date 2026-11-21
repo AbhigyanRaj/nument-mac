@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var voiceID: VoiceIDService?
     private var proactive: ProactiveCoordinator?
     private var errorReporting: ErrorReporting?
+    private var demoTour: DemoTour?
     private var lastDictationTap = Date.distantPast
     private var enrollClips: [[Float]] = [[], [], []]
 
@@ -63,6 +64,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openLoops: [])
         panel.model.onCancel = { [weak panel] in panel?.hide() }
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
+        panel.model.onResultAction = { [weak self, weak panel] action in
+            guard let panel else { return }
+            switch action {
+            case "playpause":
+                let playing = panel.model.result?.playing ?? false
+                panel.model.result?.playing = !playing
+                self?.voice?.submitTyped(playing ? "pause the music" : "resume the music")
+            case "next": self?.voice?.submitTyped("next song")
+            default: break
+            }
+        }
         self.panel = panel
 
         settingsWindow.chromeProfiles = { [weak self] in self?.bridge?.sessions.map(\.profile.email) ?? [] }
@@ -77,6 +89,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard OnboardingWindowController.isComplete else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.voice?.systemDidWake() }
             }
+        }
+        // Live demo tours: the real UI with scripted content. Nothing else starts (no mic, wake word, audio or network).
+        if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"], demo.hasPrefix("tour") {
+            if let look = ProcessInfo.processInfo.environment["OMI_DEMO_APPEARANCE"] {
+                NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+            }
+            if demo == "tour-coach" {
+                // Wait until the status item has its place in the menu bar.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { CoachMark.show(under: item.button) }
+                return
+            }
+            if demo == "tour-onboarding" {
+                onboarding.startDemo()
+                if let raw = ProcessInfo.processInfo.environment["OMI_ONBOARDING_STEP"].flatMap(Int.init),
+                   let step = OnboardingModel.Step(rawValue: raw) { onboarding.model.step = step }
+            } else {
+                let tour = DemoTour(panel: panel)
+                demoTour = tour
+                tour.start()
+            }
+            return
         }
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
@@ -204,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.startGestures()
                 self.voice?.start()
                 self.proactive?.start()
+                CoachMark.showOnce(under: self.statusItem?.button)
             }
             onboarding.show()
             // Start the tap as soon as Input Monitoring is granted, so "Try it" works inside onboarding.
@@ -426,7 +460,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.reposition()
     }
 
-    /// Debug: OMI_DEMO_STATE=idle|listening|thinking|speaking|followup|working|confirm|critical|done|report|choice|
+    /// Debug: OMI_DEMO_STATE=idle|wake|listening|thinking|speaking|followup|result|chip|folder|conversation|working|confirm|email|
+    /// critical|done|report|choice|
     /// problem|unsupported|permission|offline|brief|nudge opens the panel with sample content.
     private func showDemo(_ name: String) {
         guard let panel else { return }
@@ -435,8 +470,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "working": panel.model.state = .working(said: "Reply to Rahul and send him last week’s invoices from Downloads", steps: [
             StepItem("Found 4 invoices from 10–16 Nov", .done, ms: "120 ms"), StepItem("Opened Rahul’s thread “Q4 invoices”", .done, ms: "80 ms"),
             StepItem("Writing the reply…", .running, ms: "0.9 s"), StepItem("Attach 4 PDFs and ask before sending", .pending)], footer: "gpt-6-luna · ₹0.03")
-        case "confirm": panel.model.state = .confirm(ConfirmInfo(badge: "Send email · needs OK", question: "Send this reply to Rahul?",
+        case "confirm": panel.model.state = .confirm(ConfirmInfo(badge: "WhatsApp · needs OK", question: "Send this to Rahul?",
+            fields: [("To", "Rahul Mehta")], bodyText: "Running 10 minutes late, start without me.", primary: "Send"))
+        case "email": panel.model.state = .confirm(ConfirmInfo(badge: "Send email · needs OK", question: "Send this reply to Rahul?",
             fields: [("To", "Rahul Mehta"), ("Subject", "Re: Q4 invoices")], bodyText: "Hi Rahul, attaching last week’s four invoices (10–16 Nov). Let me know if finance needs anything else before Monday.", attachment: "4 invoices · 1.2 MB"))
+        case "wake": panel.model.state = .listening(final: "", interim: ""); panel.model.level = 0.35
+        case "result", "chip": panel.model.state = .answer(said: "Play Anuv Jain on Spotify", reply: "Playing Tu Keh De Toh.", details: nil)
+            panel.model.result = PanelResult(kind: .media, title: "Tu Keh De Toh", subtitle: "Anuv Jain", chip: "Now playing", playing: true,
+                                             actions: [CardInfo.Action(id: "next", label: "Next"), CardInfo.Action(id: "more", label: "More like this")])
+        case "folder": panel.model.state = .done(summary: "Done, it’s on your Desktop.", steps: [], undoLabel: "Undo", cost: nil)
+            panel.model.result = PanelResult(kind: .folder, title: "Invoices", subtitle: "Desktop · just now", actions: [CardInfo.Action(id: "reveal", label: "Show in Finder")])
+        case "conversation": panel.model.state = .answer(said: "What did we talk about yesterday?", reply: "You planned the Goa trip and asked me to remind you about the bike service.", details: nil)
+            panel.model.earlier = [EarlierExchange(said: "When is the bike service due?", reply: "Next Saturday, 10 am at Bajaj Auto, Sector 18.")]
         case "done": panel.model.state = .done(summary: "Sent to Rahul, with 4 invoices attached.", steps: [StepItem("Found 4 invoices", .done, ms: "120 ms"), StepItem("Sent, and checked it’s in Sent", .done, ms: "210 ms")], undoLabel: "Undo · 9 s", cost: "₹0.04")
         case "answer", "speaking": panel.model.state = .answer(said: "how far is the moon?", reply: "About 384,400 km on average. Light makes the trip in a little over a second.", details: nil); panel.model.speaking = true; panel.model.level = 0.3
         case "followup": panel.model.state = .answer(said: "how are you?", reply: "Pretty good, thanks! Quiet afternoon on my side. How's yours going?", details: nil); panel.model.followUp = true; panel.model.level = 0.45
@@ -461,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         panel.show()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { panel.reposition() }
+        if name == "chip" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel.collapse(after: 600) } }
     }
 
     /// Things that work out of the box (no extra setup), rotated by time of day.
@@ -504,18 +550,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configureOnboarding() {
         let m = onboarding.model
         m.voices = [
-            .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm and natural · recommended"),
-            .init(id: "phonon:Harper", name: "Harper", detail: "Bright and friendly"),
-            .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower voice"),
+            .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm, natural"),
+            .init(id: "phonon:Harper", name: "Harper", detail: "Bright, friendly"),
+            .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower"),
         ]
         let current = settingsStore.snapshot.ttsVoiceEnglish
         m.chosenVoice = current.isEmpty ? "phonon:Juniper" : current
-        m.previewVoice = { [weak self] id in self?.voice?.previewVoice(id: id, hinglish: false) }
         m.chooseVoice = { [weak self] id in
             guard let self else { return }
             self.settingsStore.update { $0.ttsVoiceEnglish = id }
             self.voice?.applySettings(self.settingsStore.snapshot)
         }
+        let hindi = settingsStore.snapshot.ttsVoiceHinglish
+        if hindi.hasPrefix("supertonic:") { m.speaksHindi = true; m.chosenHindiVoice = hindi }
+        m.chooseHindiVoice = { [weak self] id in
+            guard let self else { return }
+            self.settingsStore.update { $0.ttsVoiceHinglish = id }
+            self.voice?.applySettings(self.settingsStore.snapshot)
+        }
+        // The guide and previews speak through the app's own engine (voices load once).
+        onboarding.speechEngine = { [weak self] in self?.voice?.tts }
         m.enrollAvailable = true
         m.recordPhrase = { [weak self] i in self?.recordEnrollment(i) }
         m.openChromeExtensions = { ChromeSetup.openExtensionsPage() }
@@ -573,7 +627,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureOnboarding()
         onboarding.model.enrolled = [false, false, false]
         enrollClips = [[], [], []]
-        onboarding.model.step = .voiceID
+        onboarding.model.step = .teach
         onboarding.show()
     }
 

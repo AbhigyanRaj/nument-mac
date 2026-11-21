@@ -49,9 +49,9 @@ public enum OmiTheme {
 
     /// Registers bundled fonts (call once at launch). Falls back to system fonts silently.
     @MainActor public static func registerFonts(in bundle: Bundle = .main) {
-        let dir = bundle.resourceURL?.appendingPathComponent("Fonts")
-        for name in ["Newsreader.ttf", "Figtree.ttf"] {
-            guard let url = dir?.appendingPathComponent(name) else { continue }
+        guard let dir = bundle.resourceURL?.appendingPathComponent("Fonts"),
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for url in files where ["ttf", "otf"].contains(url.pathExtension.lowercased()) {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
     }
@@ -64,14 +64,14 @@ public enum OmiTheme {
 }
 
 extension NSColor {
-    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+    public convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
 }
 
 extension Color {
-    init(hex: UInt32) { self.init(nsColor: NSColor(hex: hex)) }
+    public init(hex: UInt32) { self.init(nsColor: NSColor(hex: hex)) }
 }
 
 // MARK: - Small shared views
@@ -92,49 +92,29 @@ public struct OmiMark: View {
     }
 }
 
-/// Primary action: accent-filled capsule (system look).
+/// Primary action in Settings: the Paper dark pill (or a tinted pill when `tint` is given).
 public struct InkButtonStyle: ButtonStyle {
     var tint: Color?
     public init(tint: Color? = nil) { self.tint = tint }
     public func makeBody(configuration: Configuration) -> some View {
-        InkBody(configuration: configuration, tint: tint)
-    }
-    private struct InkBody: View {
-        let configuration: ButtonStyleConfiguration
-        let tint: Color?
-        @Environment(\.isEnabled) private var enabled
-        var body: some View {
+        if let tint {
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(Paper.ui(13, .medium)).foregroundStyle(.white)
                 .padding(.horizontal, 14).frame(minHeight: 28)
-                .background((tint ?? Color.accentColor).gradient, in: Capsule())
-                .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .background(tint, in: Capsule())
+                .scaleEffect(configuration.isPressed ? 0.975 : 1)
+                .animation(configuration.isPressed ? .easeOut(duration: 0.08) : Paper.outQuart, value: configuration.isPressed)
+        } else {
+            PaperPrimaryStyle().makeBody(configuration: configuration)
         }
     }
 }
 
-/// Secondary action: quiet tinted capsule.
+/// Secondary action in Settings: the Paper soft pill.
 public struct SoftButtonStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        SoftBody(configuration: configuration)
-    }
-    private struct SoftBody: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var enabled
-        var body: some View {
-            configuration.label
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12).frame(minHeight: 28)
-                .background(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.08), in: Capsule())
-                .opacity(enabled ? 1 : 0.45)
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-        }
+        PaperSoftStyle(compact: false).makeBody(configuration: configuration)
     }
 }
 
@@ -152,7 +132,7 @@ public struct Badge: View {
         case .gray: OmiColor.gray
         case .red: OmiColor.red
         }
-        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(tone == .gray ? OmiColor.secondary : c)
+        Text(text).font(Paper.ui(11, .medium)).foregroundStyle(tone == .gray ? OmiColor.secondary : c)
             .padding(.horizontal, 8).frame(height: 20)
             .background(c.opacity(tone == .gray ? 0.14 : 0.15), in: Capsule())
             .lineLimit(1)
@@ -163,7 +143,7 @@ public struct KeyCap: View {
     let text: String
     public init(_ text: String) { self.text = text }
     public var body: some View {
-        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        Text(text).font(Paper.ui(11, .medium)).foregroundStyle(.secondary)
             .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 18)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))

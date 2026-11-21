@@ -34,6 +34,63 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension SettingsPage {
+    /// Sidebar icon: a real app icon where there is one, else a white symbol on a system colour.
+    var icon: (symbol: String, color: UInt32, app: String?) {
+        switch self {
+        case .general: ("gearshape", 0x8E8E93, nil)
+        case .voice: ("waveform", 0xFF9500, nil)
+        case .shortcuts: ("command", 0x636366, nil)
+        case .proactive: ("bell.fill", 0xFF2D55, nil)
+        case .providers: ("cpu", 0x0A84FF, nil)
+        case .routing: ("arrow.triangle.branch", 0x30B0C7, nil)
+        case .privacy: ("hand.raised.fill", 0xFF3B30, nil)
+        case .google: ("envelope.fill", 0x0A84FF, nil)
+        case .connectors: ("puzzlepiece.extension.fill", 0x5E5CE6, nil)
+        case .chrome: ("globe", 0x0A84FF, "com.google.Chrome")
+        case .whatsapp: ("message.fill", 0x34C759, "net.whatsapp.WhatsApp")
+        case .spotify: ("music.note", 0x1DB954, "com.spotify.client")
+        case .terminal: ("chevron.left.forwardslash.chevron.right", 0x5856D6, nil)
+        case .memory: ("brain", 0x34C759, nil)
+        case .aboutYou: ("person.fill", 0xA2845E, nil)
+        case .history: ("clock.fill", 0x8E8E93, nil)
+        case .speed: ("gauge.with.dots.needle.67percent", 0xFF9F0A, nil)
+        case .skills: ("sparkles", 0xAF52DE, nil)
+        case .about: ("info", 0x8E8E93, nil)
+        }
+    }
+}
+
+/// One sidebar row: 18 pt icon square, 12.5 pt label; selected rows get the indigo 10% wash.
+struct SidebarRow: View {
+    let page: SettingsPage
+    let selected: Bool
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                let i = page.icon
+                if let app = i.app, AppIcon.icon(app) != nil {
+                    AppIcon(app, size: 20).frame(width: 18, height: 18)
+                } else {
+                    IconSquare(i.symbol, Color(hex: i.color), size: 18)
+                }
+                Text(page.rawValue).font(Paper.ui(12.5, selected ? .medium : .regular))
+                    .foregroundStyle(selected ? Paper.ink : Paper.ink2).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(selected ? Paper.accentSoft : (hover ? Color.primary.opacity(0.04) : .clear),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
 /// Status of a connected service shown in Settings.
 public struct ConnectionRow: Identifiable, Sendable, Equatable {
     public let id: String
@@ -133,31 +190,65 @@ public struct SettingsView: View {
     public init(model: SettingsModel) { self.model = model }
 
     public var body: some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { model.page }, set: { if let p = $0 { model.page = p } })) {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 220)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.page.rawValue).font(Paper.title(22)).tracking(-0.44).foregroundStyle(Paper.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(subtitle).font(Paper.ui(12.5)).foregroundStyle(Paper.ink3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.bottom, 4)
+                    page
+                }
+                .controlSize(.small)
+                .padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 28)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(model.page)
+                .transition(.opacity)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Paper.surface)
+        }
+        .font(Paper.ui(13))
+        .foregroundStyle(Paper.ink)
+        .tint(Paper.accent)
+        .animation(.easeOut(duration: 0.15), value: model.page)
+        .onChange(of: snapshotKey) { model.onChange(model) }
+        .sheet(isPresented: Binding(get: { model.extras.addingProvider }, set: { model.extras.addingProvider = $0 })) { AddProviderSheet(x: model.extras) }
+        .frame(minWidth: 880, minHeight: 600)
+    }
+
+    // MARK: sidebar
+
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
                 ForEach(groups, id: \.0) { group, pages in
-                    Section(group) {
-                        ForEach(pages) { p in Label(p.rawValue, systemImage: p.symbol).tag(p) }
+                    Text(group).font(Paper.mono(10)).tracking(10 * 0.14).textCase(.uppercase).foregroundStyle(Paper.ink4)
+                        .padding(.leading, 10).padding(.top, group == groups.first?.0 ? 0 : 14).padding(.bottom, 5)
+                    ForEach(pages) { p in
+                        SidebarRow(page: p, selected: model.page == p) { model.page = p }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 232)
-        } detail: {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(model.page.rawValue).font(OmiTheme.title(30)).tracking(-0.6).foregroundStyle(OmiTheme.tx)
-                    Text(subtitle).font(OmiTheme.body(15)).foregroundStyle(OmiTheme.tx3).padding(.bottom, 6)
-                    page
-                }
-                .padding(.horizontal, 36).padding(.vertical, 28)
-                .frame(maxWidth: 760, alignment: .leading)
-            }
-            .background(OmiTheme.bg)
+            .padding(.horizontal, 10).padding(.top, 48).padding(.bottom, 16)
         }
-        .onChange(of: snapshotKey) { model.onChange(model) }
-        .tint(OmiTheme.accent)
-        .sheet(isPresented: Binding(get: { model.extras.addingProvider }, set: { model.extras.addingProvider = $0 })) { AddProviderSheet(x: model.extras) }
-        .frame(minWidth: 900, minHeight: 620)
+        .scrollIndicators(.never)
+        .background(Paper.soft)
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(.upArrow) { move(-1); return .handled }
+        .onKeyPress(.downArrow) { move(1); return .handled }
+    }
+
+    private func move(_ d: Int) {
+        let all = SettingsPage.allCases
+        guard let i = all.firstIndex(of: model.page) else { return }
+        model.page = all[min(max(i + d, 0), all.count - 1)]
     }
 
     private func voicePicker(_ selection: Binding<String>, _ voices: [VoiceChoice], hinglish: Bool) -> some View {
@@ -255,7 +346,7 @@ public struct SettingsView: View {
                 row("Interrupt by talking", "Omi stops when you start speaking") { Toggle("", isOn: $model.bargeIn).toggleStyle(.switch) }
                 row("Sound volume", nil) { Slider(value: $model.earconVolume, in: 0...1).frame(width: 200) }
             }
-            Text("How Omi sounds").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            groupHeader("How Omi sounds")
             card {
                 row("English voice", "Used when you talk in English") {
                     voicePicker($model.voiceEnglish, model.englishVoices, hinglish: false)
@@ -303,7 +394,7 @@ public struct SettingsView: View {
                     Toggle("", isOn: $model.memoryReview).toggleStyle(.switch)
                 }
             }
-            Text("Quiet hours").font(OmiTheme.body(13).weight(.semibold)).foregroundStyle(OmiTheme.tx3).padding(.top, 8)
+            groupHeader("Quiet hours")
             card {
                 row("Quiet hours", "No brief or nudges. Reminders you asked for still come.") {
                     Toggle("", isOn: $model.quietHours).toggleStyle(.switch)
@@ -314,7 +405,7 @@ public struct SettingsView: View {
                 }
             }
             Text("Never during calls or dictation. Reminders and watches: say “remind me at 6 to call Maa” or “tell me when Rahul replies”.")
-                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+                .font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
         case .providers:
             statusCard(model.providers, empty: "No providers yet. Add the ET gateway or any OpenAI/Gemini-compatible URL.")
             HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }
@@ -341,12 +432,12 @@ public struct SettingsView: View {
                 }
             }
             Text("Stays on this Mac: your voice, memory, timeline, clipboard and voice print. Sent to your AI provider: the text of a request, with names masked.")
-                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3).fixedSize(horizontal: false, vertical: true)
+                .font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
             statusCard(model.permissions, empty: "")
         case .chrome:
             ChromeProfilesList(model: model.chrome)
             Text("Do it once in each profile you want Omi to use. No Web Store needed.")
-                .font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                .font(Paper.ui(12)).foregroundStyle(Paper.ink3)
             examplesCard(["Summarize this page", "Switch to my Gmail tab", "Play lo-fi on YouTube", "Open my college mail in the iiitd profile"])
         case .memory: MemoryPage(x: model.extras)
         case .history: HistoryPage(x: model.extras)
@@ -359,7 +450,7 @@ public struct SettingsView: View {
         case .whatsapp:
             statusCard(model.pageStatus["whatsapp"] ?? [], empty: "")
             examplesCard(["Any unread on WhatsApp?", "Read Maa's last messages", "Message Rahul: running 10 min late", "Call Papa on WhatsApp"])
-            Text("Omi reads the WhatsApp app on your Mac and always asks before sending or calling.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text("Omi reads the WhatsApp app on your Mac and always asks before sending or calling.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
         case .spotify:
             statusCard(model.pageStatus["spotify"] ?? [], empty: "")
             examplesCard(["Play lo-fi", "Next song", "What's playing?", "Pause the music"])
@@ -372,7 +463,7 @@ public struct SettingsView: View {
                 }
             }
             examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
-            Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
         case .skills:
             examplesCard(["What's my battery at?", "Set volume to 30", "Open Slack", "Find the PDF I downloaded yesterday", "Clean up my Downloads"], title: "Your Mac")
             examplesCard(["Remember that my sister's birthday is 12 March", "What did I promise Rahul?", "Make a note: call the bank"], title: "Memory and notes")
@@ -387,7 +478,7 @@ public struct SettingsView: View {
                 Button("Open reports folder") { model.onAction("reports.open") }.buttonStyle(SoftButtonStyle())
                 Spacer()
             }
-            Text("Open source under the MIT licence. Voices: Phonon (Apache-2.0), Kokoro (Apache-2.0), Pocket TTS by Kyutai (CC-BY-4.0), Supertonic by Supertone (OpenRAIL-M). Speech: Qwen3-ASR (Apache-2.0).").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text("Open source under the MIT licence. Voices: Phonon (Apache-2.0), Kokoro (Apache-2.0), Pocket TTS by Kyutai (CC-BY-4.0), Supertonic by Supertone (OpenRAIL-M). Speech: Qwen3-ASR (Apache-2.0).").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
         default:
             statusCard(model.pageStatus[model.page.rawValue] ?? [], empty: "Nothing to set here yet.")
         }
@@ -395,51 +486,64 @@ public struct SettingsView: View {
 
     private func examplesCard(_ items: [String], title: String = "Try saying") -> some View {
         card {
-            Text(title).font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12).padding(.bottom, 4)
+            Text(title).font(Paper.mono(10)).tracking(1.4).textCase(.uppercase).foregroundStyle(Paper.ink3).padding(.top, 12).padding(.bottom, 4)
             ForEach(items, id: \.self) { t in
-                Text("“\(t)”").font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx).padding(.vertical, 5)
+                Text("\u{201C}\(t)\u{201D}").font(Paper.ui(13)).foregroundStyle(Paper.ink).padding(.vertical, 5)
             }
             Spacer().frame(height: 8)
         }
     }
 
+    /// A grouped inset section (System Settings style). The last row's divider is clipped away.
     func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(.horizontal, 20).padding(.vertical, 4)
-            .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: OmiTheme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
+            .padding(.horizontal, 14)
+            .padding(.bottom, -1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
     }
 
     func row<C: View>(_ title: String, _ detail: String?, @ViewBuilder control: () -> C) -> some View {
         HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)
-                if let detail { Text(detail).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(Paper.ui(13)).foregroundStyle(Paper.ink)
+                if let detail {
+                    Text(detail).font(Paper.ui(11)).foregroundStyle(Paper.ink3).lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer()
+            Spacer(minLength: 12)
             control()
         }
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+        .frame(minHeight: 40)
+        .padding(.vertical, 4)
+        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
+    }
+
+    /// Header above a group (DM Mono eyebrow).
+    func groupHeader(_ title: String) -> some View {
+        Text(title).font(Paper.mono(10.5)).tracking(10.5 * 0.14).textCase(.uppercase).foregroundStyle(Paper.ink3)
+            .padding(.top, 12).padding(.leading, 2)
     }
 
     @ViewBuilder private func statusCard(_ rows: [ConnectionRow], empty: String) -> some View {
         if rows.isEmpty {
-            if !empty.isEmpty { card { Text(empty).font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14) } }
+            if !empty.isEmpty { card { Text(empty).font(OmiType.body()).foregroundStyle(OmiColor.secondary).padding(.vertical, 14) } }
         } else {
             card {
                 ForEach(rows) { r in
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(r.title).font(OmiTheme.body(15).weight(.medium)).foregroundStyle(OmiTheme.tx)
-                            Text(r.detail).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                            Text(r.title).font(Paper.ui(13, .medium)).foregroundStyle(Paper.ink)
+                            Text(r.detail).font(Paper.ui(11)).foregroundStyle(Paper.ink3)
                         }
                         Spacer()
                         Badge(r.status, tone: r.ok ? .green : .gray)
-                        if let l = r.latency { Text(l).font(OmiTheme.code).foregroundStyle(OmiTheme.tx3).frame(width: 64, alignment: .trailing) }
+                        if let l = r.latency { Text(l).font(OmiType.code).foregroundStyle(OmiColor.secondary).frame(width: 64, alignment: .trailing) }
                     }
-                    .padding(.vertical, 12)
-                    .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+                    .frame(minHeight: 40).padding(.vertical, 4)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
                 }
             }
         }

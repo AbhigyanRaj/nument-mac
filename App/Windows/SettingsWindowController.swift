@@ -68,6 +68,8 @@ final class SettingsWindowController {
                              backing: .buffered, defer: false)
             w.title = "Omi Settings"
             w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.minSize = NSSize(width: 880, height: 600)
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: SettingsView(model: model))
             w.center()
@@ -76,8 +78,12 @@ final class SettingsWindowController {
         refreshStatus()
         refreshVoices()
         onShow(model)
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+        if ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] != nil {
+            window?.orderFrontRegardless()      // mock / check runs never take focus
+        } else {
+            NSApp.activate()
+            window?.makeKeyAndOrderFront(nil)
+        }
         startChromePoll()
     }
 

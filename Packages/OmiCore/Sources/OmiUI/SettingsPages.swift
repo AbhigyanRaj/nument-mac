@@ -104,29 +104,29 @@ struct HistoryPage: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             SettingsCard {
-                if x.history.isEmpty { Text("No tasks yet.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 14) }
+                if x.history.isEmpty { Text("No tasks yet.").font(OmiType.body()).foregroundStyle(OmiColor.secondary).padding(.vertical, 14) }
                 ForEach(x.history) { h in
                     Button { x.selectedHistory = h.id } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(h.title).font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx).lineLimit(2).multilineTextAlignment(.leading)
-                            HStack { Text("\(h.when) · \(h.duration)").font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4); Spacer(); Badge(h.status, tone: h.ok ? .green : .yellow) }
+                            Text(h.title).font(OmiType.body(14)).foregroundStyle(OmiColor.primary).lineLimit(2).multilineTextAlignment(.leading)
+                            HStack { Text("\(h.when) · \(h.duration)").font(OmiType.meta()).foregroundStyle(OmiColor.tertiary); Spacer(); Badge(h.status, tone: h.ok ? .green : .yellow) }
                         }
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(x.selectedHistory == h.id ? OmiTheme.soft : .clear, in: RoundedRectangle(cornerRadius: 12))
+                        .background(x.selectedHistory == h.id ? OmiColor.fill : .clear, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
                 }
             }.frame(width: 300)
             if let h = x.history.first(where: { $0.id == x.selectedHistory }) {
                 SettingsCard {
-                    Text("“\(h.title)”").font(OmiTheme.title(22)).tracking(-0.4).padding(.top, 14)
-                    Text([h.when, h.duration, h.cost].compactMap { $0 }.joined(separator: " · ")).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                    Text("“\(h.title)”").font(OmiType.title(22)).tracking(-0.4).padding(.top, 14)
+                    Text([h.when, h.duration, h.cost].compactMap { $0 }.joined(separator: " · ")).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
                     ForEach(Array(h.steps.enumerated()), id: \.offset) { i, s in
-                        HStack(alignment: .top) { Text("\(i + 1)").font(OmiTheme.code).foregroundStyle(OmiTheme.tx4).frame(width: 18); Text(s).font(OmiTheme.body(14)) }.padding(.vertical, 3)
+                        HStack(alignment: .top) { Text("\(i + 1)").font(OmiType.code).foregroundStyle(OmiColor.tertiary).frame(width: 18); Text(s).font(OmiType.body(14)) }.padding(.vertical, 3)
                     }.padding(.top, 8)
                     if let sent = h.sent {
-                        Text("What was sent").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 10)
-                        Text(sent).font(OmiTheme.code).foregroundStyle(OmiTheme.tx2).textSelection(.enabled).padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading).background(OmiTheme.soft, in: RoundedRectangle(cornerRadius: 10)).padding(.bottom, 14)
+                        Text("What was sent").font(OmiType.label(13)).foregroundStyle(OmiColor.secondary).padding(.top, 10)
+                        Text(sent).font(OmiType.code).foregroundStyle(OmiColor.primary).textSelection(.enabled).padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading).background(OmiColor.fill, in: RoundedRectangle(cornerRadius: 10)).padding(.bottom, 14)
                     }
                 }
             }
@@ -145,31 +145,31 @@ struct SpeedPage: View {
                 metric(x.spendMonth, "Spent this month")
             }
             SettingsCard {
-                Text("Where the time goes (median)").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
-                if x.speed.isEmpty { Text("Use Omi for a bit and timings appear here.").font(OmiTheme.body()).foregroundStyle(OmiTheme.tx3).padding(.vertical, 10) }
+                Text("Where the time goes (median)").font(OmiType.label(13)).foregroundStyle(OmiColor.secondary).padding(.top, 12)
+                if x.speed.isEmpty { Text("Use Omi for a bit and timings appear here.").font(OmiType.body()).foregroundStyle(OmiColor.secondary).padding(.vertical, 10) }
                 ForEach(x.speed) { r in
                     HStack(spacing: 12) {
-                        Text(r.stage).font(OmiTheme.body(13.5)).frame(width: 210, alignment: .leading)
+                        Text(r.stage).font(OmiType.body(13.5)).frame(width: 210, alignment: .leading)
                         GeometryReader { g in
-                            Capsule().fill(r.p50 <= r.budget ? OmiTheme.accent : OmiTheme.orange)
+                            Capsule().fill(r.p50 <= r.budget ? Color.accentColor : OmiColor.orange)
                                 .frame(width: max(4, g.size.width * min(1, Double(r.p50) / Double(max(r.budget * 2, 1)))))
                         }.frame(height: 8)
-                        Text("\(r.p50) ms").font(OmiTheme.meta()).monospacedDigit().foregroundStyle(OmiTheme.tx3).frame(width: 70, alignment: .trailing)
+                        Text("\(r.p50) ms").font(OmiType.meta()).monospacedDigit().foregroundStyle(OmiColor.secondary).frame(width: 70, alignment: .trailing)
                     }.padding(.vertical, 6)
                 }
             }
             SettingsCard {
-                HStack { Text("Today").font(OmiTheme.body()); Spacer(); Text(x.spendToday).font(OmiTheme.body().monospacedDigit()) }.padding(.vertical, 12)
+                HStack { Text("Today").font(OmiType.body()); Spacer(); Text(x.spendToday).font(OmiType.body().monospacedDigit()) }.padding(.vertical, 12)
             }
         }
     }
     func metric(_ v: String, _ k: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(v).font(.custom(OmiTheme.figtree, size: 26).weight(.semibold)).monospacedDigit().foregroundStyle(OmiTheme.tx)
-            Text(k).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+            Text(v).font(Paper.title(24)).monospacedDigit().foregroundStyle(OmiColor.primary)
+            Text(k).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(OmiTheme.line))
+        .background(OmiColor.groupFill, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
     }
 }
 
@@ -178,15 +178,15 @@ struct AddProviderSheet: View {
     let presets = ["OpenAI", "Gemini", "Claude", "OpenRouter", "Groq", "Ollama", "Custom"]
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add a provider").font(OmiTheme.title(26)).tracking(-0.5)
-            Text("Pick one, or connect anything that speaks the OpenAI or Gemini API.").font(OmiTheme.body(14)).foregroundStyle(OmiTheme.tx3)
+            Text("Add a provider").font(OmiType.title(26)).tracking(-0.5)
+            Text("Pick one, or connect anything that speaks the OpenAI or Gemini API.").font(OmiType.body(14)).foregroundStyle(OmiColor.secondary)
             HStack(spacing: 6) {
                 ForEach(presets, id: \.self) { p in
                     Button(p) { x.draft.preset = p; if x.draft.name.isEmpty || presets.contains(x.draft.name) { x.draft.name = p } }
-                        .buttonStyle(.plain).font(OmiTheme.body(13)).padding(.horizontal, 12).frame(height: 30)
-                        .background(x.draft.preset == p ? OmiTheme.accentSoft : OmiTheme.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(x.draft.preset == p ? OmiTheme.accentLine : OmiTheme.line2))
-                        .foregroundStyle(x.draft.preset == p ? OmiTheme.accent : OmiTheme.tx2)
+                        .buttonStyle(.plain).font(OmiType.body(13)).padding(.horizontal, 12).frame(height: 30)
+                        .background(x.draft.preset == p ? Color.accentColor.opacity(0.14) : OmiColor.groupFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(x.draft.preset == p ? Color.accentColor.opacity(0.3) : OmiColor.separator))
+                        .foregroundStyle(x.draft.preset == p ? Color.accentColor : OmiColor.primary)
                 }
             }
             field("Name", $x.draft.name, "My provider")
@@ -197,9 +197,9 @@ struct AddProviderSheet: View {
             }
             if let r = x.testResult {
                 HStack { Image(systemName: x.testOK ? "checkmark.circle.fill" : "xmark.circle.fill"); Text(r) }
-                    .font(OmiTheme.body(13.5)).foregroundStyle(x.testOK ? OmiTheme.success : OmiTheme.danger)
+                    .font(OmiType.body(13.5)).foregroundStyle(x.testOK ? OmiColor.green : OmiColor.red)
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(x.testOK ? OmiTheme.successSoft : OmiTheme.dangerSoft, in: RoundedRectangle(cornerRadius: 12))
+                    .background(x.testOK ? OmiColor.green.opacity(0.14) : OmiColor.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
             }
             HStack {
                 Spacer()
@@ -208,19 +208,19 @@ struct AddProviderSheet: View {
                 Button("Add provider") { x.onSaveProvider(x.draft); x.addingProvider = false }.buttonStyle(InkButtonStyle()).disabled(!x.testOK).opacity(x.testOK ? 1 : 0.4)
             }
         }
-        .padding(28).frame(width: 540).tint(OmiTheme.accent)
+        .padding(28).frame(width: 540)
     }
     func field(_ label: String, _ b: Binding<String>, _ placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(OmiTheme.label(13.5))
-            TextField(placeholder, text: b).textFieldStyle(.plain).font(OmiTheme.body(14)).padding(.horizontal, 14).frame(height: 38).background(OmiTheme.soft, in: Capsule())
+            Text(label).font(OmiType.label(13.5))
+            TextField(placeholder, text: b).textFieldStyle(.plain).font(OmiType.body(14)).padding(.horizontal, 14).frame(height: 38).background(OmiColor.fill, in: Capsule())
         }
     }
     func secure(_ label: String, _ b: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(OmiTheme.label(13.5))
-            SecureField("Paste your key", text: b).textFieldStyle(.plain).font(OmiTheme.body(14)).padding(.horizontal, 14).frame(height: 38).background(OmiTheme.soft, in: Capsule())
-            Text("Stored in your Mac's Keychain. Never leaves this Mac except to that provider.").font(OmiTheme.meta()).foregroundStyle(OmiTheme.tx4)
+            Text(label).font(OmiType.label(13.5))
+            SecureField("Paste your key", text: b).textFieldStyle(.plain).font(OmiType.body(14)).padding(.horizontal, 14).frame(height: 38).background(OmiColor.fill, in: Capsule())
+            Text("Stored in your Mac's Keychain. Never leaves this Mac except to that provider.").font(OmiType.meta()).foregroundStyle(OmiColor.tertiary)
         }
     }
 }
@@ -233,21 +233,21 @@ struct RoutingPage: View {
                 ForEach($x.routing) { $r in
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(r.job).font(OmiTheme.body(14.5).weight(.medium))
-                            Text(r.example).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3)
+                            Text(r.job).font(OmiType.body(14.5).weight(.medium))
+                            Text(r.example).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
                         }
                         Spacer()
                         Picker("", selection: $r.model) { ForEach(Array(Set(x.availableModels + [r.model])).sorted(), id: \.self) { Text($0) } }
                             .frame(width: 220).onChange(of: r.model) { x.onRoutingChange(r) }
                     }
                     .padding(.vertical, 10)
-                    .overlay(alignment: .bottom) { Rectangle().fill(OmiTheme.line).frame(height: 1) }
+                    .overlay(alignment: .bottom) { Rectangle().fill(OmiColor.separator.opacity(0.7)).frame(height: 0.5) }
                 }
             }
             SettingsCard {
-                HStack { VStack(alignment: .leading) { Text("Daily spending limit").font(OmiTheme.body(14.5)); Text("Bigger tasks pause and ask once this is reached").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                HStack { VStack(alignment: .leading) { Text("Daily spending limit").font(OmiType.body(14.5)); Text("Bigger tasks pause and ask once this is reached").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary) }
                     Spacer(); Stepper("₹\(Int(x.dailyCap))", value: $x.dailyCap, in: 0...2_000, step: 10) }.padding(.vertical, 10)
-                HStack { VStack(alignment: .leading) { Text("Per-task limit").font(OmiTheme.body(14.5)); Text("Stops a task that would cost more").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                HStack { VStack(alignment: .leading) { Text("Per-task limit").font(OmiType.body(14.5)); Text("Stops a task that would cost more").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary) }
                     Spacer(); Stepper("₹\(Int(x.taskCap))", value: $x.taskCap, in: 1...200, step: 1) }.padding(.vertical, 10)
             }
         }
@@ -258,10 +258,10 @@ struct SettingsCard<C: View>: View {
     @ViewBuilder var content: C
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
-            .padding(.horizontal, 20).padding(.vertical, 4)
+            .padding(.horizontal, 14).padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(OmiTheme.card, in: RoundedRectangle(cornerRadius: OmiTheme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: OmiTheme.cardRadius).strokeBorder(OmiTheme.line))
+            .background(OmiColor.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(OmiColor.groupStroke, lineWidth: 1))
     }
 }
 
@@ -272,13 +272,13 @@ struct GooglePage: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsCard {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("1. Google client").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
+                    Text("1. Google client").font(OmiType.label(13)).foregroundStyle(OmiColor.secondary).padding(.top, 12)
                     if x.googleClientReady {
-                        HStack { Badge("Saved", tone: .green); Text("Your OAuth client is stored in the Keychain.").font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                        HStack { Badge("Saved", tone: .green); Text("Your OAuth client is stored in the Keychain.").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary) }
                             .padding(.bottom, 12)
                     } else {
                         Text("In Google Cloud Console: create a project, enable the Gmail API and Google Calendar API, then create an OAuth client of type “Desktop app”. Paste its ID and secret here.")
-                            .font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx2).fixedSize(horizontal: false, vertical: true)
+                            .font(OmiType.body(13.5)).foregroundStyle(OmiColor.primary).fixedSize(horizontal: false, vertical: true)
                         TextField("Client ID", text: $x.googleClientID).textFieldStyle(.roundedBorder)
                         SecureField("Client secret", text: $x.googleClientSecret).textFieldStyle(.roundedBorder)
                         HStack {
@@ -292,18 +292,18 @@ struct GooglePage: View {
             }
             SettingsCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("2. Accounts").font(OmiTheme.label(13)).foregroundStyle(OmiTheme.tx3).padding(.top, 12)
+                    Text("2. Accounts").font(OmiType.label(13)).foregroundStyle(OmiColor.secondary).padding(.top, 12)
                     if x.googleAccounts.isEmpty {
-                        Text("No account connected yet. Omi uses the first one for Gmail and Calendar.").font(OmiTheme.body(13.5)).foregroundStyle(OmiTheme.tx3)
+                        Text("No account connected yet. Omi uses the first one for Gmail and Calendar.").font(OmiType.body(13.5)).foregroundStyle(OmiColor.secondary)
                     }
                     ForEach(x.googleAccounts) { a in
                         HStack {
-                            Text(a.title).font(OmiTheme.body(14.5)).foregroundStyle(OmiTheme.tx)
+                            Text(a.title).font(OmiType.body(14.5)).foregroundStyle(OmiColor.primary)
                             Spacer()
                             Button("Disconnect") { x.onDisconnectGoogle(a.id) }.buttonStyle(SoftButtonStyle())
                         }
                     }
-                    if !x.googleStatus.isEmpty { Text(x.googleStatus).font(OmiTheme.meta(13)).foregroundStyle(OmiTheme.tx3) }
+                    if !x.googleStatus.isEmpty { Text(x.googleStatus).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary) }
                     HStack {
                         Spacer()
                         Button("Connect Google account") { x.onConnectGoogle() }.buttonStyle(InkButtonStyle()).disabled(!x.googleClientReady)
