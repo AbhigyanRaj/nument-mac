@@ -655,6 +655,15 @@ final class VoiceCoordinator {
         }
     }
 
+    private static var lastFiller = ""
+    static func nextFiller(hindi: Bool) -> String {
+        let pool = hindi ? ["हाँ,", "ठीक है,", "अच्छा,", "एक सेकंड,"] : ["Okay,", "Sure,", "Got it,", "Hmm,", "Right,", "One sec,"]
+        var pick = pool.randomElement() ?? pool[0]
+        if pick == lastFiller { pick = pool.first { $0 != lastFiller } ?? pick }
+        lastFiller = pick
+        return pick
+    }
+
     /// Proactive cards (brief, nudges, reminders) can say one short line when Omi is free.
     func speakNotice(_ text: String) {
         guard mode == .idle, !isSpeaking, !inCall(), let setup = speechSetup else { return }
@@ -718,6 +727,18 @@ final class VoiceCoordinator {
             self.mode = .idle
             self.panel.model.state = .problem(title: "That took too long, so I stopped. Try again?", detail: "", options: ["Try again"])
             self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
+        }
+        // Natural acknowledgement: if the real answer isn't speaking within ~0.7 s, say a short "Okay," first so
+        // the owner never sits in silence. Varied, and skipped entirely when the answer comes quickly.
+        if let out = voiceOut {
+            let hindi = Self.spokenLanguage(for: said) != .english
+            let turnID = currentTurnID
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self, self.currentTurnID == turnID, self.mode == .thinking, !self.ackSent, !self.pendingConfirm else { return }
+                self.ackSent = true
+                out.yield(Self.nextFiller(hindi: hindi) + "\n\n")   // paragraph break: spoken right away on its own
+            }
         }
         turnTask = Task { [weak self] in
             var spoken = "", display = ""

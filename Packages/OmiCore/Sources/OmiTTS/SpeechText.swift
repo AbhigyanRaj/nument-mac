@@ -80,7 +80,13 @@ public struct SpeechText: Sendable, Equatable {
                 return inner.replacingOccurrences(of: "_", with: " ")
             }
             removedCode = true
-            return ""
+            // Paths and file names keep the sentence intact: "App/Foo/VoiceCoordinator.swift" -> "VoiceCoordinator".
+            let last = inner.split(separator: "/").last.map(String.init) ?? inner
+            let base = last.split(separator: ".").first.map(String.init) ?? last
+            if !base.isEmpty, P.simpleCode.matches(base), base.count <= 40 {
+                return base.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            }
+            return "this"
         }
         // 4. Markdown structure and emphasis.
         text = Self.stripMarkdownLines(text)
