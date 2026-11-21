@@ -196,6 +196,10 @@ public struct ContextBuilder: Sendable {
             }
         }
         messages += recent.reversed()
+        if input.language != .english {
+            // Right next to the request, where the model can't miss it (it sometimes drifted into Roman Hinglish).
+            messages.append(.system("Reply in natural Hindi written in Devanagari script (देवनागरी). Never use Roman letters for Hindi words. Avoid gendered first-person verbs about yourself."))
+        }
         messages.append(.user(mask(input.userText)))
         return BuiltContext(messages: messages, cachePrefixEnd: prefixEnd, maskResults: results)
     }
