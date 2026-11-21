@@ -41,6 +41,8 @@ public struct AgentConfiguration: Sendable {
     public var chatBudgets = ContextBudgets.chat
     /// `prepareTurn` may start chat requests before the owner finishes (C2).
     public var speculativeChat = true
+    /// Also start action turns early (tool calls stay buffered until the turn is committed with the same words).
+    public var speculativeAgent = true
     /// An uncommitted speculative request is dropped after this long.
     public var speculationLifetime: Duration = .seconds(15)
     public var risk = RiskEngine()

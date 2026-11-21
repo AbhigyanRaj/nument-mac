@@ -253,6 +253,22 @@
   args: { seconds: "{d}" }
   reply: { en: "Timer set for {d}.", hi: "{d} का टाइमर लगा दिया।" }
 
+- id: volume.get
+  patterns:
+    - "(whats|what is) [my|the] [current] volume [level|now|right now|at]"
+    - "how loud is [it|my mac] [now]"
+    - "current volume [level]"
+  tool: system.get_volume
+  reply: { en: "", hi: "" }
+
+- id: battery.get
+  patterns:
+    - "(whats|what is|how is) [my|the] battery [level|percentage|status|at|now]"
+    - "how much battery [do i have|is left|left|have i got]"
+    - "battery [level|percentage|status]"
+  tool: system.battery
+  reply: { en: "", hi: "" }
+
 - id: time.now
   patterns:
     - "what time is it [now]"

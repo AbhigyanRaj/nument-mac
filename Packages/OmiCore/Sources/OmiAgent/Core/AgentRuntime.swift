@@ -169,12 +169,12 @@ public actor AgentRuntime {
         if let s = speculation, s.key == key { return true }
         discardSpeculation(reason: "replaced")
         let generation = speculationGeneration
-        guard !turnRunning, deps.rules?.match(trimmed) == nil, routesToChat(trimmed, live: live) else { return false }
+        guard !turnRunning, deps.rules?.match(trimmed) == nil, config.speculativeAgent || routesToChat(trimmed, live: live) else { return false }
         let lang = language ?? TurnLanguage.detect(trimmed)
         let masker = await makeMasker()
         let mentioned = mentionedEntities(trimmed, masker: masker)
         guard let context = try? await buildContext(trimmed, live: live, language: lang, masker: masker, mentioned: mentioned),
-              context.job == .chat, generation == speculationGeneration, !turnRunning
+              context.job == .chat || config.speculativeAgent, generation == speculationGeneration, !turnRunning
         else { return false }
         var audit = OutboundAuditSummary(model: "agent", date: clock.now)
         for r in context.maskResults { audit.add(r) }
@@ -700,7 +700,8 @@ public actor AgentRuntime {
 
         var context: TurnContext
         var firstStream: AsyncThrowingStream<LLMEvent, any Error>?
-        if let p = prefetched, p.language == run.language, routesToChat(text, live: run.input.live) {
+        if let p = prefetched, p.language == run.language,
+           (p.context.job == .agent && config.speculativeAgent) || routesToChat(text, live: run.input.live) {
             context = p.context
             firstStream = p.stream
             Log.event(.agent, "speculation_used", ["lead_ms": .count(Int(clock.now.timeIntervalSince(p.started) * 1000))])

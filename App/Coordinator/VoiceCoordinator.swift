@@ -719,8 +719,7 @@ final class VoiceCoordinator {
             let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
             let q = await qwenFinal?.value
             let qwenText = q.map { DictationCleanup.clean($0.text, codeMode: false) } ?? ""
-            var said = Self.chooseTranscript(apple: apple, qwen: qwenText, prefix: self.capturePrefix, voicedMs: voicedMs)
-            said = VocabularySnapper(terms: self.allHints).snap(Self.fixNames(said))
+            var said = self.finalWords(apple: apple, qwen: qwenText, voicedMs: voicedMs, stripWake: false)
             let finalMs = Int(Date().timeIntervalSince(endedAt) * 1000)
             if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("HEARD final_ms=\(finalMs)\n  apple: \(apple)\n  qwen:  \(qwenText)\n  final: \(said)"); fflush(stdout) }
             Log.event(.perf, "turn_transcript", ["final_ms": .int(Int64(finalMs)), "qwen": .bool(!qwenText.isEmpty), "apple_empty": .bool(apple.isEmpty)])
@@ -878,14 +877,13 @@ final class VoiceCoordinator {
         guard let path = ProcessInfo.processInfo.environment["OMI_LISTEN_AUDIO"],
               let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
         let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-        let ring = engine.ring
+        TestAudioFeed.shared.arm()   // the real mic is replaced by silence + this clip, in real time
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(4))
             self?.toggleOmi()
             try? await Task.sleep(for: .milliseconds(400))
             print("LISTEN inject \(samples.count) samples"); fflush(stdout)
-            let padded = samples + [Float](repeating: 0, count: 1_600)
-            padded.withUnsafeBufferPointer { ring.write($0) }
+            TestAudioFeed.shared.enqueue(samples)
         }
     }
 
@@ -1351,10 +1349,15 @@ final class VoiceCoordinator {
                 // think early on what's been said (chat turns only; no actions).
                 if quietFor >= 0.2, self.mode == .listening, !self.confirmListening {
                     self.startEarlyFinal(voiceEnd: clock.voiceEnd())
-                    if !text.isEmpty, text != self.speculatedText {
-                        self.speculatedText = text
-                        let words = self.spotter.spot(text).map { $0.remainder.isEmpty ? text : $0.remainder } ?? text
-                        Task { await self.runtime?.prepareTurn(text: words) }
+                    // Think early on Apple's words, run through the same pipeline as the final transcript; Qwen's early
+                    // pass replaces them if it hears something different (the request restarts only when words differ).
+                    if !text.isEmpty, self.lastEarlyText.isEmpty {
+                        let words = self.finalWords(apple: text, qwen: "", voicedMs: 1_000)
+                        if !words.isEmpty, words != self.speculatedText {
+                            self.speculatedText = words
+                            let live = LiveContextCapture.capture()
+                            Task { await self.runtime?.prepareTurn(text: words, live: live) }
+                        }
                     }
                 }
                 let needed = Self.endpointSilence(for: text)
@@ -1379,7 +1382,16 @@ final class VoiceCoordinator {
         let end = voiceEnd + 4_800   // 0.3 s tail: the last syllable's release
         let task = Task { [weak self] () -> Transcript? in
             let t = await self?.qwenTranscript(deadline: .seconds(4), until: end)
-            if let text = t?.text, let self, text != self.lastEarlyText { self.lastEarlyText = text; self.lastWordsAt = Date() }
+            if let text = t?.text, let self, text != self.lastEarlyText {
+                self.lastEarlyText = text; self.lastWordsAt = Date()
+                // Think early on exactly what the final transcript will be if the owner stops here.
+                let words = self.finalWords(apple: "", qwen: DictationCleanup.clean(text, codeMode: false), voicedMs: 1_000)
+                if self.mode == .listening, !self.confirmListening, !words.isEmpty, words != self.speculatedText {
+                    self.speculatedText = words
+                    let live = LiveContextCapture.capture()   // the same front app / selection the turn will see
+                    Task { await self.runtime?.prepareTurn(text: words, live: live) }
+                }
+            }
             return t
         }
         earlyFinal = (voiceEnd, task)
@@ -1398,6 +1410,15 @@ final class VoiceCoordinator {
         let seconds = Double((end ?? engine.ring.endIndex) - captureStart) / 16_000
         let budget = min(4.0, max(1.5, seconds * 0.15))
         return Task { [weak self] in await self?.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)), until: end) }
+    }
+
+    /// The transcript pipeline shared by the early (speculative) pass and the end of the turn, so both produce the
+    /// same words and the early request can be reused.
+    private func finalWords(apple: String, qwen: String, voicedMs: Int, stripWake: Bool = true) -> String {
+        var said = Self.chooseTranscript(apple: apple, qwen: qwen, prefix: capturePrefix, voicedMs: voicedMs)
+        said = VocabularySnapper(terms: allHints).snap(Self.fixNames(said))
+        if stripWake, let hit = spotter.spot(said), !hit.remainder.isEmpty { said = hit.remainder }
+        return said
     }
 
     /// Silence that ends a turn: short after a finished sentence, patient after "and / to / matlab…", never mid-word.

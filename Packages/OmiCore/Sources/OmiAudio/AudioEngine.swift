@@ -107,7 +107,13 @@ final class TapProcessor: @unchecked Sendable {
         stats.nativeFrames.add(frames, ordering: .relaxed)
         if frames > stats.largestBuffer.load(ordering: .relaxed) { stats.largestBuffer.store(frames, ordering: .relaxed) }
         let ring = self.ring
-        converter.process(buffer) { ring.write($0) }
+        converter.process(buffer) { chunk in
+            if TestAudioFeed.enabled, let sub = TestAudioFeed.shared.take(chunk.count) {
+                sub.withUnsafeBufferPointer { ring.write($0) }
+            } else {
+                ring.write(chunk)
+            }
+        }
     }
 }
 
