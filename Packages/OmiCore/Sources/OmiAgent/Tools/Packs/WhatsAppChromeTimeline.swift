@@ -14,10 +14,19 @@ extension ToolPack {
 
 /// App-provided WhatsApp access (the live driver is MainActor; the app wraps it).
 public protocol WhatsAppService: Sendable {
+    /// The chat list for an owner request (may bring WhatsApp forward). Throws when it couldn't be read.
     func chats() async throws -> [WhatsAppUI.ChatRow]
+    /// The chat list with where it came from. `front: false` = background poll: never moves focus, throws if hidden.
+    func chatList(front: Bool) async throws -> WhatsAppUI.ChatListRead
     func read(_ chat: String, limit: Int) async throws -> [WhatsAppUI.Message]
     func send(_ text: String, to chat: String) async throws -> ToolResult
     func call(_ chat: String, video: Bool) async throws -> ToolResult
+}
+
+extension WhatsAppService {
+    public func chatList(front: Bool) async throws -> WhatsAppUI.ChatListRead {
+        WhatsAppUI.ChatListRead(rows: try await chats(), source: .accessibility)
+    }
 }
 
 /// WhatsApp (Step 20). Names resolve against WhatsApp's own chat list ("maa" → "Mom ❤️").
@@ -55,13 +64,38 @@ enum WhatsAppPack {
 
     static let unread = ToolDefinition(
         name: "whatsapp.unread_summary", description: "Chats with unread WhatsApp messages (from the chat list previews; does not mark anything read).",
-        schema: .object([]), risk: .safe, timeout: .seconds(15), pack: .whatsapp, outputClass: .c2, untrustedOutput: true
+        schema: .object([]), risk: .safe, timeout: .seconds(25), pack: .whatsapp, outputClass: .c2, untrustedOutput: true
     ) { _, ctx in
         guard let wa = await ctx.services.whatsapp?() else { return .fail(notReady) }
-        let rows = try await wa.chats().filter { $0.unread > 0 }
-        guard !rows.isEmpty else { return .ok("No unread WhatsApp messages.") }
-        let lines = rows.prefix(10).map { "\($0.name) (\($0.unread)): \(Minimizer.truncate($0.preview, max: 200))" }
-        return .ok(lines.joined(separator: "\n"))
+        let list: WhatsAppUI.ChatListRead
+        do { list = try await wa.chatList(front: true) } catch let e as ToolError { return .fail(AgentRuntime.describe(e)) }
+        return unreadSummary(list)
+    }
+
+    /// "No unread" only from a positive read of the list with zero unread markers (and no unread count on the sidebar).
+    static func unreadSummary(_ list: WhatsAppUI.ChatListRead) -> ToolResult {
+        guard !list.rows.isEmpty else { return .fail(WhatsAppUI.unreadableMessage) }
+        let rows = list.unread
+        let data: BridgeJSON = ["source": .string(list.source.rawValue), "chats_read": .number(Double(list.rows.count)),
+                                "unread_chats": .number(Double(max(rows.count, list.unreadBadge ?? 0)))]
+        let fromVision = list.source == .vision
+        guard !rows.isEmpty else {
+            if let badge = list.unreadBadge, badge > 0 {
+                return .ok("WhatsApp shows \(badge) unread chat\(badge == 1 ? "" : "s"), but I couldn't see which.", data: data, verified: false)
+            }
+            return fromVision
+                ? .ok("I don't see unread chats on WhatsApp's screen.", data: data, verified: false)
+                : .ok("No unread WhatsApp messages.", data: data)
+        }
+        var lines = rows.prefix(10).map { r -> String in
+            let preview = Minimizer.truncate(r.preview, max: 200)
+            return "\(r.name) (\(r.unread)): \(preview.isEmpty ? "(no preview)" : preview)"
+        }
+        if let badge = list.unreadBadge, badge > rows.count {
+            let more = badge - rows.count
+            lines.append("\(more) more unread chat\(more == 1 ? "" : "s") further down the list.")
+        }
+        return .ok(lines.joined(separator: "\n"), data: data, verified: !fromVision)
     }
 
     static let read = ToolDefinition(
@@ -73,8 +107,10 @@ enum WhatsAppPack {
         let name = try ToolKit.required(args, "chat")
         let target = try resolve(name, in: try await wa.chats(), lexicon: ctx.services.lexicon).get()
         let msgs = try await wa.read(target, limit: min(args.int("limit") ?? 15, 15))
-        let text = msgs.map { "\($0.fromMe ? "Me" : target): \(Minimizer.truncate($0.text, max: 300))" }.joined(separator: "\n")
-        return .ok(text.isEmpty ? "No messages found in \(target)." : text, data: ["chat": .string(target)])
+        let text = msgs.map { "\($0.fromMe ? "Me" : ($0.sender ?? target)): \(Minimizer.truncate($0.text, max: 300))" }.joined(separator: "\n")
+        // An empty read means the conversation wasn't readable, not that the chat is empty.
+        guard !text.isEmpty else { return .fail("I opened \(target) but couldn't read its messages.") }
+        return .ok(text, data: ["chat": .string(target)])
     }
 
     static let send = ToolDefinition(

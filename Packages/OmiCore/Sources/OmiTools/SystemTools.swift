@@ -47,6 +47,17 @@ public enum SystemTools {
         return AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
     }
 
+    /// Current mute state of the default output (nil = not readable).
+    public static func isMuted() -> Bool? {
+        guard let dev = defaultOutputDevice() else { return nil }
+        var value = UInt32(0)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput,
+                                              mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &value) == noErr else { return nil }
+        return value != 0
+    }
+
     static func defaultOutputDevice() -> AudioDeviceID? {
         var dev = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -94,11 +105,19 @@ public enum SystemTools {
             tell application "System Events" to tell appearance preferences
                 set prev to dark mode
                 set dark mode to \(dark)
-                return prev
+                return (prev as string) & "|" & (dark mode as string)
             end tell
             """)
         switch result {
-        case .success(let prev): return .ok(dark ? "Dark mode on." : "Light mode on.", undo: .setAppearanceDark(prev == "true"))
+        case .success(let s):
+            let parts = s.split(separator: "|").map(String.init)
+            let prev = parts.first ?? ""
+            let now = parts.count > 1 ? parts[1] : ""
+            guard now == String(dark) else {
+                return ToolResult(ok: true, summary: "I asked for \(dark ? "dark" : "light") mode, but it didn't change.", data: .null,
+                                  verification: .unverified("read-back \(now)"), undo: nil)
+            }
+            return .ok(dark ? "Dark mode on." : "Light mode on.", undo: .setAppearanceDark(prev == "true"))
         case .failure(let e): return .fail(e.localizedDescription)
         }
     }
@@ -129,7 +148,18 @@ public actor AppleScriptRunner {
         }
     }
 
-    public func run(_ source: String) -> Result<String, ScriptError> {
+    private var warmed = false
+
+    public func run(_ source: String) async -> Result<String, ScriptError> {
+        // The first NSAppleScript use must happen on the main thread (it loads the OSA component there); off-main it
+        // can block forever, which looked like "Spotify didn't answer" or a tool timeout.
+        if !warmed {
+            warmed = true
+            await MainActor.run {
+                var e: NSDictionary?
+                _ = NSAppleScript(source: "return 1")?.executeAndReturnError(&e)
+            }
+        }
         let script: NSAppleScript
         if let cached = cache[source] { script = cached } else {
             guard let s = NSAppleScript(source: source) else { return .failure(.failed("Bad script", -1)) }

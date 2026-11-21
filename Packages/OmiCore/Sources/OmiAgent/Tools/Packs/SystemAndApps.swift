@@ -30,7 +30,9 @@ enum SystemPack {
         pack: .system
     ) { args, _ in
         let on = args.bool("on") ?? true
-        return SystemTools.setMuted(on) ? .ok(on ? "Muted." : "Unmuted.") : .fail("Couldn't change mute.")
+        guard SystemTools.setMuted(on) else { return .fail("Couldn't change mute.") }
+        return SystemTools.isMuted() == on ? .ok(on ? "Muted." : "Unmuted.")
+            : .ok(on ? "I tried to mute, but the sound still shows on." : "I tried to unmute, but it still shows muted.", verified: false)
     }
 
     static let battery = ToolDefinition(
@@ -96,7 +98,7 @@ enum AppsPack {
         case .success(let app):
             let file = await ProjectDiscovery.directory(args.string("file"), ctx).map { URL(fileURLWithPath: $0) }
             var result = await AppTools.open(bundleID: app.id, file: file)
-            if result.ok { result.summary = "Opened \(app.name)." }
+            if result.ok { result.summary = result.verification == .verified ? "Opened \(app.name)." : "I asked \(app.name) to open, but it isn't in front yet." }
             return result
         }
     }
@@ -118,7 +120,9 @@ enum AppsPack {
         case .success(let app):
             let force = args.bool("force") ?? false
             var result = await AppTools.quit(bundleID: app.id, force: force)
-            if result.ok, result.summary != "It wasn't running." { result.summary = "Closed \(app.name)." }
+            if result.ok, result.data["noop"]?.boolValue != true {
+                result.summary = result.verification == .verified ? "Closed \(app.name)." : "I asked \(app.name) to quit, but it's still open. It may be asking to save."
+            }
             return result
         }
     }

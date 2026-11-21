@@ -420,6 +420,8 @@ public actor AgentRuntime {
             reply = result.summary
         } else if result.data["noop"]?.boolValue == true {
             reply = result.summary   // "It wasn't running.": the rule's "Closed Zoom." would be untrue
+        } else if case .unverified = result.verification, !config.dryRun {
+            reply = result.summary   // not confirmed: the tool's honest wording, never the rule's canned "done"
         } else if !match.reply.isEmpty {
             reply = match.reply
         } else {

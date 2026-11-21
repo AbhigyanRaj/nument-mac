@@ -34,19 +34,30 @@ public enum AppTools {
             if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID { return .ok("Opened.") }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return .ok("Opened.", verified: false)
+        return .ok("I asked it to open, but it isn't in front yet.", verified: false)
     }
 
-    public static func quit(bundleID: String, force: Bool = false) -> ToolResult {
+    /// Quits and waits (≤ 3 s) for the app to actually exit; an app showing "save changes?" stays open → unverified.
+    public static func quit(bundleID: String, force: Bool = false) async -> ToolResult {
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard !apps.isEmpty else { return .ok("It wasn't running.", data: ["noop": true]) }
         for a in apps { _ = force ? a.forceTerminate() : a.terminate() }
-        return .ok(force ? "Force quit." : "Quit.", verified: false)
+        for _ in 0..<30 {
+            if apps.allSatisfy(\.isTerminated) { return .ok(force ? "Force quit." : "Quit.") }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return .ok("I asked it to quit, but it's still open. It may be asking to save.", verified: false)
     }
 
-    public static func hide(bundleID: String) -> ToolResult {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).forEach { $0.hide() }
-        return .ok("Hidden.")
+    public static func hide(bundleID: String) async -> ToolResult {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard !apps.isEmpty else { return .ok("It isn't open.", data: ["noop": true]) }
+        apps.forEach { $0.hide() }
+        for _ in 0..<10 {
+            if apps.allSatisfy(\.isHidden) { return .ok("Hidden.") }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return .ok("I asked it to hide, but its windows still show.", verified: false)
     }
 
     public enum Layout: String, Sendable, CaseIterable { case left, right, maximize, center, leftThird, middleThird, rightThird }
@@ -82,7 +93,16 @@ public enum AppTools {
         guard let pos = AXValueCreate(.cgPoint, &origin), let sz = AXValueCreate(.cgSize, &size) else { return .fail("Couldn't move the window.") }
         AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pos)
         AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sz)
-        return .ok("Done.", verified: false)
+        // Read back: apps may refuse or clamp (minimum sizes), so only the origin has to match closely.
+        var pRef: CFTypeRef?, sRef: CFTypeRef?
+        var gotP = CGPoint.zero, gotS = CGSize.zero
+        if AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &pRef) == .success, let pRef,
+           AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sRef) == .success, let sRef {
+            AXValueGetValue(unsafeDowncast(pRef, to: AXValue.self), .cgPoint, &gotP)
+            AXValueGetValue(unsafeDowncast(sRef, to: AXValue.self), .cgSize, &gotS)
+            if abs(gotP.x - r.minX) <= 24, abs(gotP.y - r.minY) <= 24, gotS.width >= r.width * 0.6 { return .ok("Done.") }
+        }
+        return .ok("I tried to move the window, but it didn't end up where I asked.", verified: false)
     }
 }
 
@@ -95,6 +115,13 @@ public enum FileTools {
     @MainActor
     public static func find(query: String, kind: String? = nil, after: Date? = nil, before: Date? = nil,
                             limit: Int = 20, timeout: Duration = .seconds(2)) async -> [Found] {
+        await findDetailed(query: query, kind: kind, after: after, before: before, limit: limit, timeout: timeout).found
+    }
+
+    /// Like `find`, plus whether Spotlight finished gathering (false = timed out, so an empty list proves nothing).
+    @MainActor
+    public static func findDetailed(query: String, kind: String? = nil, after: Date? = nil, before: Date? = nil,
+                                    limit: Int = 20, timeout: Duration = .seconds(2)) async -> (found: [Found], complete: Bool) {
         var preds: [NSPredicate] = []
         let words = query.split(separator: " ").map(String.init).filter { !$0.isEmpty }
         for w in words { preds.append(NSPredicate(format: "(kMDItemDisplayName CONTAINS[cd] %@) OR (kMDItemTextContent CONTAINS[cd] %@)", w, w)) }
@@ -108,7 +135,7 @@ public enum FileTools {
         }
         if let after { preds.append(NSPredicate(format: "kMDItemLastUsedDate >= %@ OR kMDItemContentModificationDate >= %@", after as NSDate, after as NSDate)) }
         if let before { preds.append(NSPredicate(format: "kMDItemContentModificationDate <= %@", before as NSDate)) }
-        guard !preds.isEmpty else { return [] }
+        guard !preds.isEmpty else { return ([], true) }
 
         let q = NSMetadataQuery()
         q.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: preds)
@@ -117,7 +144,7 @@ public enum FileTools {
         return await withCheckedContinuation { cont in
             var token: NSObjectProtocol?
             var finished = false
-            let finish: @MainActor () -> Void = {
+            let finish: @MainActor (Bool) -> Void = { complete in
                 guard !finished else { return }
                 finished = true
                 q.stop()
@@ -127,13 +154,13 @@ public enum FileTools {
                     return Found(path: path, name: (path as NSString).lastPathComponent,
                                  lastUsed: item.value(forAttribute: "kMDItemLastUsedDate") as? Date)
                 }
-                cont.resume(returning: results)
+                cont.resume(returning: (results, complete))
             }
             token = NotificationCenter.default.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: q, queue: .main) { _ in
-                MainActor.assumeIsolated { finish() }
+                MainActor.assumeIsolated { finish(true) }
             }
             q.start()
-            Task { @MainActor in try? await Task.sleep(for: timeout); finish() }
+            Task { @MainActor in try? await Task.sleep(for: timeout); finish(false) }   // timed out: results may be partial
         }
     }
 

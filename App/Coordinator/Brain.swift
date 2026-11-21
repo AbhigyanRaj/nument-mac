@@ -65,7 +65,7 @@ enum Brain {
         let rules = try RulesEngine(data: rulesData, appLookup: RulesEngine.appLookup(appResolver))
         let recall = Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
         let lexicon = (try? Data(contentsOf: res.appendingPathComponent("Lexicons/relationships.json"))).flatMap { try? RelationshipLexicon(data: $0) }
-        let whatsapp = AppWhatsApp()
+        let whatsapp = AppWhatsApp(vision: WhatsAppVisionReader(llm: llm))
         var gmail: (@Sendable () async -> (any MailService)?)?
         var calendar: (@Sendable () async -> (any CalendarService)?)?
         if let google {
@@ -99,10 +99,18 @@ struct StoreLLMCallRecorder: LLMCallRecorder {
     }
 }
 
-/// WhatsAppService backed by the MainActor driver.
+/// WhatsAppService backed by the MainActor driver (one shared driver). `vision` adds the screenshot fallback for
+/// owner-initiated chat list reads; background polls never use it.
 final class AppWhatsApp: WhatsAppService, @unchecked Sendable {
     @MainActor private static let driver = WhatsAppDriver()
+    init(vision: WhatsAppVisionReader? = nil) {
+        guard let vision else { return }
+        Task { @MainActor in Self.driver.vision = { pid in try await vision.read(pid: pid) } }
+    }
     func chats() async throws -> [WhatsAppUI.ChatRow] { try await Task { @MainActor in try await Self.driver.chats() }.value }
+    func chatList(front: Bool) async throws -> WhatsAppUI.ChatListRead {
+        try await Task { @MainActor in try await Self.driver.chatList(front: front) }.value
+    }
     func read(_ chat: String, limit: Int) async throws -> [WhatsAppUI.Message] {
         try await Task { @MainActor in try await Self.driver.readMessages(chat, limit: limit) }.value
     }

@@ -319,7 +319,7 @@ public actor ProactiveEngine {
     static func briefChats(_ sources: ProactiveSources, _ clock: any OmiClock) async -> [WhatsAppUI.ChatRow]? {
         guard await sources.whatsappReady(), let wa = await sources.whatsapp?() else { return nil }
         return await Race.run(timeout: .seconds(6), clock: clock) {
-            ((try? await wa.chats()) ?? []).filter { $0.unread > 0 }
+            ((try? await wa.chatList(front: false).rows) ?? []).filter { $0.unread > 0 }
         } ?? []
     }
 
@@ -493,7 +493,7 @@ public actor ProactiveEngine {
            lastWhatsAppPoll.map({ now.timeIntervalSince($0) >= whatsappInterval }) ?? true, await sources.whatsappReady(),
            let wa = await sources.whatsapp?() {
             lastWhatsAppPoll = now
-            chats = try? await wa.chats()
+            chats = try? await wa.chatList(front: false).rows   // background: never moves focus
         }
         var mail: (any MailService)?
         if active.contains(where: { $0.kind == .emailFrom }), lastMailPoll.map({ now.timeIntervalSince($0) >= mailInterval }) ?? true {

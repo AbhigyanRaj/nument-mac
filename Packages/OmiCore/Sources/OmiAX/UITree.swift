@@ -10,11 +10,14 @@ public protocol UITreeNode: Sendable {
     var value: String? { get }
     var placeholder: String? { get }
     var nodeChildren: [any UITreeNode] { get }
+    /// Action names, including custom ones ("Name:Read\nTarget:…" in Catalyst apps).
+    var nodeActions: [String] { get }
 }
 
 extension AXNode: UITreeNode {
     public var placeholder: String? { attr("AXPlaceholderValue") }
     public var nodeChildren: [any UITreeNode] { children }
+    public var nodeActions: [String] { actions }
 }
 
 public extension UITreeNode {
@@ -71,10 +74,12 @@ public struct FakeNode: UITreeNode {
     public var value: String?
     public var placeholder: String?
     public var kids: [FakeNode]
+    public var actions: [String]
     public var nodeChildren: [any UITreeNode] { kids }
+    public var nodeActions: [String] { actions }
     public init(_ role: String, title: String? = nil, desc: String? = nil, id: String? = nil, value: String? = nil,
-                placeholder: String? = nil, subrole: String? = nil, _ kids: [FakeNode] = []) {
+                placeholder: String? = nil, subrole: String? = nil, actions: [String] = [], _ kids: [FakeNode] = []) {
         self.role = role; self.title = title; self.desc = desc; self.identifier = id; self.value = value
-        self.placeholder = placeholder; self.subrole = subrole; self.kids = kids
+        self.placeholder = placeholder; self.subrole = subrole; self.actions = actions; self.kids = kids
     }
 }
