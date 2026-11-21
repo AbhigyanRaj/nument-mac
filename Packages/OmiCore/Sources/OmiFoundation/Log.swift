@@ -46,29 +46,30 @@ extension LogValue: ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, Expr
     public init(booleanLiteral value: Bool) { self = .bool(value) }
 }
 
-/// Thin facade over `os.Logger` (Step 3.1).
+/// Thin facade over `os.Logger` (Step 3.1) that also mirrors every line to the local file log.
 ///
-/// - Use the category loggers directly with explicit privacy for anything dynamic:
+/// - Use the category loggers with explicit privacy for anything dynamic:
 ///   `Log.asr.info("final ready in \(ms, privacy: .public) ms text=\(text, privacy: .private)")`.
-/// - Use `Log.event(...)` for metadata-only events; those also reach the debug file log.
+///   Private values (and strings without a privacy argument) never reach the file: they become `<private>`.
+/// - Use `Log.event(...)` for metadata-only events.
 public enum Log {
     public static let subsystem = OmiIdentifiers.logSubsystem
 
-    public static let app = Logger(subsystem: subsystem, category: LogCategory.app.rawValue)
-    public static let audio = Logger(subsystem: subsystem, category: LogCategory.audio.rawValue)
-    public static let wake = Logger(subsystem: subsystem, category: LogCategory.wake.rawValue)
-    public static let asr = Logger(subsystem: subsystem, category: LogCategory.asr.rawValue)
-    public static let tts = Logger(subsystem: subsystem, category: LogCategory.tts.rawValue)
-    public static let llm = Logger(subsystem: subsystem, category: LogCategory.llm.rawValue)
-    public static let agent = Logger(subsystem: subsystem, category: LogCategory.agent.rawValue)
-    public static let tools = Logger(subsystem: subsystem, category: LogCategory.tools.rawValue)
-    public static let memory = Logger(subsystem: subsystem, category: LogCategory.memory.rawValue)
-    public static let bridge = Logger(subsystem: subsystem, category: LogCategory.bridge.rawValue)
-    public static let store = Logger(subsystem: subsystem, category: LogCategory.store.rawValue)
-    public static let ui = Logger(subsystem: subsystem, category: LogCategory.ui.rawValue)
-    public static let perf = Logger(subsystem: subsystem, category: LogCategory.perf.rawValue)
+    public static let app = OmiLogger(.app)
+    public static let audio = OmiLogger(.audio)
+    public static let wake = OmiLogger(.wake)
+    public static let asr = OmiLogger(.asr)
+    public static let tts = OmiLogger(.tts)
+    public static let llm = OmiLogger(.llm)
+    public static let agent = OmiLogger(.agent)
+    public static let tools = OmiLogger(.tools)
+    public static let memory = OmiLogger(.memory)
+    public static let bridge = OmiLogger(.bridge)
+    public static let store = OmiLogger(.store)
+    public static let ui = OmiLogger(.ui)
+    public static let perf = OmiLogger(.perf)
 
-    public static func logger(_ category: LogCategory) -> Logger {
+    public static func logger(_ category: LogCategory) -> OmiLogger {
         switch category {
         case .app: return app
         case .audio: return audio
@@ -88,13 +89,29 @@ public enum Log {
 
     public enum Level: String, Sendable {
         case debug, info, notice, error, fault
+
+        var osType: OSLogType {
+            switch self {
+            case .debug: return .debug
+            case .info: return .info
+            case .notice: return .default
+            case .error: return .error
+            case .fault: return .fault
+            }
+        }
     }
 
     private static let fileSink = Mutex<FileLogSink?>(nil)
 
-    /// Installs (or removes) the debug file log. Only `event`/`error` lines go there — never free text.
+    /// Installs (or removes) the file log. Only masked lines go there: event names, codes, numbers, durations.
     public static func installFileSink(_ sink: FileLogSink?) {
         fileSink.withLock { $0 = sink }
+    }
+
+    /// Writes one already-masked line to the file log (no-op when none is installed). Debug lines are skipped.
+    static func toFile(_ level: Level, _ category: LogCategory, _ message: String) {
+        guard level != .debug, let sink = fileSink.withLock({ $0 }) else { return }
+        sink.write(level: level, category: category, message: message)
     }
 
     /// Logs a metadata-only event: a static name plus public, non-content values.
@@ -103,27 +120,18 @@ public enum Log {
         level: Level = .info
     ) {
         let rendered = render(name: name.description, metadata: Array(metadata))
-        let logger = logger(category)
-        switch level {
-        case .debug: logger.debug("\(rendered, privacy: .public)")
-        case .info: logger.info("\(rendered, privacy: .public)")
-        case .notice: logger.notice("\(rendered, privacy: .public)")
-        case .error: logger.error("\(rendered, privacy: .public)")
-        case .fault: logger.fault("\(rendered, privacy: .public)")
-        }
-        let sink = fileSink.withLock { $0 }
-        sink?.write(level: level, category: category, message: rendered)
+        logger(category).os.log(level: level.osType, "\(rendered, privacy: .public)")
+        toFile(level, category, rendered)
     }
 
     /// Logs an `OmiError`: the code is public, the developer detail is private (redacted in release logs)
     /// and never written to the file log.
     public static func error(_ category: LogCategory, _ error: OmiError, context name: StaticString = "error") {
         let code = error.code.rawValue
-        logger(category).error(
+        logger(category).os.error(
             "\(name.description, privacy: .public) code=\(code, privacy: .public) detail=\(error.underlying ?? "-", privacy: .private)"
         )
-        let sink = fileSink.withLock { $0 }
-        sink?.write(level: .error, category: category, message: "\(name.description) code=\(code)")
+        toFile(.error, category, "\(name.description) code=\(code)")
     }
 
     /// Replaces user content with its length, for places that must mention it without revealing it.
@@ -135,22 +143,118 @@ public enum Log {
     }
 }
 
-/// Debug file log at `~/Library/Logs/Omi/omi-YYYY-MM-DD.log`: one file per day, 14 days kept,
-/// metadata only (event names, durations, error codes).
+/// Privacy of one interpolated value in an `OmiLogger` message (mirrors `OSLogPrivacy`).
+public struct OmiLogPrivacy: Sendable, Equatable {
+    enum Kind: Sendable { case open, hidden, auto }
+    let kind: Kind
+    public static let `public` = OmiLogPrivacy(kind: .open)
+    public static let `private` = OmiLogPrivacy(kind: .hidden)
+    /// Numbers and booleans are public; everything else is private (the `os.Logger` default).
+    public static let auto = OmiLogPrivacy(kind: .auto)
+}
+
+/// A log message built by string interpolation. Keeps a masked rendering (private values → `<private>`) for the
+/// file, and the full rendering for unified logging, where private values stay redacted outside debugging.
+public struct OmiLogMessage: ExpressibleByStringInterpolation, Sendable {
+    public struct StringInterpolation: StringInterpolationProtocol, Sendable {
+        var masked = ""
+        var full = ""
+        var hasPrivate = false
+
+        public init(literalCapacity: Int, interpolationCount: Int) {
+            masked.reserveCapacity(literalCapacity)
+        }
+
+        public mutating func appendLiteral(_ literal: String) {
+            masked += literal
+            full += literal
+        }
+
+        public mutating func appendInterpolation<T>(_ value: T, privacy: OmiLogPrivacy = .auto) {
+            let text = String(describing: value)
+            let open: Bool
+            switch privacy.kind {
+            case .open: open = true
+            case .hidden: open = false
+            case .auto: open = value is any BinaryInteger || value is any BinaryFloatingPoint || value is Bool
+            }
+            full += text
+            if open { masked += text } else { masked += "<private>"; hasPrivate = true }
+        }
+    }
+
+    public let masked: String
+    let full: String
+    let hasPrivate: Bool
+
+    public init(stringLiteral value: String) {
+        masked = value
+        full = value
+        hasPrivate = false
+    }
+
+    public init(stringInterpolation: StringInterpolation) {
+        masked = stringInterpolation.masked
+        full = stringInterpolation.full
+        hasPrivate = stringInterpolation.hasPrivate
+    }
+}
+
+/// `os.Logger` with the same call shape (`Log.app.info("…")`) that also writes the masked line to the file log.
+public struct OmiLogger: Sendable {
+    public let category: LogCategory
+    /// The underlying unified-logging logger.
+    public let os: Logger
+
+    public init(_ category: LogCategory) {
+        self.category = category
+        os = Logger(subsystem: Log.subsystem, category: category.rawValue)
+    }
+
+    public func debug(_ message: OmiLogMessage) { emit(.debug, message) }
+    public func trace(_ message: OmiLogMessage) { emit(.debug, message) }
+    public func info(_ message: OmiLogMessage) { emit(.info, message) }
+    public func notice(_ message: OmiLogMessage) { emit(.notice, message) }
+    public func log(_ message: OmiLogMessage) { emit(.notice, message) }
+    public func warning(_ message: OmiLogMessage) { emit(.error, message) }
+    public func error(_ message: OmiLogMessage) { emit(.error, message) }
+    public func critical(_ message: OmiLogMessage) { emit(.fault, message) }
+    public func fault(_ message: OmiLogMessage) { emit(.fault, message) }
+
+    func emit(_ level: Log.Level, _ message: OmiLogMessage) {
+        if message.hasPrivate {
+            os.log(level: level.osType, "\(message.masked, privacy: .public) | \(message.full, privacy: .private)")
+        } else {
+            os.log(level: level.osType, "\(message.masked, privacy: .public)")
+        }
+        Log.toFile(level, category, message.masked)
+    }
+}
+
+/// Local file log at `~/Library/Logs/Omi/omi.log` (unified logging drops info lines quickly). Masked lines only.
+/// Rotates by size: when the file passes `maxBytes` it becomes `omi.log.1` (older copies dropped), so at most
+/// `keep` files of `maxBytes` exist. Files are created with mode 0600.
 public final class FileLogSink: Sendable {
     private struct State {
-        var day: String?
         var handle: FileHandle?
+        var size = 0
     }
 
     public let directory: URL
-    public let retentionDays: Int
+    public let fileName: String
+    public let maxBytes: Int
+    public let keep: Int
     private let clock: any OmiClock
     private let state = Mutex(State())
 
-    public init(directory: URL, retentionDays: Int = 14, clock: any OmiClock = SystemClock()) {
+    public init(
+        directory: URL, fileName: String = "omi.log", maxBytes: Int = 5 * 1_024 * 1_024, keep: Int = 2,
+        clock: any OmiClock = SystemClock()
+    ) {
         self.directory = directory
-        self.retentionDays = retentionDays
+        self.fileName = fileName
+        self.maxBytes = max(1_024, maxBytes)
+        self.keep = max(1, keep)
         self.clock = clock
     }
 
@@ -158,53 +262,59 @@ public final class FileLogSink: Sendable {
         state.withLock { s in try? s.handle?.close() }
     }
 
-    public func fileURL(for day: String) -> URL {
-        directory.appendingPathComponent("omi-\(day).log")
-    }
+    /// The live file.
+    public var fileURL: URL { directory.appendingPathComponent(fileName) }
+
+    /// `omi.log.1`, `omi.log.2`, … (n ≥ 1).
+    public func rotatedURL(_ n: Int) -> URL { directory.appendingPathComponent("\(fileName).\(n)") }
 
     public func write(level: Log.Level, category: LogCategory, message: String) {
-        let now = clock.now
-        let day = DayKey.string(for: now)
         let stamp = ISO8601DateFormatter.string(
-            from: now, timeZone: .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
-        let line = "\(stamp) \(level.rawValue) [\(category.rawValue)] \(message)\n"
-        var rotated = false
+            from: clock.now, timeZone: .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
+        let flat = message.replacingOccurrences(of: "\n", with: " ")
+        guard let data = "\(stamp) \(level.rawValue) [\(category.rawValue)] \(flat)\n".data(using: .utf8) else { return }
         state.withLock { s in
-            if s.day != day || s.handle == nil {
-                try? s.handle?.close()
-                s.handle = openHandle(for: day)
-                s.day = day
-                rotated = true
+            if s.handle == nil { open(&s) }
+            if s.size > 0, s.size + data.count > maxBytes {
+                rotate(&s)
             }
-            if let handle = s.handle, let data = line.data(using: .utf8) {
-                try? handle.write(contentsOf: data)
-            }
-        }
-        if rotated { prune() }
-    }
-
-    /// Deletes log files older than `retentionDays`.
-    public func prune() {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
-        let cutoff = DayKey.string(for: clock.now.addingTimeInterval(-Double(retentionDays) * 86_400))
-        for file in files where file.hasPrefix("omi-") && file.hasSuffix(".log") {
-            let day = String(file.dropFirst(4).dropLast(4))
-            if day < cutoff {
-                try? fm.removeItem(at: directory.appendingPathComponent(file))
+            guard let handle = s.handle else { return }
+            do {
+                try handle.write(contentsOf: data)
+                s.size += data.count
+            } catch {
+                try? handle.close()
+                s.handle = nil
             }
         }
     }
 
-    private func openHandle(for day: String) -> FileHandle? {
+    private func open(_ s: inout State) {
         let fm = FileManager.default
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = fileURL(for: day)
-        if !fm.fileExists(atPath: url.path) {
-            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        if !fm.fileExists(atPath: fileURL.path) {
+            fm.createFile(atPath: fileURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
-        guard let handle = try? FileHandle(forWritingTo: url) else { return nil }
-        _ = try? handle.seekToEnd()
-        return handle
+        guard let handle = try? FileHandle(forWritingTo: fileURL) else { return }
+        s.size = Int((try? handle.seekToEnd()) ?? 0)
+        s.handle = handle
+    }
+
+    private func rotate(_ s: inout State) {
+        let fm = FileManager.default
+        try? s.handle?.close()
+        s.handle = nil
+        if keep > 1 {
+            try? fm.removeItem(at: rotatedURL(keep - 1))
+            if keep > 2 {
+                for n in stride(from: keep - 2, through: 1, by: -1) where fm.fileExists(atPath: rotatedURL(n).path) {
+                    try? fm.moveItem(at: rotatedURL(n), to: rotatedURL(n + 1))
+                }
+            }
+            try? fm.moveItem(at: fileURL, to: rotatedURL(1))
+        } else {
+            try? fm.removeItem(at: fileURL)
+        }
+        open(&s)
     }
 }

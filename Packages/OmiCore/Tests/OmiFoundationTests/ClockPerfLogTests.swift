@@ -150,19 +150,37 @@ func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
         #expect(Log.redacted("hello Rahul") == "<11 chars>")
     }
 
-    @Test func fileSinkWritesRotatesAndPrunes() throws {
+    @Test func fileSinkWritesAndRotatesBySize() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("omi-log-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let clock = ManualClock()
-        let sink = FileLogSink(directory: dir, retentionDays: 14, clock: clock)
-        let firstDay = DayKey.string(for: clock.now)
+        let sink = FileLogSink(directory: dir, maxBytes: 2_048, keep: 2, clock: ManualClock())
         sink.write(level: .info, category: .asr, message: "final_ready ms=120")
-        let text = try String(contentsOf: sink.fileURL(for: firstDay), encoding: .utf8)
+        let text = try String(contentsOf: sink.fileURL, encoding: .utf8)
         #expect(text.contains("[asr] final_ready ms=120"))
+        let mode = try FileManager.default.attributesOfItem(atPath: sink.fileURL.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
 
-        clock.advance(by: .seconds(15 * 86_400))
-        sink.write(level: .error, category: .store, message: "error code=DB-001")
-        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
-        #expect(files == ["omi-\(DayKey.string(for: clock.now)).log"])
+        for i in 0..<200 { sink.write(level: .error, category: .store, message: "error code=DB-001 n=\(i)") }
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        #expect(files == ["omi.log", "omi.log.1"])
+        for f in files {
+            let size = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(f).path)[.size] as? Int ?? 0
+            #expect(size <= 2_048)
+        }
+        #expect(try String(contentsOf: sink.fileURL, encoding: .utf8).contains("n=199"))
+    }
+
+    @Test func loggerMirrorsMaskedLinesToFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("omi-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir); Log.installFileSink(nil) }
+        let sink = FileLogSink(directory: dir)
+        Log.installFileSink(sink)
+        let secret = "Rahul's number"
+        Log.tools.info("sent ms=\(42) to=\(secret) tool=\("whatsapp.send", privacy: .public) raw=\(secret, privacy: .private)")
+        Log.event(.agent, "turn", ["ms": .count(10)])
+        let text = try String(contentsOf: sink.fileURL, encoding: .utf8)
+        #expect(text.contains("[tools] sent ms=42 to=<private> tool=whatsapp.send raw=<private>"))
+        #expect(text.contains("[agent] turn ms=10"))
+        #expect(!text.contains("Rahul"))
     }
 }
