@@ -341,7 +341,7 @@ struct ProactiveHarness {
         }
         #expect(next.rows.map(\.id) == [String(b)])
         #expect(await h.engine.perform("keep", row: String(b), on: next) == .notice("Kept."))
-        #expect(try await h.memory.fact(a)?.id == a)
+        #expect(try await h.memory.fact(a) == nil)   // forgotten facts are gone (kept on disk until retention purges them)
         #expect(try await h.memory.allActiveFacts().map(\.id) == [b])
         #expect(try await h.memory.fact(b)?.tentative == false)
         await h.engine.delivered(review)
