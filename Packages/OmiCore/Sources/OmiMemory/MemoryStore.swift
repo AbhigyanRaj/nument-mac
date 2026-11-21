@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import OmiFoundation
+import OmiPrivacy
 import OmiStore
 
 // Memory persistence over the v2_memory tables (implementation.md Step 14 / Appendix B).
@@ -28,6 +29,20 @@ public struct Fact: Sendable, Equatable, Identifiable {
     public var lastUsedAt: Date?
     public var useCount: Int
     public var pinned: Bool
+
+    /// The owner asked Omi to remember it (`memory.save`).
+    public var isOwnerSaved: Bool { predicate == Fact.ownerSavedPredicate || predicate == "owner_said" }
+    public static let ownerSavedPredicate = "noted"
+}
+
+/// A past conversation turn found by `MemoryStore.searchTurns`.
+public struct TurnHit: Sendable, Equatable {
+    public var id: String
+    public var sessionID: String
+    /// "user" or "assistant".
+    public var role: String
+    public var text: String
+    public var createdAt: Date
 }
 
 public struct Episode: Sendable, Equatable, Identifiable {
@@ -108,8 +123,50 @@ public struct MemoryStore: Sendable {
         }
     }
 
+    /// A fact that has not been forgotten (superseded facts are returned: history and explicit updates use them).
     public func fact(_ id: Int64) async throws -> Fact? {
-        try await writer.read { db in try Row.fetchOne(db, sql: "SELECT * FROM fact WHERE id = ?", arguments: [id]).map(Self.fact) }
+        try await writer.read { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM fact WHERE id = ? AND deleted_at IS NULL", arguments: [id]).map(Self.fact)
+        }
+    }
+
+    /// Current (not forgotten, not superseded) facts among `ids`, in one query.
+    public func activeFacts(ids: [Int64]) async throws -> [Fact] {
+        guard !ids.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        return try await writer.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT * FROM fact WHERE id IN (\(marks)) AND deleted_at IS NULL AND superseded_by IS NULL",
+                arguments: StatementArguments(ids)).map(Self.fact)
+        }
+    }
+
+    /// Pinned facts plus current facts about the given entities (indexed; used on recall's timed path).
+    public func pinnedOrAbout(entities: [String], limit: Int = 60) async throws -> [Fact] {
+        let marks = entities.isEmpty ? "NULL" : Array(repeating: "?", count: entities.count).joined(separator: ",")
+        return try await writer.read { db in
+            try Row.fetchAll(
+                db, sql: """
+                    SELECT * FROM fact WHERE deleted_at IS NULL AND superseded_by IS NULL
+                    AND (pinned = 1 OR subject_entity_id IN (\(marks))) ORDER BY pinned DESC, id DESC LIMIT ?
+                    """, arguments: StatementArguments(entities.map { $0 as (any DatabaseValueConvertible)? } + [limit]))
+                .map(Self.fact)
+        }
+    }
+
+    /// The owner edited a fact's wording (Settings → Memory). History is kept; its vector is re-made later.
+    public func editText(_ id: Int64, _ text: String) async throws {
+        let now = clock.now.epochMilliseconds
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        try await writer.write { db in
+            let old = try String.fetchOne(db, sql: "SELECT text FROM fact WHERE id = ?", arguments: [id])
+            guard let old, old != clean else { return }
+            try db.execute(sql: "UPDATE fact SET text = ?, tentative = 0, last_confirmed_at = ? WHERE id = ?", arguments: [clean, now, id])
+            try db.execute(sql: "INSERT INTO fact_history (fact_id, old_text, new_text, changed_at, reason) VALUES (?, ?, ?, ?, 'edited by owner')",
+                           arguments: [id, old, clean, now])
+            try db.execute(sql: "DELETE FROM memory_vector WHERE owner_kind = 'fact' AND owner_id = ?", arguments: [String(id)])
+        }
     }
 
     public func reinforce(_ id: Int64) async throws {
@@ -219,6 +276,39 @@ public struct MemoryStore: Sendable {
         }
     }
 
+    public func episodes(ids: [String]) async throws -> [Episode] {
+        guard !ids.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        return try await writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM episode WHERE id IN (\(marks))", arguments: StatementArguments(ids)).map(Self.episode)
+        }
+    }
+
+    public func hasEpisode(sessionID: String) async throws -> Bool {
+        try await writer.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM episode WHERE session_id = ?)", arguments: [sessionID]) ?? false
+        }
+    }
+
+    // MARK: past turns
+
+    /// FTS5 search over what was said in past conversations ("what did I say about the deck?"), best first.
+    public func searchTurns(_ query: String, limit: Int = 10) async throws -> [(TurnHit, Double)] {
+        let q = Self.ftsQuery(query)
+        guard !q.isEmpty else { return [] }
+        return try await writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT turn.id, turn.session_id, turn.role, turn.text, turn.created_at, bm25(turn_fts) AS score
+                FROM turn_fts JOIN turn ON turn.rowid = turn_fts.rowid
+                WHERE turn_fts MATCH ? AND turn.text IS NOT NULL ORDER BY score LIMIT ?
+                """, arguments: [q, limit]).map { row in
+                    (TurnHit(id: row["id"], sessionID: row["session_id"], role: row["role"], text: row["text"],
+                             createdAt: Self.date(row["created_at"]) ?? .distantPast),
+                     Self.bm25ToRelevance(row["score"]))
+                }
+        }
+    }
+
     public func recentEpisodes(from: Date? = nil, to: Date? = nil, limit: Int = 20) async throws -> [Episode] {
         try await writer.read { db in
             try Row.fetchAll(db, sql: """
@@ -297,6 +387,128 @@ public struct MemoryStore: Sendable {
                     return (row["owner_id"], v)
                 }
         }
+    }
+
+    /// Facts with no vector for `model` yet (embedding backfill), oldest first.
+    public func factsMissingVectors(model: String, limit: Int = 32) async throws -> [(Int64, String)] {
+        try await writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, text FROM fact WHERE deleted_at IS NULL AND superseded_by IS NULL AND NOT EXISTS (
+                  SELECT 1 FROM memory_vector v WHERE v.owner_kind = 'fact' AND v.owner_id = CAST(fact.id AS TEXT) AND v.model = ?)
+                ORDER BY id LIMIT ?
+                """, arguments: [model, limit]).map { ($0["id"], $0["text"]) }
+        }
+    }
+
+    /// Episodes with no vector for `model` yet, oldest first.
+    public func episodesMissingVectors(model: String, limit: Int = 32) async throws -> [(String, String)] {
+        try await writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, summary FROM episode WHERE NOT EXISTS (
+                  SELECT 1 FROM memory_vector v WHERE v.owner_kind = 'episode' AND v.owner_id = episode.id AND v.model = ?)
+                ORDER BY started_at LIMIT ?
+                """, arguments: [model, limit]).map { ($0["id"], $0["summary"]) }
+        }
+    }
+
+    /// Fact IDs (as text) that are no longer current: their vectors should leave the index.
+    public func retiredFactIDs(among ids: [String]) async throws -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let active = try await writer.read { db in
+            try String.fetchSet(db, sql: """
+                SELECT CAST(id AS TEXT) FROM fact WHERE CAST(id AS TEXT) IN (\(marks)) AND deleted_at IS NULL AND superseded_by IS NULL
+                """, arguments: StatementArguments(ids))
+        }
+        return Set(ids).subtracting(active)
+    }
+
+    // MARK: people
+
+    /// Records a person the owner talked about: an entity (`person:<name>`), a contact row and an alias, so the
+    /// name is recognised (masked, resolved, linked to facts) next time. Returns the entity id. Existing contacts
+    /// with the same normalised name are reused.
+    @discardableResult
+    public func rememberPerson(displayName: String) async throws -> String? {
+        let display = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let norm = Self.normalizeName(display)
+        guard norm.count >= 2 else { return nil }
+        let slug = norm.replacingOccurrences(of: " ", with: "_")
+        let now = clock.now.epochMilliseconds
+        return try await writer.write { db in
+            if let row = try Row.fetchOne(db, sql: "SELECT id, entity_id FROM contact WHERE display_norm = ? ORDER BY interaction_count DESC LIMIT 1",
+                                          arguments: [norm]) {
+                if let entity: String = row["entity_id"] {
+                    try db.execute(sql: "UPDATE entity SET last_mentioned_at = ? WHERE id = ?", arguments: [now, entity])
+                    return entity
+                }
+                let entity = "person:" + slug
+                try db.execute(sql: "INSERT OR IGNORE INTO entity (id, kind, display_name, canonical_name, created_at, last_mentioned_at) VALUES (?, 'person', ?, ?, ?, ?)",
+                               arguments: [entity, display, norm, now, now])
+                try db.execute(sql: "UPDATE contact SET entity_id = ? WHERE id = ?", arguments: [entity, row["id"] as String])
+                return entity
+            }
+            let entity = "person:" + slug
+            try db.execute(sql: "INSERT OR IGNORE INTO entity (id, kind, display_name, canonical_name, created_at, last_mentioned_at) VALUES (?, 'person', ?, ?, ?, ?)",
+                           arguments: [entity, display, norm, now, now])
+            try db.execute(sql: "UPDATE entity SET last_mentioned_at = ? WHERE id = ?", arguments: [now, entity])
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO contact (id, entity_id, source, source_id, display_name, display_norm, squash, updated_at)
+                VALUES (?, ?, 'manual', ?, ?, ?, ?, ?)
+                """, arguments: ["memory:" + slug, entity, "memory:" + slug, display, norm, Self.squashRepeats(norm), now])
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO alias (entity_kind, phrase_norm, target_id, target_display, source, confidence)
+                VALUES ('person', ?, ?, ?, 'learned', 0.8)
+                """, arguments: [norm, entity, display])
+            return entity
+        }
+    }
+
+    /// Another way the owner refers to a person ("manager", "my sister").
+    public func addAlias(phrase: String, entityID: String) async throws {
+        let norm = Self.normalizeName(phrase)
+        guard norm.count >= 2 else { return }
+        try await writer.write { db in
+            let display = try String.fetchOne(db, sql: "SELECT display_name FROM entity WHERE id = ?", arguments: [entityID]) ?? entityID
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO alias (entity_kind, phrase_norm, target_id, target_display, source, confidence)
+                VALUES ('person', ?, ?, ?, 'learned', 0.6)
+                """, arguments: [norm, entityID, display])
+        }
+    }
+
+    /// People Omi knows by name (contacts linked to an entity), for masking and entity links.
+    public func knownPeople(limit: Int = 500) async throws -> [KnownEntity] {
+        try await writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT entity_id, display_name FROM contact WHERE entity_id IS NOT NULL AND length(display_name) >= 3
+                ORDER BY interaction_count DESC, updated_at DESC LIMIT ?
+                """, arguments: [limit]).map { KnownEntity(id: $0["entity_id"], names: [$0["display_name"]]) }
+        }
+    }
+
+    /// Alias phrases learned for people ("manager" → Rahul), for Settings and the resolver.
+    public func aliases(limit: Int = 200) async throws -> [(phrase: String, display: String)] {
+        try await writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT phrase_norm, target_display FROM alias WHERE entity_kind = 'person' ORDER BY id DESC LIMIT ?",
+                             arguments: [limit]).map { ($0["phrase_norm"], $0["target_display"]) }
+        }
+    }
+
+    /// "Rāhul  Mehtā!" / "राहुल" → "rahul mehta" / "rahul".
+    static func normalizeName(_ s: String) -> String {
+        var t = s.lowercased()
+        if t.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) {
+            t = HindiGloss.romanize(t)
+        }
+        t = t.applyingTransform(.stripDiacritics, reverse: false) ?? t
+        return String(t.map { $0.isLetter || $0.isNumber ? $0 : " " }).split(separator: " ").joined(separator: " ")
+    }
+
+    static func squashRepeats(_ s: String) -> String {
+        var out = ""
+        for ch in s where ch != out.last { out.append(ch) }
+        return out
     }
 
     /// Creates the entity row if missing (facts/loops reference entities by id like "person:sukku").

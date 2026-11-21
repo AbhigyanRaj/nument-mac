@@ -45,12 +45,13 @@ public struct ContextBudgets: Sendable, Equatable {
     public var workingMemory = 2_500
     public init() {}
 
-    /// Chat turns (C1): small talk needs a few notes about the owner and the recent conversation, not the whole notebook.
+    /// Chat turns (C1): small talk needs a few notes about the owner and the recent conversation, not the whole notebook,
+    /// but questions about the owner's life ("who's my manager?") route here too, so the top 5 recalled memories fit.
     public static let chat: ContextBudgets = {
         var b = ContextBudgets()
         b.coreNotebook = 220
         b.sessionSummary = 120
-        b.memories = 260
+        b.memories = 420
         b.liveContext = 60
         b.workingMemory = 1_000
         return b

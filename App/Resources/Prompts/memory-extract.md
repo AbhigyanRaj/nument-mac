@@ -8,6 +8,9 @@ Do NOT extract: small talk, one-off trivia, anything already known (see "Known")
 For each fact give: subject, predicate, object, a short standalone sentence, type, sensitivity,
 confidence (0–1), importance (0–1). Use ⟨…⟩ tokens exactly as they appear.
 Subject is "owner" for facts about {{owner_name}}, a ⟨PERSON_n⟩ token for a person, or "project:<name>".
+Predicates are short snake_case. One-value attributes use these names so a new value replaces the old one:
+name, birthday, age, lives_in, works_at, job_title, email, phone, spouse, manager. Things that can have many
+values (repo, project, friend, likes, uses, plays) keep their own names and never replace each other.
 If something updates a known fact, return it in "updates" with the fact id and the reason.
 Also return a 2–5 sentence episode summary, topics, people, decisions, open loops created/closed.
 Write the episode summary from Omi's own point of view, in first person: "{{owner_name}} asked me to…",

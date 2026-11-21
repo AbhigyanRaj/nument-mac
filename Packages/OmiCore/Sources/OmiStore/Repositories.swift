@@ -71,6 +71,58 @@ public struct SessionRepository: Sendable {
             try SessionRecord.fetchAll(db, sql: "SELECT * FROM session ORDER BY started_at DESC LIMIT ?", arguments: [limit])
         }
     }
+
+    /// SQL for sessions whose memory was never extracted although the owner said something (ended or not).
+    static let needingExtractionSQL = """
+        FROM session WHERE episode_extracted = 0 AND do_not_remember = 0
+        AND EXISTS (SELECT 1 FROM turn WHERE turn.session_id = session.id AND turn.role = 'user' AND turn.text IS NOT NULL)
+        """
+
+    /// Sessions with at least one user turn and no extraction yet, oldest first (launch backfill). `excluding` is
+    /// the live session, which is extracted when it ends.
+    public func needingExtraction(excluding live: String? = nil, limit: Int = 20) async throws -> [SessionRecord] {
+        try await writer.read { db in
+            try SessionRecord.fetchAll(
+                db, sql: "SELECT * " + Self.needingExtractionSQL + " AND (? IS NULL OR id != ?) ORDER BY started_at LIMIT ?",
+                arguments: [live, live, limit])
+        }
+    }
+
+    /// How many sessions wait for memory extraction (health line, backlog).
+    public func extractionBacklog() async throws -> Int {
+        try await writer.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) " + Self.needingExtractionSQL) ?? 0 }
+    }
+
+    /// Sessions a previous launch left open get `ended_at` = their last turn (or their start). Returns how many.
+    /// `excluding` is the live session; `before` limits it to sessions started before then (e.g. this launch).
+    @discardableResult
+    public func endStale(excluding live: String? = nil, before: Date? = nil) async throws -> Int {
+        let cutoff = before?.epochMilliseconds
+        return try await writer.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE session SET ended_at = COALESCE(
+                      (SELECT MAX(created_at) FROM turn WHERE turn.session_id = session.id), started_at)
+                    WHERE ended_at IS NULL AND (? IS NULL OR id != ?) AND (? IS NULL OR started_at < ?)
+                    """, arguments: [live, live, cutoff, cutoff])
+            return db.changesCount
+        }
+    }
+
+    /// Removes a session nobody spoke in (opened by the panel, then closed). Returns true when it was deleted.
+    @discardableResult
+    public func deleteIfEmpty(_ id: String) async throws -> Bool {
+        try await writer.write { db in
+            try db.execute(
+                sql: """
+                    DELETE FROM session WHERE id = ?
+                    AND NOT EXISTS (SELECT 1 FROM turn WHERE session_id = session.id)
+                    AND NOT EXISTS (SELECT 1 FROM task WHERE session_id = session.id)
+                    AND NOT EXISTS (SELECT 1 FROM episode WHERE session_id = session.id)
+                    """, arguments: [id])
+            return db.changesCount > 0
+        }
+    }
 }
 
 public struct TurnRepository: Sendable {
@@ -210,9 +262,42 @@ public struct TaskRepository: Sendable {
     /// Crash recovery (Step 3.11): tasks left `running` become `interrupted`. Returns how many changed.
     @discardableResult
     public func markRunningAsInterrupted() async throws -> Int {
-        try await writer.write { db in
-            try db.execute(sql: "UPDATE task SET status = 'interrupted' WHERE status = 'running'")
-            return db.changesCount
+        try await markStuckAsInterrupted().tasks
+    }
+
+    /// Crash recovery: tasks and steps a previous launch left `running` become `interrupted` (with `finished_at`
+    /// and durations filled in from their last known time). Call at launch, before any turn runs.
+    @discardableResult
+    public func markStuckAsInterrupted(before: Date? = nil) async throws -> (tasks: Int, steps: Int) {
+        let now = clock.now.epochMilliseconds
+        let cutoff = (before ?? clock.now).epochMilliseconds + (before == nil ? 1 : 0)
+        return try await writer.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE step SET status = 'interrupted',
+                      duration_ms = COALESCE(duration_ms, MAX(0, ? - started_at))
+                    WHERE status = 'running' AND started_at < ?
+                    """, arguments: [now, cutoff])
+            let steps = db.changesCount
+            try db.execute(
+                sql: """
+                    UPDATE task SET status = 'interrupted',
+                      finished_at = COALESCE(finished_at, (SELECT MAX(started_at + COALESCE(duration_ms, 0)) FROM step WHERE task_id = task.id), started_at),
+                      error_code = COALESCE(error_code, 'interrupted')
+                    WHERE status = 'running' AND started_at < ?
+                    """, arguments: [cutoff])
+            let tasks = db.changesCount
+            try db.execute(
+                sql: "UPDATE task SET total_ms = MAX(0, finished_at - started_at) WHERE status = 'interrupted' AND total_ms IS NULL AND finished_at IS NOT NULL")
+            return (tasks, steps)
+        }
+    }
+
+    /// Rows still `running` (health check).
+    public func stuckCounts() async throws -> (tasks: Int, steps: Int) {
+        try await writer.read { db in
+            (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM task WHERE status = 'running'") ?? 0,
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM step WHERE status = 'running'") ?? 0)
         }
     }
 

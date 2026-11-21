@@ -6,10 +6,23 @@ import Synchronization
 
 // MARK: - Embeddings
 
-/// Produces L2-normalised sentence embeddings (EmbeddingGemma on device; fakes in tests).
+/// Produces L2-normalised sentence embeddings (Apple NaturalLanguage on device; fakes in tests).
 public protocol Embedder: Sendable {
     var modelID: String { get }
     func embed(_ texts: [String]) async throws -> [[Float]]
+    /// True when `embed` would not first have to load a model. Recall runs under a deadline and skips vectors
+    /// (and calls `warmUp`) when this is false.
+    func isReady() async -> Bool
+    /// Loads the model in the background.
+    func warmUp() async
+    /// Maps a cosine similarity to 0…1 relevance (0 = unrelated). Models differ in their baseline similarity.
+    func relevance(cosine: Double) -> Double
+}
+
+extension Embedder {
+    public func isReady() async -> Bool { true }
+    public func warmUp() async {}
+    public func relevance(cosine: Double) -> Double { max(0, cosine) }
 }
 
 /// Brute-force cosine search over normalised vectors (fast enough for < 50k items with Accelerate).
@@ -17,6 +30,7 @@ public final class VectorIndex: Sendable {
     private let items = Mutex<[(id: String, v: [Float])]>([])
     public init() {}
     public var count: Int { items.withLock { $0.count } }
+    public var ids: [String] { items.withLock { $0.map(\.id) } }
 
     public func replaceAll(_ all: [(String, [Float])]) { items.withLock { $0 = all.map { (id: $0.0, v: $0.1) } } }
     public func upsert(_ id: String, _ v: [Float]) {
@@ -111,7 +125,7 @@ public actor WorkingMemory {
 // MARK: - Recall
 
 public struct RecalledItem: Sendable, Equatable {
-    public enum Kind: String, Sendable { case fact, episode, openLoop }
+    public enum Kind: String, Sendable { case fact, episode, openLoop, turn }
     public var kind: Kind
     public var id: String
     public var text: String
@@ -122,16 +136,22 @@ public struct RecalledItem: Sendable, Equatable {
 
 public struct RecallQuery: Sendable {
     public var text: String
+    /// The owner's previous messages in this conversation (newest last): "and his birthday?" needs them.
+    /// They widen the search; recap detection and ranking still follow `text`.
+    public var context: [String]
     public var entityIDs: [String]          // people/projects mentioned
     public var tokenBudget: Int
     public var limit: Int
     /// "Now" for relative dates in recap questions ("what did we talk about yesterday"); nil = the recall clock.
     public var now: Date?
     public var timeZone: TimeZone
-    public init(text: String, entityIDs: [String] = [], tokenBudget: Int = 1_200, limit: Int = 10, now: Date? = nil,
-                timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current) {
-        self.text = text; self.entityIDs = entityIDs; self.tokenBudget = tokenBudget; self.limit = limit
-        self.now = now; self.timeZone = timeZone
+    /// Also search past conversation turns ("what did I say about…"; `memory.search` only).
+    public var includeTurns: Bool
+    public init(text: String, context: [String] = [], entityIDs: [String] = [], tokenBudget: Int = 1_200, limit: Int = 10,
+                now: Date? = nil, timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current,
+                includeTurns: Bool = false) {
+        self.text = text; self.context = context; self.entityIDs = entityIDs; self.tokenBudget = tokenBudget; self.limit = limit
+        self.now = now; self.timeZone = timeZone; self.includeTurns = includeTurns
     }
 }
 
@@ -171,32 +191,64 @@ public enum ConversationRecap {
 }
 
 /// Hybrid recall (Step 14.5): BM25 + vectors + recency + importance + usage + entity/pinned boosts.
+/// Everything on the timed path is an indexed lookup (FTS, vector index, entity/pinned index); usage counters are
+/// updated afterwards, off the deadline.
 public struct Recall: Sendable {
     let store: MemoryStore
     let embedder: (any Embedder)?
     let factIndex: VectorIndex
+    let episodeIndex: VectorIndex
+    let indexer: MemoryIndexer?
     let clock: any OmiClock
 
-    public init(store: MemoryStore, embedder: (any Embedder)?, factIndex: VectorIndex, clock: any OmiClock = SystemClock()) {
-        self.store = store; self.embedder = embedder; self.factIndex = factIndex; self.clock = clock
+    public init(store: MemoryStore, embedder: (any Embedder)?, factIndex: VectorIndex, episodeIndex: VectorIndex = VectorIndex(),
+                clock: any OmiClock = SystemClock()) {
+        self.store = store; self.embedder = embedder; self.factIndex = factIndex; self.episodeIndex = episodeIndex
+        self.indexer = nil; self.clock = clock
     }
 
+    /// Recall over an indexer's vectors (the app): new facts and episodes are embedded as they are written.
+    public init(store: MemoryStore, indexer: MemoryIndexer, clock: any OmiClock = SystemClock()) {
+        self.store = store; self.embedder = indexer.embedder; self.factIndex = indexer.facts; self.episodeIndex = indexer.episodes
+        self.indexer = indexer; self.clock = clock
+    }
+
+    /// Something was written to memory: embed it in the background so the next recall finds it by meaning too.
+    public func noteWrite() { indexer?.noteWrite() }
+
     public func recall(_ q: RecallQuery) async throws -> [RecalledItem] {
+        let wide = ([q.text] + q.context.suffix(2)).joined(separator: " ")
+        let searchText = HindiGloss.expand(wide)
         var bm25: [Int64: Double] = [:]
         var facts: [Int64: Fact] = [:]
-        for (f, s) in try await store.searchFacts(q.text, limit: 40) { bm25[f.id] = s; facts[f.id] = f }
+        for (f, s) in try await store.searchFacts(searchText, limit: 40) { bm25[f.id] = s; facts[f.id] = f }
 
         var semantic: [Int64: Double] = [:]
-        if let embedder, factIndex.count > 0, let qv = try? await embedder.embed([q.text]).first {
-            for (id, s) in factIndex.search(VectorIndex.normalize(qv), k: 40) {
-                guard let i = Int64(id) else { continue }
-                semantic[i] = max(0, s)
-                if facts[i] == nil, let f = try await store.fact(i) { facts[i] = f }
+        var semanticEpisodes: [String: Double] = [:]
+        if let embedder, factIndex.count > 0 || episodeIndex.count > 0 {
+            if await embedder.isReady() {
+                if let qv = try? await embedder.embed([HindiGloss.forEmbedding(wide)]).first {
+                    let v = VectorIndex.normalize(qv)
+                    var missing: [Int64] = []
+                    for (id, s) in factIndex.search(v, k: 40) {
+                        guard let i = Int64(id) else { continue }
+                        let r = embedder.relevance(cosine: s)
+                        guard r > 0.05 else { continue }
+                        semantic[i] = r
+                        if facts[i] == nil { missing.append(i) }
+                    }
+                    for f in try await store.activeFacts(ids: missing) { facts[f.id] = f }
+                    for (id, s) in episodeIndex.search(v, k: 8) {
+                        let r = embedder.relevance(cosine: s)
+                        if r > 0.05 { semanticEpisodes[id] = r }
+                    }
+                }
+            } else {
+                Task.detached(priority: .utility) { await embedder.warmUp() }
             }
         }
-        // Entity-linked and pinned facts always considered.
-        let all = try await store.allActiveFacts(limit: 2_000)
-        for f in all where f.pinned || (f.subject.map(q.entityIDs.contains) ?? false) { facts[f.id] = f }
+        // Entity-linked and pinned facts are always considered (indexed lookups, not a scan).
+        for f in try await store.pinnedOrAbout(entities: q.entityIDs) { facts[f.id] = f }
 
         let now = clock.now
         var items: [RecalledItem] = facts.values.map { f in
@@ -204,10 +256,13 @@ public struct Recall: Sendable {
             let halfLife: Double = (f.type == .profile || f.type == .relationship) ? 365 : 30
             let recency = exp(-ageDays / halfLife)
             let usage = min(1, log(1 + Double(f.useCount)) / 3)
-            var score = 0.40 * (semantic[f.id] ?? 0) + 0.20 * (bm25[f.id] ?? 0) + 0.15 * recency + 0.15 * f.importance + 0.10 * usage
+            let relevance = 0.40 * (semantic[f.id] ?? 0) + 0.20 * (bm25[f.id] ?? 0)
+            var score = relevance + 0.15 * recency + 0.15 * f.importance + 0.10 * usage
             if let s = f.subject, q.entityIDs.contains(s) { score += 0.25 }
             if f.pinned { score += 0.20 }
             if f.tentative { score -= 0.10 }
+            // Matched by nothing but recency and importance: not relevant to this question.
+            if relevance == 0, !f.pinned, !(f.subject.map(q.entityIDs.contains) ?? false) { score = 0 }
             return RecalledItem(kind: .fact, id: String(f.id), text: f.text, date: f.createdAt, tentative: f.tentative, score: score)
         }
         var episodeIDs = Set<String>()
@@ -219,14 +274,27 @@ public struct Recall: Sendable {
                                           score: 0.9 - 0.02 * Double(i)))
             }
         }
-        for (e, s) in try await store.searchEpisodes(q.text, limit: 8) where !episodeIDs.contains(e.id) {
+        var episodeBM25: [String: (Episode, Double)] = [:]
+        for (e, s) in try await store.searchEpisodes(searchText, limit: 8) where !episodeIDs.contains(e.id) { episodeBM25[e.id] = (e, s) }
+        let vectorOnly = semanticEpisodes.keys.filter { episodeBM25[$0] == nil && !episodeIDs.contains($0) }
+        for e in try await store.episodes(ids: Array(vectorOnly)) { episodeBM25[e.id] = (e, 0) }
+        for (id, pair) in episodeBM25 {
+            let (e, s) = pair
             let ageDays = now.timeIntervalSince(e.startedAt) / 86_400
             items.append(RecalledItem(kind: .episode, id: e.id, text: e.summary, date: e.startedAt, tentative: false,
-                                      score: 0.25 * s + 0.15 * exp(-ageDays / 30) + 0.15 * e.importance))
+                                      score: 0.25 * s + 0.30 * (semanticEpisodes[id] ?? 0) + 0.15 * exp(-ageDays / 30) + 0.15 * e.importance))
         }
+        let words = searchText.lowercased().split(separator: " ").filter { $0.count > 3 }
         for loop in try await store.openLoops() where loop.counterpart.map(q.entityIDs.contains) ?? false
-            || q.text.lowercased().split(separator: " ").contains(where: { loop.text.lowercased().contains($0) && $0.count > 3 }) {
+            || words.contains(where: { loop.text.lowercased().contains($0) }) {
             items.append(RecalledItem(kind: .openLoop, id: String(loop.id), text: loop.text, date: loop.dueAt, tentative: false, score: 0.6))
+        }
+        if q.includeTurns {
+            for (t, s) in try await store.searchTurns(searchText, limit: 6) {
+                let who = t.role == "user" ? "Owner said" : "Omi said"
+                items.append(RecalledItem(kind: .turn, id: t.id, text: "\(who): \(Minimizer.truncate(t.text, max: 300))",
+                                          date: t.createdAt, tentative: false, score: 0.2 + 0.3 * s))
+            }
         }
 
         items.sort { $0.score > $1.score }
@@ -237,7 +305,12 @@ public struct Recall: Sendable {
             if tokens + t > q.tokenBudget || out.count >= q.limit { break }
             out.append(item); tokens += t
         }
-        try await store.markUsed(out.filter { $0.kind == .fact }.compactMap { Int64($0.id) })
+        // Usage counters are a write: never on the timed path, never able to fail the recall.
+        let used = out.filter { $0.kind == .fact }.compactMap { Int64($0.id) }
+        if !used.isEmpty {
+            let store = self.store
+            Task.detached(priority: .utility) { try? await store.markUsed(used) }
+        }
         return out
     }
 
@@ -287,11 +360,38 @@ public struct WritePolicy: Sendable {
         if let same = existing.first(where: { Self.norm($0.object ?? $0.text) == norm || Self.norm($0.text) == Self.norm(d.text) }) {
             return .reinforce(same.id)
         }
-        if let conflicting = existing.first { return .supersede(conflicting.id) }
+        // Only single-valued attributes replace each other ("lives in Delhi" replaces "lives in Gurgaon").
+        // Multi-valued ones coexist: a second repo, friend or liked song is added, not swapped in.
+        if Self.isSingleValued(d.predicate), let conflicting = existing.first { return .supersede(conflicting.id) }
         return .insert(tentative: d.confidence < tentativeBelow && !explicitRemember)
     }
 
-    static func norm(_ s: String) -> String {
+    /// Predicates with one current value per subject. Everything else is multi-valued. Explicit `updates` from the
+    /// extractor still replace any fact.
+    public static let singleValuedPredicates: Set<String> = [
+        "name", "full_name", "first_name", "last_name", "nickname", "birthday", "date_of_birth", "dob", "age",
+        "lives_in", "city", "home_city", "current_city", "location", "home", "address", "home_address", "hometown",
+        "works_at", "employer", "company", "workplace", "job", "job_title", "title", "occupation", "profession", "role",
+        "position", "designation", "email", "email_address", "phone", "phone_number", "mobile", "spouse", "wife",
+        "husband", "partner", "relationship_status", "marital_status", "timezone", "time_zone", "gender", "pronouns",
+        "native_language", "mother_tongue", "manager", "boss", "is_named", "called",
+    ]
+
+    /// "Lives In", "lives-in", "livesIn" → "lives_in".
+    public static func normalizePredicate(_ p: String) -> String {
+        var out = ""
+        for ch in p.trimmingCharacters(in: .whitespaces) {
+            if ch.isUppercase, !out.isEmpty, out.last != "_" { out.append("_") }
+            if ch.isLetter || ch.isNumber { out += ch.lowercased() } else if out.last != "_" { out.append("_") }
+        }
+        return out.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+    }
+
+    public static func isSingleValued(_ predicate: String) -> Bool {
+        singleValuedPredicates.contains(normalizePredicate(predicate))
+    }
+
+    public static func norm(_ s: String) -> String {
         s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.split(separator: " ").joined(separator: " ")
     }
 }
@@ -312,8 +412,22 @@ public struct MemoryWriter: Sendable {
                                                   summary: e.summary, topics: e.topics, people: e.people, importance: e.importance))
             episodeID = id
         }
+        // People mentioned get an entity, a contact and alias rows, so their names are recognised next time.
+        var personIDs: [String: String] = [:]   // raw name → entity id
+        for name in r.episode?.people ?? [] { if let id = try await rememberPerson(name) { personIDs[name] = id } }
         var written: [Int64] = []
-        for d in r.facts {
+        for var d in r.facts {
+            if let subject = d.subject, Self.isRawName(subject), d.type == .relationship || d.type == .personInfo {
+                var known = personIDs[subject]
+                if known == nil { known = try await rememberPerson(subject) }
+                if let id = known {
+                    personIDs[subject] = id
+                    d.subject = id
+                    if d.type == .relationship, let role = d.object, role.split(separator: " ").count <= 3 {
+                        try? await store.addAlias(phrase: role, entityID: id)
+                    }
+                }
+            }
             let existing = try await store.activeFacts(subject: d.subject, predicate: d.predicate)
             switch policy.decide(d, existing: existing, explicitRemember: explicitRemember) {
             case .drop: continue
@@ -338,6 +452,19 @@ public struct MemoryWriter: Sendable {
         for id in r.closed_loops { try await store.closeLoop(id) }
         return written
     }
+
+    /// A name, not an entity id ("Sukku", not "person:sukku" / "contact:12").
+    static func isRawName(_ s: String) -> Bool {
+        !s.contains(":") && !s.isEmpty && s.lowercased() != "owner" && s.split(separator: " ").count <= 4
+            && !s.contains(MaskToken.open)
+    }
+
+    private func rememberPerson(_ name: String) async throws -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains(":") { return trimmed }             // already an entity id
+        guard Self.isRawName(trimmed), !SecretScanner.containsSecret(trimmed) else { return nil }
+        return try await store.rememberPerson(displayName: trimmed)
+    }
 }
 
 // MARK: - Core notebook (Step 14.8)
@@ -354,16 +481,23 @@ public struct CoreNotebook: Sendable {
         }
         let eligible = facts.filter { !$0.tentative && $0.sensitivity != .sensitive }
         var chosen: [Fact] = eligible.filter(\.pinned)
+        // What the owner explicitly asked Omi to remember is always in, whatever its type (newest first).
+        let saved = eligible.filter { $0.isOwnerSaved && !$0.pinned }.sorted { $0.createdAt > $1.createdAt }
+        chosen += saved.prefix(ownerSavedQuota)
+        var taken = Set(chosen.map(\.id))
         for (type, quota) in quotas {
-            let pool = eligible.filter { $0.type == type && !$0.pinned }.sorted { rank($0) > rank($1) }
-            chosen += pool.prefix(quota)
+            let pool = eligible.filter { $0.type == type && !taken.contains($0.id) }.sorted { rank($0) > rank($1) }
+            for f in pool.prefix(quota) { chosen.append(f); taken.insert(f.id) }
         }
         return Array(chosen.prefix(maxFacts))
     }
 
+    public static let ownerSavedQuota = 12
+
     public static func render(_ facts: [Fact]) -> String {
         let titles: [FactType: String] = [.profile: "About", .relationship: "People", .personInfo: "People", .project: "Projects",
-                                          .preference: "Preferences", .routine: "Routines", .plan: "Current plans"]
+                                          .preference: "Preferences", .routine: "Routines", .plan: "Current plans",
+                                          .opinion: "Preferences", .skillHint: "Preferences", .other: "Noted"]
         var groups: [(String, [String])] = []
         for f in facts {
             let t = titles[f.type] ?? "Other"

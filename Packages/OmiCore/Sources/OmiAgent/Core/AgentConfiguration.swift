@@ -20,8 +20,9 @@ public struct AgentConfiguration: Sendable {
     public var maxTaskDuration: Duration = .seconds(600)
     /// Outer deadline around `ConfirmationHandler.confirm` (the UI's voice window is 6 s; keys get longer).
     public var confirmationTimeout: Duration = .seconds(15)
-    /// Recall must not delay the first token (Step 14.5); late recall is skipped for the turn.
-    public var recallBudget: Duration = .milliseconds(80)
+    /// Recall must not delay the first token (Step 14.5); late recall is skipped for the turn. Indexed lookups plus
+    /// one on-device query embedding fit well inside this; 80 ms used to drop memories silently.
+    public var recallBudget: Duration = .milliseconds(250)
     public var maxOutputTokens: Int = 1_024
     /// Evals: side-effecting tools return a dry-run result.
     public var dryRun = false
