@@ -62,11 +62,23 @@ enum ComputerPack {
         }
     }
 
+    /// The installed app's real name for a spoken one. Ambiguous names go back to the model to ask; unknown names stay
+    /// as said (a running helper app may still match by name on screen).
+    static func resolveApp(_ spoken: String, _ ctx: ToolContext) async -> Result<String, ToolFailure> {
+        let lower = spoken.lowercased()
+        if ["chrome", "google chrome", "browser"].contains(lower) { return .success("Google Chrome") }
+        switch await ToolKit.bundleID(for: spoken, ctx) {
+        case .success(let app): return .success(app.name == app.id ? spoken : app.name)
+        case .failure(let f): return f.data == .null ? .success(spoken) : .failure(f)
+        }
+    }
+
     static let doTask = ToolDefinition(
         name: "computer.do",
         description: "Do a task on the owner's screen in any app or website by looking at it and clicking/typing like a person: "
             + "fill forms (answers come from memory), click buttons, change app or System Settings options, copy between apps, "
-            + "multi-step flows across apps. Use it when no dedicated tool fits. Give the whole task in one call, in plain words. "
+            + "multi-step flows across apps. Last resort: only when no direct tool fits (folders and files, volume, opening apps, "
+            + "Chrome profiles, music, messages, notes, reminders and mail have their own). Give the whole task in one call, in plain words. "
             + "It asks the owner itself before submit / send / pay / delete; it never types passwords or codes.",
         schema: .object([
             .init("task", .string(description: "The full task, e.g. 'fill the Google Form in my Chrome tab and submit it'")),
@@ -83,7 +95,15 @@ enum ComputerPack {
             ChromeTarget(directory: $0.directory, email: $0.email, name: $0.name)
         }
         var app = args.string("app")
-        if chrome != nil || args.string("url") != nil { app = "Google Chrome" }
+        if chrome != nil || args.string("url") != nil {
+            app = "Google Chrome"
+        } else if let spoken = app {
+            // "Cloud" → Claude, "my VPN" → the installed VPN app: the same fuzzy lookup as apps.open.
+            switch await resolveApp(spoken, ctx) {
+            case .success(let name): app = name
+            case .failure(let f): return f.result
+            }
+        }
         if let url = args.string("url"), let chromeTools = ctx.services.chrome {
             _ = await chromeTools.openOrSearch(url, profile: ChromePack.profile(args.string("chrome_profile")))
         }

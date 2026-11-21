@@ -243,11 +243,12 @@ public enum AppTargeting {
         return pick.map { TargetApp(name: $0.localizedName ?? name, bundleID: $0.bundleIdentifier, pid: $0.processIdentifier) }
     }
 
-    /// Opens (or switches to) an app by name and waits until it is frontmost with a window.
-    public static func open(_ name: String, timeout: Duration = .seconds(6)) async throws -> TargetApp {
+    /// Opens (or switches to) an app by name and waits until it is frontmost with a window. A running app without a
+    /// window (Finder, Terminal and Chrome keep running with none) gets one through `ensureWindow`.
+    public static func open(_ name: String, chromeProfile: String? = nil, timeout: Duration = .seconds(6)) async throws -> TargetApp {
         if let app = running(named: name) {
             try await activate(app)
-            return app
+            return try await ensureWindow(app, chromeProfile: chromeProfile, timeout: timeout)
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -265,8 +266,116 @@ public enum AppTargeting {
             }
             try await Task.sleep(for: .milliseconds(120))
         }
-        if let app = running(named: name) { return app }
+        if let app = running(named: name) { return try await ensureWindow(app, chromeProfile: chromeProfile, timeout: .seconds(4)) }
         throw ComputerError.appNotFound(name)
+    }
+
+    // MARK: Windows
+
+    /// What brings up a window for an app that is running without one.
+    public enum WindowRecipe: Sendable, Equatable {
+        /// The Dock-click "reopen" event: Finder, Terminal and most apps open a window on it.
+        case reopen
+        /// Chrome: `open -na "Google Chrome" --args --new-window [--profile-directory=X]`.
+        case chromeNewWindow(profileDirectory: String?)
+    }
+
+    public static func windowRecipe(bundleID: String?, chromeProfile: String? = nil) -> WindowRecipe {
+        bundleID == TargetApp.chromeBundleID ? .chromeNewWindow(profileDirectory: chromeProfile) : .reopen
+    }
+
+    /// `/usr/bin/open` arguments for a new Chrome window, optionally in a profile ("Default", "Profile 1").
+    public static func chromeNewWindowArguments(profileDirectory: String?) -> [String] {
+        var args = ["-na", "Google Chrome", "--args", "--new-window"]
+        if let dir = profileDirectory?.trimmingCharacters(in: .whitespaces), !dir.isEmpty { args.append("--profile-directory=\(dir)") }
+        return args
+    }
+
+    /// AppleScript that opens a window when the reopen event wasn't enough (nil: nothing app-specific).
+    public static func newWindowScript(bundleID: String?) -> String? {
+        switch bundleID {
+        case "com.apple.finder": "tell application \"Finder\" to make new Finder window"
+        case "com.apple.Terminal": "tell application \"Terminal\" to do script \"\""
+        default: nil
+        }
+    }
+
+    /// The app has a usable (not minimized) AX window.
+    public static func hasWindow(_ app: TargetApp) -> Bool {
+        guard let w = AXPerceiver.window(of: app.pid) else { return false }
+        let minimized: Bool? = w.attr(kAXMinimizedAttribute)
+        return minimized != true
+    }
+
+    /// Makes sure `app` shows a window: un-minimizes one, else sends the reopen event (Chrome: a new window in the
+    /// requested profile), then polls up to `timeout`. Throws `noWindow` only when nothing appeared.
+    @discardableResult
+    public static func ensureWindow(_ app: TargetApp, chromeProfile: String? = nil, timeout: Duration = .seconds(6)) async throws -> TargetApp {
+        if hasWindow(app) { return app }
+        if let w = AXPerceiver.window(of: app.pid) {
+            AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            try await Task.sleep(for: .milliseconds(250))
+            if hasWindow(app) { try? await activate(app); return app }
+        }
+        switch windowRecipe(bundleID: app.bundleID, chromeProfile: chromeProfile) {
+        case .chromeNewWindow(let dir): runOpen(chromeNewWindowArguments(profileDirectory: dir))
+        case .reopen: await reopen(app)
+        }
+        let deadline = ContinuousClock.now + timeout
+        var nudged = false
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            let current = refreshed(app)
+            if hasWindow(current) {
+                try? await activate(current)
+                return current
+            }
+            if !nudged, ContinuousClock.now - (deadline - timeout) > .seconds(2) {
+                nudged = true
+                if let script = newWindowScript(bundleID: current.bundleID) { runOsascript(script) }
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        throw ComputerError.noWindow(app.name)
+    }
+
+    /// The same app after a relaunch (pid may change); the original when it can't be found.
+    static func refreshed(_ app: TargetApp) -> TargetApp {
+        if NSRunningApplication(processIdentifier: app.pid)?.isTerminated == false { return app }
+        if let b = app.bundleID, let r = NSRunningApplication.runningApplications(withBundleIdentifier: b).first {
+            return TargetApp(name: r.localizedName ?? app.name, bundleID: b, pid: r.processIdentifier)
+        }
+        return running(named: app.name) ?? app
+    }
+
+    /// Dock-click semantics: `openApplication` on a running app sends it the reopen Apple event.
+    static func reopen(_ app: TargetApp) async {
+        if let b = app.bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+        } else {
+            runOpen(["-a", app.name])
+        }
+    }
+
+    static func runOpen(_ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = args
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+    }
+
+    static func runOsascript(_ script: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", script]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
     }
 
     /// Brings an app to the front (activation can be refused for background agents, so AX `AXFrontmost` and
