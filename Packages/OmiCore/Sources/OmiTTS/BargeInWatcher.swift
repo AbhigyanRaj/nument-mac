@@ -16,7 +16,8 @@ public enum OutputRoute: String, Sendable, Codable, CaseIterable {
     public static func from(_ device: AudioDevice?) -> OutputRoute {
         guard let device else { return .builtInSpeakers }
         switch device.transport {
-        case .bluetooth, .bluetoothLE: return .headphones
+        // USB audio on a laptop is almost always a headset or a headphone DAC: no speaker echo into the mic.
+        case .bluetooth, .bluetoothLE, .usb: return .headphones
         case .builtIn: return .builtInSpeakers
         default: return .externalSpeakers
         }

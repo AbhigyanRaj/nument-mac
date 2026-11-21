@@ -177,7 +177,9 @@ final class VoiceCoordinator {
             let queue = SpeechQueue(engine: tts, output: await SpeechPlayerOutput(player: player),
                                     configuration: Self.speechConfiguration(settings))
             self?.speech = queue
-            if debugMute { Task { for await e in queue.events { print("TTS", e); fflush(stdout) } } }
+            if debugMute || ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" {
+                Task { for await e in queue.events { print("TTS", e); fflush(stdout) } }
+            }
             let voice = Self.speechConfiguration(settings).englishVoice ?? PhononSpeechEngine.defaultVoice
             Task { await tts.prewarm(voice: voice) }
             return queue
@@ -257,8 +259,9 @@ final class VoiceCoordinator {
     /// filtered out by comparing against the words it is actually speaking.
     private func startDuplex() {
         duplexTask?.cancel()
+        if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("DUPLEX start bargeIn=\(settingsSnapshot().bargeIn)"); fflush(stdout) }
         guard settingsSnapshot().bargeIn else { return }
-        let processor = self.processor, listener = self.bargeListener, spotter = self.spotter
+        let processor = self.processor, listener = self.bargeListener, spotter = self.spotter, live = self.live
         let headphones = OutputRoute.current() == .headphones
         let route = OutputRoute.current()
         let meter = speechPlayer?.meter
@@ -287,13 +290,22 @@ final class VoiceCoordinator {
             }
         }
         duplexTask = Task { [weak self] in
-            guard let partials = try? await listener.start(hints: ["Omi", "stop", "ruko"]) else { return }
+            // Let the turn's main recognizer finish shutting down first (two live sessions at once yield nothing).
+            await live.stop()
+            try? await Task.sleep(for: .milliseconds(150))
+            let partials: AsyncStream<AppleLiveTranscriber.Partial>
+            do { partials = try await listener.start(hints: ["Omi", "stop", "ruko"]) } catch {
+                if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("DUPLEX start failed: \(error)"); fflush(stdout) }
+                return
+            }
+            if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("DUPLEX listening"); fflush(stdout) }
             let feeder = Task { for await f in await processor.frames(size: 1_600) { await listener.feed(f.samples) } }
             defer { feeder.cancel(); Task { await listener.stop() } }
             for await p in partials {
                 if Task.isCancelled { return }
                 guard let self else { return }
                 let novel = self.novelWords(p.text)
+                if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("DUPLEX heard=\(p.text.prefix(80)) novel=\(novel)"); fflush(stdout) }
                 guard !novel.isEmpty else { continue }
                 if novel.contains(where: { Self.stopWords.contains($0) }) {
                     self.stopFromDuplex()
@@ -741,6 +753,22 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Test hook (OMI_INJECT_AUDIO=<16 kHz float32 raw file>): 1.5 s after Omi starts talking, feeds that audio into
+    /// the microphone ring in real time, exactly as if the owner spoke over Omi. Used to test interruption.
+    func injectTestAudioIfRequested() {
+        guard let path = ProcessInfo.processInfo.environment["OMI_INJECT_AUDIO"],
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let ring = engine.ring
+        Task.detached {
+            try? await Task.sleep(for: .milliseconds(1_500))
+            print("INJECT start \(samples.count) samples"); fflush(stdout)
+            // One contiguous block, so live mic samples can't interleave inside the phrase.
+            let padded = [Float](repeating: 0, count: 3_200) + samples + [Float](repeating: 0, count: 8_000)
+            padded.withUnsafeBufferPointer { ring.write($0) }
+        }
+    }
+
     /// Debug: run a request as if spoken (OMI_ASK_VOICE).
     func submitAsVoice(_ text: String) {
         stopWakeListening(); openSessionIfNeeded(); run(text, source: .voice)
@@ -776,6 +804,7 @@ final class VoiceCoordinator {
             speakTask = Task { [weak self] in
                 let speech = await setup.value
                 self?.panel.model.speaking = true
+                self?.injectTestAudioIfRequested()
                 _ = await speech.speak(stream, language: language).outcome()
                 self?.panel.model.speaking = false
                 self?.isSpeaking = false
