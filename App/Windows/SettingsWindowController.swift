@@ -62,6 +62,8 @@ final class SettingsWindowController {
 
     func show(page: SettingsPage? = nil) {
         if let page { model.page = page }
+        // Values can change while the window is closed (setup, voice commands): always open on the current settings.
+        if window?.isVisible != true { load() }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

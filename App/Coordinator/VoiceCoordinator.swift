@@ -45,7 +45,13 @@ final class VoiceCoordinator {
     /// Resolves once the voice is set up (first request right after launch waits for it instead of staying silent).
     private var speechSetup: Task<SpeechQueue, Never>?
     /// Final words (Step 8.3): Qwen3-ASR on the captured audio; Apple's live text is the preview and fallback.
-    private let qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
+    private var qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
+
+    /// The hearing model finished downloading (fresh install): conversation and dictation switch to it.
+    func qwenModelInstalled() {
+        guard qwen == nil, FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) else { return }
+        qwen = QwenGGUF()
+    }
     private var captureStart: Int64 = 0
     /// Words heard before the capture window (talk-over prefill): Qwen's text is appended to them.
     private var capturePrefix = ""
@@ -241,6 +247,13 @@ final class VoiceCoordinator {
         setUpSpeech()
         if wakeEnabled { startWakeListening() }
         startListeningPolicy()
+        // The on-device speech models (en-IN) may be missing on a fresh Mac: download them now, say so if it fails.
+        Task { [weak self] in
+            if await !AppleLiveTranscriber.ensureModel() {
+                Log.event(.asr, "speech_model_missing")
+                self?.showNotice("I couldn't download macOS's speech model. Check your internet; I'll try again next launch.")
+            }
+        }
     }
 
     /// The speech engine (Phonon, library voices, Apple). Shared with setup's spoken guide so voices load once.

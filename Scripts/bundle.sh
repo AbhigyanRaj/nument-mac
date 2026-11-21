@@ -20,8 +20,26 @@ cp App/LaunchAgents/*.plist "$APP/Contents/Library/LaunchAgents/"
 # App resources (fonts, earcons, lexicons, prompts…) and SwiftPM resource bundles.
 [ -d App/Resources ] && rsync -a --exclude '.keep' App/Resources/ "$APP/Contents/Resources/"
 for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done
+# Release builds must be complete: a fresh Mac has none of the developer's files.
+REQUIRE_ALL=0; [ "${CONFIG:-}" = "release" ] && REQUIRE_ALL=1
+missing() { if [ $REQUIRE_ALL = 1 ]; then echo "error: $1" >&2; exit 1; else echo "note: $1"; fi; }
 # Chrome extension (loaded unpacked from a stable copy the app makes in Application Support).
-[ -d Extension/chrome/dist ] && ditto Extension/chrome/dist "$APP/Contents/Resources/ChromeExtension"
+if [ -d Extension/chrome/dist ]; then ditto Extension/chrome/dist "$APP/Contents/Resources/ChromeExtension"
+else missing "Extension/chrome/dist missing (cd Extension/chrome && bun run build)"; fi
+# Default voice (Phonon): only the files its bundle.json lists, copied in so a fresh install speaks right away.
+PHONON_SRC=${OMI_PHONON_SRC:-"$HOME/Library/Application Support/Omi/models/phonon-31m-en"}
+if [ -f "$PHONON_SRC/bundle.json" ]; then
+  mkdir -p "$APP/Contents/Resources/Models/phonon-31m-en"
+  python3 - "$PHONON_SRC" "$APP/Contents/Resources/Models/phonon-31m-en" <<'PY'
+import json, os, shutil, sys
+src, dst = sys.argv[1], sys.argv[2]
+for f in json.load(open(os.path.join(src, "bundle.json")))["files"]:
+    s, d = os.path.join(src, f["path"]), os.path.join(dst, f["path"])
+    os.makedirs(os.path.dirname(d), exist_ok=True)
+    shutil.copy2(s, d)
+shutil.copy2(os.path.join(src, "bundle.json"), os.path.join(dst, "bundle.json"))
+PY
+else missing "Phonon voice bundle not found at $PHONON_SRC (set OMI_PHONON_SRC)"; fi
 # Qwen3-ASR engine (transcribe.cpp), dlopened by OmiASR/QwenGGUF.swift. Built by Scripts/build-qwen-asr.sh.
 QWEN_LIB=build/qwen-asr/lib
 if [ -f "$QWEN_LIB/libtranscribe.dylib" ]; then
@@ -29,7 +47,7 @@ if [ -f "$QWEN_LIB/libtranscribe.dylib" ]; then
   cp "$QWEN_LIB/libtranscribe.dylib" "$APP/Contents/Frameworks/"
   cp "$QWEN_LIB"/LICENSE.*(N) "$APP/Contents/Resources/" 2>/dev/null || true
 else
-  echo "note: $QWEN_LIB/libtranscribe.dylib missing (Scripts/build-qwen-asr.sh); local final ASR disabled"
+  missing "$QWEN_LIB/libtranscribe.dylib missing (Scripts/build-qwen-asr.sh); local final ASR disabled"
 fi
 NAME=${OMI_SIGN_IDENTITY:-"Omi Local Signing"}
 # Untrusted self-signed identities still sign fine; the designated requirement pins the cert hash.

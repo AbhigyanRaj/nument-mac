@@ -111,6 +111,8 @@ public actor AgentRuntime {
     public var currentSessionID: String? { sessionID }
     public var quietMode: Bool { config.quietMode }
     public func setQuietMode(_ on: Bool) { config.quietMode = on }
+    /// The owner changed their name (setup finished, Settings → General): prompts and greetings use it from the next turn.
+    public func setOwnerName(_ name: String) { config.ownerName = name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Starts a session explicitly (otherwise the first `handle` starts one).
     @discardableResult
@@ -1123,6 +1125,11 @@ public actor AgentRuntime {
             }
         case is CancellationError: return "Cancelled."
         case let e as OmiError: return e.userMessage
+        case let e as LLMError: return e.omiError.userMessage
+        case let e as CocoaError where [.fileReadNoPermission, .fileWriteNoPermission].contains(e.code):
+            return "macOS didn't let me open that folder. Allow Omi in System Settings → Privacy & Security → Files and Folders."
+        case let e as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(e.code):
+            return "That file or folder isn't there anymore."
         default: return OmiError(.internalError).userMessage
         }
     }

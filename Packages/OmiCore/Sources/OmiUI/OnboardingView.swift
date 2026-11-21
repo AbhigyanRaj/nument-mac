@@ -416,6 +416,8 @@ private struct LanguageControls: View {
                     model.speaksHindi.toggle()
                     if model.speaksHindi, model.chosenHindiVoice.isEmpty, let f = model.hindiVoices.first {
                         model.chosenHindiVoice = f.id; model.chooseHindiVoice(f.id)
+                    } else if !model.speaksHindi {
+                        model.chosenHindiVoice = ""; model.chooseHindiVoice("")   // off: no Hindi voice left selected
                     }
                 }
             }

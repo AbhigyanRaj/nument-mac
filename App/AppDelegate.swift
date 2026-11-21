@@ -117,7 +117,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let env = try AppEnvironment()
             env.start(settings: settingsStore.snapshot)
-            settingsWindow.onShow = { [weak env] model in Task { await env?.refreshSettingsExtras(model.extras) } }
+            // Providers first: dictation polish and meeting notes build their AI clients before the agent does.
+            Brain.seedProvidersIfNeeded(secrets: env.secrets)
+            settingsWindow.onShow = { [weak env] model in
+                guard let env else { return }
+                ProviderSettings.wire(model.extras, secrets: env.secrets, setRows: { [weak model] in model?.providers = $0 },
+                                      onChanged: { [weak env] in env?.onProvidersChanged() })
+                Task { await env.refreshSettingsExtras(model.extras) }
+            }
             self.env = env
             let reporting = ErrorReporting(database: env.database, memory: env.memory) { [weak self] in
                 self?.settingsStore.snapshot ?? SettingsSnapshot()
@@ -154,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 voice.onReport = { [weak self] said in self?.reportProblem(note: said) }
                 settingsWindow.onSettingsChanged = { [weak self, weak voice] snap in
                     voice?.applySettings(snap)
+                    if let runtime = self?.runtime { Task { await runtime.setOwnerName(snap.ownerName) } }
                     AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
                     self?.env?.recorder.timelineEnabled = snap.timelineEnabled
                     self?.env?.recorder.clipboardEnabled = snap.clipboardEnabled
@@ -186,6 +194,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler,
                                                         bridge: self.bridge, meetings: self.meetings?.store, google: env.google)
                     voice.attach(runtime: runtime)
+                    env.onProvidersChanged = { [weak self, weak voice, weak env] in
+                        guard let self, let voice, let env else { return }
+                        // LLM clients copy the provider list when built: rebuild them so a new provider works now.
+                        voice.polisher = DictationPolisher(llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database),
+                                                           resources: Bundle.main.resourceURL ?? URL(fileURLWithPath: "."))
+                        if let rebuilt = try? Brain.makeRuntime(env: env, ownerName: self.settingsStore.snapshot.ownerName,
+                                                                confirmations: voice.confirmationsHandler, bridge: self.bridge,
+                                                                meetings: self.meetings?.store, google: env.google) {
+                            voice.attach(runtime: rebuilt)
+                            self.runtime = rebuilt
+                        }
+                    }
                     self.runtime = runtime
                     // Memory for past conversations whose extraction never ran (quit, crash, offline), oldest first.
                     Task.detached(priority: .utility) {
@@ -197,6 +217,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if OnboardingWindowController.isComplete { voice.start() }
                 self.voice = voice
+                // Fresh install: the voice ships inside the app; the hearing model downloads in the background.
+                ModelProvisioner.ensurePhonon()
+                if !ModelProvisioner.qwenInstalled {
+                    Task { @MainActor [weak voice] in
+                        voice?.showNotice("Downloading Omi's speech model (850 MB) so I hear you better. You can keep using me.")
+                        let ok = await ModelProvisioner.downloadQwen()
+                        if ok { voice?.qwenModelInstalled(); voice?.showNotice("Speech model ready. I'll hear you much better now.") }
+                        else { voice?.showNotice("I couldn't download my speech model. I'll try again next time you open me.") }
+                    }
+                }
                 let vid = VoiceIDService.live(secrets: env.secrets)
                 self.voiceID = vid
                 voice.voiceID = vid
@@ -227,9 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             startGestures()
         } else {
             configureOnboarding()
-            onboarding.onFinished = { [weak self] name in
+            onboarding.onNameKnown = { [weak self] name in self?.saveOwnerName(name) }
+            onboarding.onFinished = { [weak self] rawName in
                 guard let self else { return }
-                if !name.isEmpty { self.settingsStore.update { $0.ownerName = name } }
+                let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { self.saveOwnerName(name) }
                 if self.onboarding.model.sendErrorReports {
                     self.settingsStore.update { $0.privacyErrorReports = true }
                     self.settingsWindow.model.errorReports = true
@@ -258,6 +290,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: menu bar
+
+    /// One place for the owner's name: settings, the open Settings window, the agent and the proactive engine.
+    private func saveOwnerName(_ name: String) {
+        guard !name.isEmpty, settingsStore.snapshot.ownerName != name else { return }
+        settingsStore.update { $0.ownerName = name }
+        settingsWindow.model.ownerName = name
+        if let runtime { Task { await runtime.setOwnerName(name) } }
+        proactive?.apply(settingsStore.snapshot)
+    }
+
+    @objc private func finishSetupFromMenu() { onboarding.show() }
 
     @objc private func pauseListeningHour() { pauseListening(until: Date().addingTimeInterval(3600)) }
     @objc private func pauseListeningTomorrow() {
@@ -291,6 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 menu.addItem(withTitle: "Pause listening for 1 hour", action: #selector(pauseListeningHour), keyEquivalent: "").target = self
                 menu.addItem(withTitle: "Pause listening until tomorrow", action: #selector(pauseListeningTomorrow), keyEquivalent: "").target = self
+            }
+            if !OnboardingWindowController.isComplete {
+                menu.addItem(withTitle: "Finish setting up Omi…", action: #selector(finishSetupFromMenu), keyEquivalent: "").target = self
             }
             menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Export error reports…", action: #selector(exportErrorReportsFromMenu), keyEquivalent: "").target = self

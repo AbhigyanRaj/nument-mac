@@ -119,6 +119,9 @@ final class AppEnvironment {
 
     // MARK: Settings data
 
+    /// Settings → Providers saved a provider: the app rebuilds its AI clients.
+    var onProvidersChanged: @MainActor () -> Void = {}
+
     func refreshSettingsExtras(_ x: SettingsExtras) async {
         x.googleClientReady = google.config != nil
         x.googleAccounts = google.accounts.enumerated().map { i, email in

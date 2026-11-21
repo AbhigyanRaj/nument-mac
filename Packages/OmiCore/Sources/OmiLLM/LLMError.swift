@@ -118,6 +118,8 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
                 code = .llmAuthFailed
             } else if status == 429 || status >= 500 {
                 code = .llmRateLimited
+            } else if status == 400 || status == 404 || status == 405 {
+                code = .providerMisconfigured   // wrong base URL or model name: say so instead of "That didn't work"
             } else {
                 code = .internalError
             }
@@ -128,7 +130,9 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
         case .truncated: code = .llmTimeout
         case .missingCredentials: code = .llmAuthFailed
         case .allProvidersUnavailable: code = .llmRateLimited
-        case .decoding, .noProvider, .cancelled: code = .internalError
+        case .noProvider: code = .providerNotSet
+        case .decoding: code = .providerMisconfigured
+        case .cancelled: code = .internalError
         }
         return OmiError(code, underlying: description + (detail.map { ": " + $0 } ?? ""))
     }

@@ -26,12 +26,14 @@ public actor AppleLiveTranscriber {
         self.useDictation = useDictation
     }
 
-    /// True if the on-device model for this locale is installed (or installs it).
+    /// True if the on-device models for this locale are installed (or installs them): both the dictation model the
+    /// live sessions use and the general transcriber. A fresh Mac often lacks en-IN, and without it Omi hears nothing.
     public static func ensureModel(locale: Locale = Locale(identifier: "en-IN")) async -> Bool {
         let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
-        let installed = await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
-        if installed { return true }
-        guard let req = try? await AssetInventory.assetInstallationRequest(supporting: [t]) else { return false }
+        let d = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation],
+                                     reportingOptions: [.volatileResults], attributeOptions: [])
+        let modules: [any SpeechModule] = [t, d]
+        guard let req = try? await AssetInventory.assetInstallationRequest(supporting: modules) else { return true }   // nil = already installed
         do { try await req.downloadAndInstall(); return true } catch { return false }
     }
 

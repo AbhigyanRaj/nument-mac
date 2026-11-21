@@ -19,8 +19,14 @@ enum Brain {
     static func seedProvidersIfNeeded(secrets: any SecretStore) {
         let defaults: UserDefaults? = OmiIdentifiers.defaults
         let haveKey = ((try? secrets.get(SecretKey.providerAPIKey("openai"))) ?? nil) != nil
-        guard !haveKey || defaults?.string(forKey: openAIBaseKey) == nil,
-              let url = DotEnv.find(from: Bundle.main.bundleURL), let env = try? DotEnv.load(url) else { return }
+        guard !haveKey || defaults?.string(forKey: openAIBaseKey) == nil else { return }
+        // The owner's private config (~/Library/Application Support/Omi/.env.local, 0600) first, so an installed app
+        // reconnects after settings were reset; then a repo .env.local next to a dev build.
+        let candidates = [ProviderKeyFallbackStore.file, DotEnv.find(from: Bundle.main.bundleURL)].compactMap { $0 }
+        guard let env = candidates.lazy.compactMap({ try? DotEnv.load($0) }).first(where: { $0["OMI_OPENAI_BASE"] != nil }) else {
+            Log.app.notice("no AI provider configured yet")
+            return
+        }
         if let key = env["OMI_GATEWAY_KEY"] {
             try? secrets.set(SecretKey.providerAPIKey("openai"), key)
             try? secrets.set(SecretKey.providerAPIKey("gemini"), key)

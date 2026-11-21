@@ -1,4 +1,5 @@
 import AppKit
+import OmiASR
 import AVFoundation
 import OmiFoundation
 import OmiInput
@@ -20,6 +21,8 @@ final class OnboardingWindowController {
     private var occlusion: NSObjectProtocol?
     private var lineWork: DispatchWorkItem?
     var onFinished: (String) -> Void = { _ in }
+    /// The owner left the name step with a name typed (saved right away, not only at Done).
+    var onNameKnown: (String) -> Void = { _ in }
     /// The app's speech engine, so the guide speaks in Omi's own voice without loading a second copy.
     var speechEngine: () -> (any SpeechEngine)? = { nil } {
         didSet { sound.speechEngine = speechEngine }
@@ -39,7 +42,12 @@ final class OnboardingWindowController {
         model.requestMic = { [weak self] in
             // Asked before and refused: macOS won't ask again, so open the Microphone pane instead.
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self?.refresh() } }
+                // Async API: the old completion-handler form runs on a TCC queue and would trap in a main-actor closure.
+                Task { @MainActor [weak self] in
+                    _ = await AVCaptureDevice.requestAccess(for: .audio)
+                    self?.refresh()
+                    _ = await AppleLiveTranscriber.ensureModel()   // speech model downloads while setup continues
+                }
             } else {
                 Self.openPane("Privacy_Microphone")
             }
@@ -263,6 +271,9 @@ final class OnboardingWindowController {
         if !demo {
             OmiIdentifiers.defaults.set(step.rawValue, forKey: Self.stepKey)
             OmiIdentifiers.defaults.set(model.name, forKey: Self.nameKey)
+            // Past the name step: the name counts now, even if setup is closed before Done.
+            let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if step.rawValue > OnboardingModel.Step.name.rawValue, !name.isEmpty { onNameKnown(name) }
         }
         autoAdvance?.cancel()
         if step == .keys, !demo { installKeyMonitors() } else { removeKeyMonitors() }
