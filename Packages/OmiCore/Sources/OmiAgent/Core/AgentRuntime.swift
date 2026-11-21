@@ -22,6 +22,9 @@ final class TurnRun: @unchecked Sendable {
     var saidOnIt = false
     var movedToBackground = false
     var audit: OutboundAuditSummary
+    /// "rule", "chat", "agent", "chat>agent" (structured turn log).
+    var route = "rule"
+    var errorCode: String?
 
     init(continuation: AsyncStream<AgentEvent>.Continuation, input: AgentInput, language: TurnLanguage, started: Date) {
         self.continuation = continuation
@@ -82,6 +85,13 @@ public actor AgentRuntime {
     private var speculation: Speculation?
     /// Bumped by every prepare / commit / cancel so an older `prepareTurn` that resumes late does nothing.
     private var speculationGeneration = 0
+    /// The one in-flight session insert (concurrent `ensureSession` callers wait for it instead of inserting again).
+    private var sessionCreation: Task<String?, Never>?
+    /// Bumped by `endSession`: an insert that finishes after the session ended doesn't revive it.
+    private var sessionEpoch = 0
+    /// Sessions whose memory extraction is running (end of session, backfill), so none is extracted twice.
+    private var extracting: Set<String> = []
+    private var backfillRunning = false
 
     public init(configuration: AgentConfiguration, dependencies: AgentDependencies) {
         self.config = configuration
@@ -245,15 +255,18 @@ public actor AgentRuntime {
         currentTurn?.cancel()
     }
 
-    /// Ends the session (panel closed + idle): records it and runs memory extraction (Step 14.4).
-    /// Returns the number of facts written.
+    /// Ends the session (panel closed + idle, or the app quitting): records it and runs memory extraction
+    /// (Step 14.4). A failed extraction is retried later from the stored turns. Returns the number of facts written.
     @discardableResult
     public func endSession() async -> Int {
         discardSpeculation(reason: "session_end")   // its context was masked with this session's tokens
         currentTurn?.cancel()
         await currentTurn?.value
         currentTurn = nil
-        let id = sessionID
+        var id = sessionID
+        if id == nil, let creation = sessionCreation { id = await creation.value }
+        sessionEpoch += 1
+        sessionCreation = nil
         let started = sessionStartedAt ?? clock.now
         let turns = log
         let masker = await makeMasker()
@@ -270,23 +283,150 @@ public actor AgentRuntime {
         doNotRemember = false
         loadedPacks = []
         notebookCache = nil
-        if let id { try? await deps.stores?.sessions.end(id) }
-
-        guard config.extractMemoryOnSessionEnd, !skip, turns.contains(where: { $0.role == .user }) else { return 0 }
-        let extractor = deps.extractor
-            ?? deps.services.memory.map { MemoryExtractor(llm: deps.llm, prompts: deps.prompts, store: $0) }
-        guard let extractor else { return 0 }
-        do {
-            let written = try await extractor.extract(
-                turns: turns, masker: masker, ownerName: config.ownerName, sessionID: id, startedAt: started,
-                endedAt: clock.now, explicitRemember: remember, today: clock.now)
-            if let id { try? await deps.stores?.sessions.markEpisodeExtracted(id) }
-            Log.event(.memory, "memory_extracted", ["facts": .count(written.count)])
-            return written.count
-        } catch {
-            Log.error(.memory, OmiError.wrap(error), context: "memory_extraction_failed")
+        let spoke = turns.contains(where: { $0.role == .user })
+        if let id, let sessions = deps.stores?.sessions {
+            await persist("session_end_failed") {
+                try await sessions.end(id)
+                // The panel opened and closed without a word: don't keep an empty session around.
+                if !spoke { _ = try await sessions.deleteIfEmpty(id) }
+            }
+        }
+        guard config.extractMemoryOnSessionEnd, !skip, spoke else { return 0 }
+        guard let written = await extractSession(
+            id: id, turns: turns, masker: masker, startedAt: started, endedAt: clock.now, explicitRemember: remember)
+        else {
+            scheduleExtractionRetry()
             return 0
         }
+        return written
+    }
+
+    /// Ends the current conversation now and extracts its memory (the app is quitting). Same as `endSession`.
+    @discardableResult
+    public func extractNow() async -> Int { await endSession() }
+
+    /// Launch backfill and retries: extracts memory for past sessions in which the owner said something but whose
+    /// extraction never ran or failed (quit, crash, network). Turns are rebuilt from the `turn` table; oldest first,
+    /// `spacing` apart. The live session is skipped. Returns how many sessions were extracted.
+    @discardableResult
+    public func extractPendingSessions(limit: Int = 20, spacing: Duration = .seconds(4)) async -> Int {
+        guard config.extractMemoryOnSessionEnd, let stores = deps.stores, makeExtractor() != nil, !backfillRunning else { return 0 }
+        backfillRunning = true
+        defer { backfillRunning = false }
+        _ = try? await stores.sessions.endStale(excluding: sessionID)
+        let pending = (try? await stores.sessions.needingExtraction(excluding: sessionID, limit: limit)) ?? []
+        guard !pending.isEmpty else { return 0 }
+        var extracted = 0
+        var failed = 0
+        for (n, session) in pending.enumerated() {
+            if Task.isCancelled { break }
+            if n > 0 { try? await Task.sleep(for: spacing) }
+            if session.id == sessionID || extracting.contains(session.id) { continue }
+            // Extracted before but not marked (quit between the two writes): just mark it.
+            if let memory = deps.services.memory, (try? await memory.hasEpisode(sessionID: session.id)) == true {
+                try? await stores.sessions.markEpisodeExtracted(session.id)
+                continue
+            }
+            let records = (try? await stores.turns.turns(sessionID: session.id)) ?? []
+            let turns: [MemoryTurn] = records.compactMap { r in
+                guard let text = r.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+                let role: MemoryTurn.Role = r.role == .user ? .user : r.role == .assistant ? .assistant : .tool
+                return MemoryTurn(role, text, at: r.createdAt)
+            }
+            guard turns.contains(where: { $0.role == .user }) else {
+                try? await stores.sessions.markEpisodeExtracted(session.id)
+                continue
+            }
+            let remember = turns.contains { $0.role == .user && Self.saysRemember($0.text) }
+            let first = config.ownerName.split(separator: " ").first.map(String.init)
+            let masker = Masker(
+                entities: await deps.knownEntities(), session: MaskSession(),
+                options: MaskerOptions(ownerFirstName: first, doNotMask: config.doNotMask, useNameTagger: config.useNameTagger))
+            let ended = session.endedAt ?? records.last?.createdAt ?? session.startedAt
+            if await extractSession(
+                id: session.id, turns: turns, masker: masker, startedAt: session.startedAt, endedAt: ended,
+                explicitRemember: remember) != nil
+            {
+                extracted += 1
+            } else {
+                failed += 1
+            }
+        }
+        Log.event(.memory, "memory_backfill_done",
+                  ["sessions": .count(pending.count), "extracted": .count(extracted), "failed": .count(failed)])
+        return extracted
+    }
+
+    private func makeExtractor() -> MemoryExtractor? {
+        deps.extractor ?? deps.services.memory.map { MemoryExtractor(llm: deps.llm, prompts: deps.prompts, store: $0) }
+    }
+
+    /// One extraction; nil when it failed (the session stays pending for a retry).
+    private func extractSession(
+        id: String?, turns: [MemoryTurn], masker: Masker, startedAt: Date, endedAt: Date, explicitRemember: Bool
+    ) async -> Int? {
+        guard let extractor = makeExtractor() else { return 0 }
+        if let id {
+            guard !extracting.contains(id) else { return 0 }
+            extracting.insert(id)
+        }
+        defer { if let id { extracting.remove(id) } }
+        let ownerName = config.ownerName
+        let today = clock.now
+        // Not tied to the caller's cancellation: a session that ends while the app quits should still finish if it can.
+        let result: Result<[Int64], any Error> = await Task {
+            do {
+                return .success(try await extractor.extract(
+                    turns: turns, masker: masker, ownerName: ownerName, sessionID: id, startedAt: startedAt,
+                    endedAt: endedAt, explicitRemember: explicitRemember, today: today))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        switch result {
+        case .success(let written):
+            if let id, let sessions = deps.stores?.sessions {
+                await persist("memory_mark_extracted_failed") { try await sessions.markEpisodeExtracted(id) }
+            }
+            deps.services.recall?.noteWrite()
+            notebookCache = nil
+            Log.event(.memory, "memory_extracted", ["facts": .count(written.count), "turns": .count(turns.count)])
+            return written.count
+        case .failure(let error):
+            Log.error(.memory, OmiError.wrap(error), context: "memory_extraction_failed")
+            return nil
+        }
+    }
+
+    private var retryScheduled = false
+
+    /// A failed extraction is retried from the stored turns: after 30 s, then 5 min.
+    private func scheduleExtractionRetry() {
+        guard !retryScheduled, deps.stores != nil else { return }
+        retryScheduled = true
+        Task.detached(priority: .utility) { [weak self] in
+            for delay in [30, 300] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self else { return }
+                if await self.extractPendingSessions(limit: 5, spacing: .seconds(2)) > 0 { break }
+            }
+            await self?.retryDone()
+        }
+    }
+
+    private func retryDone() { retryScheduled = false }
+
+    static func saysRemember(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return ["remember", "yaad rakh", "yaad rakhna", "note that", "याद रख"].contains(where: lower.contains)
+    }
+
+    /// Database bookkeeping that must happen even when the turn was cancelled (GRDB refuses work in a cancelled task):
+    /// it runs in an unstructured task, which doesn't inherit cancellation, and failures are logged, not dropped.
+    private nonisolated func persist(_ what: StaticString, _ op: @escaping @Sendable () async throws -> Void) async {
+        await Task {
+            do { try await op() } catch { Log.error(.store, OmiError.wrap(error), context: what) }
+        }.value
     }
 
     // MARK: - Turn
@@ -302,10 +442,11 @@ public actor AgentRuntime {
         }
         await ensureSession(trigger: input.source == .typed ? .typed : .tap)
         taint.addOwner(text)
-        let lower = text.lowercased()
-        if ["remember", "yaad rakh", "yaad rakhna", "note that"].contains(where: lower.contains) { explicitRemember = true }
-        if let id = sessionID {
-            try? await deps.stores?.turns.append(sessionID: id, role: .user, text: text, language: language.rawValue)
+        if Self.saysRemember(text) { explicitRemember = true }
+        if let id = sessionID, let turns = deps.stores?.turns {
+            await persist("turn_append_failed") {
+                try await turns.append(sessionID: id, role: .user, text: text, language: language.rawValue)
+            }
         }
 
         let masker = await makeMasker()
@@ -327,6 +468,7 @@ public actor AgentRuntime {
         } catch {
             let omi = OmiError.wrap(error)
             Log.error(.agent, omi, context: "turn_failed")
+            run.errorCode = omi.code.rawValue
             run.emit(.error(code: omi.code.rawValue, message: omi.userMessage))
             run.say(omi.userMessage)
             outcome = run.outcome(.failed, usedLLM: usedLLM)
@@ -358,8 +500,11 @@ public actor AgentRuntime {
         if !reply.isEmpty {
             await working.append(MemoryTurn(.assistant, reply, at: now))
             log.append(MemoryTurn(.assistant, reply, at: now))
-            if let id = sessionID {
-                try? await deps.stores?.turns.append(sessionID: id, role: .assistant, text: reply, language: run.language.rawValue)
+            if let id = sessionID, let turns = deps.stores?.turns {
+                let language = run.language.rawValue
+                await persist("turn_append_failed") {
+                    try await turns.append(sessionID: id, role: .assistant, text: reply, language: language)
+                }
             }
         }
         if let taskID = run.taskID, let tasks = deps.stores?.tasks {
@@ -370,15 +515,24 @@ public actor AgentRuntime {
             case .failed: status = .failed
             case .needsInput, .limitReached: status = .needsInput
             }
-            if let ledger = deps.llm.ledger {
-                let spent = await ledger.spent(taskID: taskID)
-                if spent > 0 { try? await tasks.addCost(taskID, inr: spent) }
+            let spent = await deps.llm.ledger?.spent(taskID: taskID) ?? 0
+            let models = Array(run.models)
+            await persist("task_finish_failed") {
+                if spent > 0 { try await tasks.addCost(taskID, inr: spent) }
+                try await tasks.finish(taskID, status: status, models: models)
             }
-            try? await tasks.finish(taskID, status: status, models: Array(run.models))
         }
+        // One structured line per turn for the local log: ids, route, models and tool names only (no content).
+        let ms = Int(clock.now.timeIntervalSince(run.started) * 1000)
         Log.event(
             .agent, "turn_done",
-            ["status": .identifier(outcome.status.rawValue), "steps": .count(run.steps.count), "llm": .bool(outcome.usedLLM)])
+            [
+                "task": .identifier(run.taskID ?? "-"), "status": .identifier(outcome.status.rawValue),
+                "route": .identifier(run.route), "model": .identifier(run.models.isEmpty ? "-" : run.models.sorted().joined(separator: ",")),
+                "tools": .identifier(run.steps.isEmpty ? "-" : run.steps.map { "\($0.tool):\($0.status.rawValue)" }.joined(separator: ",")),
+                "steps": .count(run.steps.count), "llm": .bool(outcome.usedLLM), "ms": .count(ms),
+                "error": .identifier(run.errorCode ?? "-"),
+            ])
     }
 
     // MARK: - Tier 0
@@ -413,7 +567,7 @@ public actor AgentRuntime {
         } else {
             result = await Self.perform(def, arguments, toolContext(run, stepID: stepID), clock: clock)
         }
-        try Task.checkCancellation()
+        try await closeIfCancelled(stepID, def, level: def.risk, run)
         await endStep(stepID, def, level: def.risk, result, confirmedBy: nil, run)
         let reply: String
         if !result.ok {
@@ -496,7 +650,11 @@ public actor AgentRuntime {
         let budgets = slim ? config.chatBudgets : config.budgets
         var memories = ""
         if let recall = deps.services.recall {
-            let query = RecallQuery(text: text, entityIDs: mentioned, tokenBudget: budgets.memories, now: clock.now, timeZone: config.timeZone)
+            // The owner's last two messages widen the search ("and his birthday?" after "tell me about Rahul").
+            let previous = await working.turns.filter { $0.role == .user }.suffix(2).map(\.text)
+            let query = RecallQuery(
+                text: text, context: previous, entityIDs: mentioned, tokenBudget: budgets.memories, limit: slim ? 5 : 10,
+                now: clock.now, timeZone: config.timeZone)
             let items = await Race.run(timeout: config.recallBudget, clock: clock) { (try? await recall.recall(query)) ?? [] }
             if let items, !items.isEmpty {
                 memories = Recall.render(items)
@@ -543,6 +701,7 @@ public actor AgentRuntime {
             context = try await buildContext(text, live: run.input.live, language: run.language, masker: masker, mentioned: mentioned)
         }
         for r in context.maskResults { run.audit.add(r) }
+        run.route = context.job.rawValue
         var messages = context.messages
         var packs = context.packs
         var seen = Set<String>()
@@ -574,6 +733,7 @@ public actor AgentRuntime {
                 // The chat model wants to act: the rest of the turn is an agent turn (full prompt, every loaded tool).
                 context.slim = false
                 context.job = .agent
+                run.route = "chat>agent"
                 messages[0] = .system(try deps.prompts.render(.system, ["owner_name": config.ownerName]))
                 Log.event(.agent, "chat_escalated")
             }
@@ -855,7 +1015,7 @@ public actor AgentRuntime {
             run.emit(.listening)
             let handler = deps.confirmations
             let decision = await Race.run(timeout: config.confirmationTimeout, clock: clock) { await handler.confirm(preview) }
-            try Task.checkCancellation()
+            try await closeIfCancelled(stepID, def, level: p.risk.level, run)
             let resolved = decision ?? .timeout
             run.emit(.confirmationResolved(id: preview.id, decision: resolved))
             switch resolved {
@@ -887,9 +1047,13 @@ public actor AgentRuntime {
         } else {
             result = await Self.perform(def, args, toolContext(run, stepID: stepID), clock: clock)
         }
-        try Task.checkCancellation()
+        try await closeIfCancelled(stepID, def, level: p.risk.level, run)
         await endStep(stepID, def, level: p.risk.level, result, confirmedBy: confirmedBy, run)
         if def.name == ControlTool.memorySave, result.ok { explicitRemember = true }
+        if result.ok, def.name == ControlTool.memorySave || def.name == "memory.forget" {
+            notebookCache = nil   // the next turn's notebook shows (or drops) it
+            deps.services.recall?.noteWrite()
+        }
         return .part(resultPart(p.call, def, result, masker: masker, run))
     }
 
@@ -967,6 +1131,14 @@ public actor AgentRuntime {
         return id
     }
 
+    /// The turn was cancelled while this step ran or waited: record the step as cancelled (and tell the UI) before
+    /// the cancellation unwinds the turn, so no step is left `running`.
+    private func closeIfCancelled(_ stepID: String, _ def: ToolDefinition, level: RiskLevel, _ run: TurnRun) async throws {
+        guard Task.isCancelled else { return }
+        await endStep(stepID, def, level: level, .fail("Cancelled."), confirmedBy: nil, run, status: .cancelled)
+        throw CancellationError()
+    }
+
     private func endStep(
         _ id: String, _ def: ToolDefinition, level: RiskLevel, _ result: ToolResult, confirmedBy: ApprovalMethod?,
         _ run: TurnRun, status: AgentStep.Status? = nil
@@ -995,10 +1167,13 @@ public actor AgentRuntime {
             case .touchID: return .touchID
             }
         } ?? (status == nil ? .notNeeded : nil)
-        try? await tasks.finishStep(
-            id, status: finalStatus.rawValue, resultJSON: resultJSON, verification: verification, confirmedBy: by)
-        if let undo = result.undo, result.ok, let data = try? JSONEncoder().encode(undo) {
-            try? await deps.stores?.undo.add(stepID: id, kind: def.name, payloadJSON: String(decoding: data, as: UTF8.self))
+        let undoJSON = result.ok ? result.undo.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } : nil
+        let undoRepo = deps.stores?.undo
+        let kind = def.name
+        await persist("step_finish_failed") {
+            try await tasks.finishStep(
+                id, status: finalStatus.rawValue, resultJSON: resultJSON, verification: verification, confirmedBy: by)
+            if let undoJSON, let undoRepo { try await undoRepo.add(stepID: id, kind: kind, payloadJSON: undoJSON) }
         }
     }
 
@@ -1039,14 +1214,36 @@ public actor AgentRuntime {
 
     // MARK: - Session helpers
 
+    /// Creates the session row once. Concurrent callers (the panel opening while the first turn starts) wait for
+    /// the same insert instead of racing to create two. Without a database the id is local; when the insert fails
+    /// the session stays unset (and is retried by the next turn) rather than pointing rows at an id that isn't there.
     private func ensureSession(trigger: SessionTrigger) async {
         guard sessionID == nil else { return }
-        sessionStartedAt = clock.now
-        if let record = try? await deps.stores?.sessions.start(trigger: trigger) {
-            sessionID = record.id
-        } else {
-            sessionID = OmiID.make(at: clock.now)
+        if let creation = sessionCreation {
+            let epoch = sessionEpoch
+            let id = await creation.value
+            if epoch == sessionEpoch, sessionID == nil { sessionID = id }
+            return
         }
+        if sessionStartedAt == nil { sessionStartedAt = clock.now }
+        guard let sessions = deps.stores?.sessions else {
+            sessionID = OmiID.make(at: clock.now)
+            return
+        }
+        let creation = Task<String?, Never> {
+            do {
+                return try await sessions.start(trigger: trigger).id
+            } catch {
+                Log.error(.store, OmiError.wrap(error), context: "session_start_failed")
+                return nil
+            }
+        }
+        sessionCreation = creation
+        let epoch = sessionEpoch
+        let id = await creation.value
+        guard epoch == sessionEpoch else { return }   // the session ended meanwhile (endSession used this id)
+        sessionCreation = nil
+        if sessionID == nil { sessionID = id }
     }
 
     /// Opens the provider connection early (call on tap / wake) so the first request skips the TLS handshake.

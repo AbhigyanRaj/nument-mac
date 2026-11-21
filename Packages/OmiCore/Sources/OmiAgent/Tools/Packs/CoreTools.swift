@@ -111,17 +111,19 @@ enum CoreTools {
 
     static let memorySearch = ToolDefinition(
         name: "memory.search",
-        description: "Search what Omi remembers about the owner, their people, projects, plans and past conversations.",
+        description: "Search what Omi remembers about the owner, their people, projects, plans and past conversations "
+            + "(including what the owner said before: \"what did I say about…\").",
         schema: .object([
             .init("query", .string(description: "What to look for")),
-            .init("kinds", .array(items: .string(enumValues: ["fact", "episode", "open_loop"])), required: false),
+            .init("kinds", .array(items: .string(enumValues: ["fact", "episode", "open_loop", "turn"])), required: false),
         ]),
         risk: .safe, pack: .core, outputClass: .c2
     ) { args, ctx in
         let query = try ToolKit.required(args, "query")
         let kinds = Set(args.strings("kinds"))
         if let recall = ctx.services.recall {
-            let items = try await recall.recall(RecallQuery(text: query, tokenBudget: 1_200, limit: 10, now: ctx.clock.now))
+            let items = try await recall.recall(
+                RecallQuery(text: query, tokenBudget: 1_500, limit: 12, now: ctx.clock.now, includeTurns: true))
                 .filter { kinds.isEmpty || kinds.contains($0.kind == .openLoop ? "open_loop" : $0.kind.rawValue) }
             let data = BridgeJSON.array(items.map { item -> BridgeJSON in
                 ["kind": .string(item.kind.rawValue), "id": .string(item.id), "text": .string(item.text),
@@ -151,16 +153,34 @@ enum CoreTools {
         let text = try ToolKit.required(args, "text")
         if SecretScanner.containsSecret(text) { return .fail("That looks like a secret, so I won't store it.") }
         guard let store = ctx.services.memory else { return .fail("Memory isn't available yet.") }
-        let type = args.string("kind").flatMap(FactType.init(rawValue:)) ?? .other
+        let type = args.string("kind").flatMap(FactType.init(rawValue:)).flatMap { $0 == .other ? nil : $0 }
+            ?? savedFactType(text)
         let sensitivity = args.string("sensitivity").flatMap(FactSensitivity.init(rawValue:)) ?? .normal
+        // Saying the same thing twice confirms it instead of storing a copy.
+        let key = WritePolicy.norm(text)
+        if let same = try await store.searchFacts(text, limit: 5).map(\.0).first(where: { WritePolicy.norm($0.text) == key }) {
+            try await store.reinforce(same.id)
+            ctx.services.recall?.noteWrite()
+            return ToolResult.result(ok: true, summary: "Got it.", data: ["id": .number(Double(same.id))], verification: .verified, undo: nil)
+        }
         let draft = FactDraft(
-            subject: nil, predicate: "noted", object: nil, text: text, type: type, sensitivity: sensitivity,
-            confidence: 1.0, importance: 0.7)
+            subject: nil, predicate: Fact.ownerSavedPredicate, object: nil, text: text, type: type, sensitivity: sensitivity,
+            confidence: 1.0, importance: 0.8)
         let id = try await store.insertFact(draft, tentative: false)
         let stored = try await store.fact(id) != nil
+        ctx.services.recall?.noteWrite()
         return ToolResult.result(
             ok: true, summary: "Got it.", data: ["id": .number(Double(id))],
             verification: stored ? .verified : .unverified("not found after saving"), undo: nil)
+    }
+
+    /// Type for a fact the owner asked to remember when the model gave none: about a person, or a preference.
+    static func savedFactType(_ text: String) -> FactType {
+        let lower = " " + text.lowercased() + " "
+        let personCues = [" is my ", " are my ", "'s birthday", "’s birthday", " my sister", " my brother", " my mom", " my mother",
+                          " my dad", " my father", " my wife", " my husband", " my friend", " my manager", " my boss", " my son",
+                          " my daughter", " my wife's", " phone number"]
+        return personCues.contains(where: lower.contains) ? .personInfo : .preference
     }
 
     static let memoryForget = ToolDefinition(
