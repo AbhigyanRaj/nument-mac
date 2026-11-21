@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var capsule = CapsuleController()
     private var voiceID: VoiceIDService?
     private var proactive: ProactiveCoordinator?
+    private var lastDictationTap = Date.distantPast
     private var enrollClips: [[Float]] = [[], [], []]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -200,6 +201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(.separator())
             menu.addItem(withTitle: "Talk to Omi  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
             menu.addItem(withTitle: "What can I say?", action: #selector(openSkills), keyEquivalent: "").target = self
+            if let last = voice?.lastDictation {
+                let preview = last.count > 40 ? String(last.prefix(40)) + "…" : last
+                menu.addItem(withTitle: "Copy last dictation: \u{201C}\(preview)\u{201D}", action: #selector(copyLastDictation), keyEquivalent: "").target = self
+            }
             menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             let debug = NSMenuItem(title: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "")
@@ -243,6 +248,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openSkills() { settingsWindow.show(page: .skills) }
+    @objc private func copyLastDictation() {
+        if voice?.copyLastDictation() == true { voice?.showNotice("Last dictation copied. Press ⌘V to paste.") }
+    }
 
     /// Writes accessibility maps of the owner's main apps (values truncated to 20 chars) for building tools (Step 2.9).
     @objc private func dumpAXMaps() {
@@ -313,7 +321,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.voice?.toggleOmi()
                 case .gesture(.singleTap, let key) where Self.matches(key, keys.gestureKey):
                     self.onboarding.markTried()
-                    self.voice?.toggleDictation()
+                    // Quick second tap right after starting dictation = paste the last dictation instead.
+                    if Date().timeIntervalSince(self.lastDictationTap) < 0.45, self.voice?.pasteLastDictationFromDoubleTap() == true {
+                        self.lastDictationTap = .distantPast
+                    } else {
+                        self.lastDictationTap = Date()
+                        self.voice?.toggleDictation()
+                    }
                 case .gesture: break
                 case .escape: self.voice?.cancelAll()
                 case .stop: break

@@ -16,8 +16,31 @@ public enum SpeechPlaybackEvent: Sendable, Equatable {
 
 /// The speech node API used by the TTS `SpeechQueue` (Steps 6.5, 10.1). Buffers play through the shared
 /// engine so voice processing gets the echo reference. `stop(fadeMs:)` fades out for barge-in.
+/// Rough "how loud is Omi right now" for barge-in: the RMS of what's scheduled, until it has played.
+public final class PlaybackMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var segments: [(until: Double, rms: Float)] = []
+    public init() {}
+    func add(rms: Float, seconds: Double) {
+        lock.lock(); defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        let start = max(now, segments.last?.until ?? now)
+        segments.append((start + seconds, rms))
+        segments.removeAll { $0.until < now - 1 }
+    }
+    func clear() { lock.lock(); segments.removeAll(); lock.unlock() }
+    /// RMS of the audio playing now (0 when silent).
+    public func level() -> Float {
+        lock.lock(); defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        return segments.first { $0.until >= now }?.rms ?? 0
+    }
+}
+
 @AudioActor public final class SpeechPlayer {
     private let engine: AudioEngine
+    /// Current playback loudness (thread-safe, for the barge-in detector).
+    public nonisolated let meter = PlaybackMeter()
     private let eventSink: AsyncStream<SpeechPlaybackEvent>.Continuation
     /// Playback events. Single consumer.
     public nonisolated let events: AsyncStream<SpeechPlaybackEvent>
@@ -58,6 +81,12 @@ public enum SpeechPlaybackEvent: Sendable, Equatable {
             throw OmiError(.micUnavailable, underlying: "audio engine not running")
         }
         let playable = try PCMConversion.convert(buffer, to: engine.speechFormat)
+        if let ch = playable.floatChannelData?[0], playable.frameLength > 0 {
+            let n = Int(playable.frameLength)
+            var sum: Float = 0
+            for i in 0..<n { sum += ch[i] * ch[i] }
+            meter.add(rms: (sum / Float(n)).squareRoot() * volume, seconds: Double(n) / playable.format.sampleRate)
+        }
         nextID += 1
         let id = nextID
         let wasIdle = pending.isEmpty
@@ -89,6 +118,7 @@ public enum SpeechPlaybackEvent: Sendable, Equatable {
     /// from detection to silence with the default 60 ms fade.
     public func stop(fadeMs: Int = 60) async {
         let node = engine.speechNode
+        meter.clear()
         guard !pending.isEmpty || node.isPlaying else { return }
         stopping = true
         let steps = max(1, fadeMs / 5)

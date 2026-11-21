@@ -30,3 +30,12 @@
 | Control tap | Dictation capsule; Control again inserts (polished); Esc cancels. Music ducks. |
 
 Known gaps: background speech can trigger a follow-up turn until Voice ID lands; voice barge-in only on headphones.
+
+## Added in 0.9.3
+| Situation | Omi does |
+|---|---|
+| Answer will take > 0.7 s | Says a short "Okay," / "Right," / "हाँ," right away, then answers |
+| You talk over Omi | Its voice drops to 25% within ~150 ms; your words confirm (stop + listen) or volume returns after 1.4 s |
+| "Omi" / "stop" / "ruko" while it talks or works | Stops instantly (trained wake model + transcript); ⌥ always interrupts |
+| Double-tap Control | Pastes your last dictation |
+| Menu → Copy last dictation, or "copy my last dictation" | Copies it to the clipboard |

@@ -168,6 +168,7 @@ final class VoiceCoordinator {
         let engine = self.engine, settings = settingsSnapshot()
         speechSetup = Task { [weak self] in
             let player = await SpeechPlayer(engine: engine)
+            self?.speechPlayer = player
             let debugMute = ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1"
             if debugMute { Task { @AudioActor in player.volume = 0 } }
             let rate = Float(settings.voiceRate)
@@ -229,6 +230,10 @@ final class VoiceCoordinator {
     static let stopWords: Set<String> = ["stop", "ruko", "ruk", "bas", "wait", "chup", "enough", "cancel", "रुको", "बस", "रुक", "चुप"]
     private var duplexTask: Task<Void, Never>?
     private var currentTurnID = UUID()
+    private var speechPlayer: SpeechPlayer?
+    private var duckTask: Task<Void, Never>?
+    private var energyBargeTask: Task<Void, Never>?
+    private var ducked = false
     /// Text already sent ahead to the AI during the owner's last pause (speculative start).
     private var speculatedText = ""
     /// Called when the owner starts talking to Omi (proactive engine uses it as "first activity").
@@ -255,6 +260,32 @@ final class VoiceCoordinator {
         guard settingsSnapshot().bargeIn else { return }
         let processor = self.processor, listener = self.bargeListener, spotter = self.spotter
         let headphones = OutputRoute.current() == .headphones
+        let route = OutputRoute.current()
+        let meter = speechPlayer?.meter
+        let wake = wakeModel
+        wake?.reset()
+        energyBargeTask?.cancel()
+        energyBargeTask = Task { [weak self] in
+            var watcher = BargeInWatcher(route: route)
+            watcher.begin()
+            var model = EnergySpeechModel(frameSize: 1_280)
+            for await f in await processor.frames(size: AudioFormat.wakeFrameSize) {
+                if Task.isCancelled { return }
+                // "Omi" spoken over Omi's voice: the trained detector hears it through the echo.
+                if let wake, wake.process(f) != nil {
+                    let selfSaid = await MainActor.run { self?.replyWords.contains("omi") ?? true }
+                    if !selfSaid { await MainActor.run { self?.interruptAndListen(prefill: "") }; return }
+                }
+                let (p, rms) = f.samples.withUnsafeBufferPointer { buf -> (Float, Float) in
+                    let r = (buf.reduce(0) { $0 + $1 * $1 } / Float(max(buf.count, 1))).squareRoot()
+                    return (model.probability(buf), r)
+                }
+                if watcher.process(BargeInFrame(probability: p, micLevel: rms, playbackLevel: meter?.level() ?? 0, durationMs: 80)) != nil {
+                    await MainActor.run { self?.duckForBargeIn() }
+                    watcher.begin()
+                }
+            }
+        }
         duplexTask = Task { [weak self] in
             guard let partials = try? await listener.start(hints: ["Omi", "stop", "ruko"]) else { return }
             let feeder = Task { for await f in await processor.frames(size: 1_600) { await listener.feed(f.samples) } }
@@ -273,12 +304,15 @@ final class VoiceCoordinator {
                     self.interruptAndListen(prefill: rest)
                     return
                 }
-                let needed = headphones ? 2 : 3
+                let needed = (headphones || self.ducked) ? 2 : 3
                 let words = PhraseSpotter.normalize(p.text)
                 // Full sentences interrupt only when Voice ID positively recognises the owner (room talk, TV and
                 // other people must never cancel a turn). Before enrolment only "stop" / "Omi" interrupt.
+                // Interrupt when Voice ID recognises the owner, or (not enrolled) when Omi already ducked for a voice
+                // louder than its echo and three new words confirm it.
+                let enrolled = await self.voiceID?.isEnrolled ?? false
                 if novel.count >= needed, Double(novel.count) / Double(max(words.count, 1)) >= 0.6,
-                   await self.isOwnerSpeaking(lastSeconds: 2.0) {
+                   enrolled ? await self.isOwnerSpeaking(lastSeconds: 2.0) : (self.ducked && novel.count >= 3) {
                     self.interruptAndListen(prefill: novel.joined(separator: " "))
                     return
                 }
@@ -286,7 +320,30 @@ final class VoiceCoordinator {
         }
     }
 
+    /// The owner seems to be talking over Omi: drop Omi's voice to 25% at once (feels heard), then confirm with
+    /// their words. No words within ~1.4 s means a false alarm: volume comes back.
+    private func duckForBargeIn() {
+        guard !ducked, isSpeaking, let player = speechPlayer else { return }
+        ducked = true
+        Task { @AudioActor in player.volume = 0.25 }
+        duckTask?.cancel()
+        duckTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1_400))
+            guard let self, !Task.isCancelled, self.ducked else { return }
+            self.restoreFromDuck()
+        }
+    }
+
+    private func restoreFromDuck() {
+        duckTask?.cancel(); duckTask = nil
+        guard ducked else { return }
+        ducked = false
+        if let player = speechPlayer { Task { @AudioActor in player.volume = 1 } }
+    }
+
     private func stopDuplex() {
+        energyBargeTask?.cancel(); energyBargeTask = nil
+        restoreFromDuck()
         duplexTask?.cancel()
         duplexTask = nil
     }
@@ -448,6 +505,8 @@ final class VoiceCoordinator {
     }
 
     private func stopSpeaking() {
+        panel.model.speaking = false
+        restoreFromDuck()
         bargeTask?.cancel(); bargeTask = nil
         duplexTask?.cancel(); duplexTask = nil
         speakTask?.cancel(); speakTask = nil
@@ -557,6 +616,13 @@ final class VoiceCoordinator {
                     self.beginFollowUp()
                     return
                 }
+            }
+            let lower = said.lowercased()
+            if (lower.contains("last dictation") || lower.contains("last transcript")) && (lower.contains("copy") || lower.contains("paste")) {
+                self.mode = .idle
+                let ok = self.copyLastDictation()
+                self.endConversation(say: ok ? "Copied your last dictation. Press Command V to paste it." : "There's no dictation yet.")
+                return
             }
             let closing = Self.closingPhrase(said)
             if closing.close { self.mode = .idle; self.endConversation(say: closing.reply); return }
@@ -709,7 +775,9 @@ final class VoiceCoordinator {
             let language = Self.spokenLanguage(for: said)
             speakTask = Task { [weak self] in
                 let speech = await setup.value
+                self?.panel.model.speaking = true
                 _ = await speech.speak(stream, language: language).outcome()
+                self?.panel.model.speaking = false
                 self?.isSpeaking = false
                 self?.stopDuplex()
             }
@@ -931,7 +999,61 @@ final class VoiceCoordinator {
         if mode == .dictating { finishDictation() } else if mode == .idle { beginDictation() }
     }
 
+    // MARK: Last dictation (paste / copy again)
+
+    private static var historyFile: URL { AppPaths.standard.root.appendingPathComponent("dictations.json") }
+    /// Most recent first, at most 20. Stored only on this Mac (owner-only file).
+    private(set) lazy var dictationHistory: [String] = {
+        (try? JSONDecoder().decode([String].self, from: Data(contentsOf: Self.historyFile))) ?? []
+    }()
+    private var dictationStartedAt = Date.distantPast
+
+    private func remember(dictation text: String) {
+        dictationHistory.removeAll { $0 == text }
+        dictationHistory.insert(text, at: 0)
+        if dictationHistory.count > 20 { dictationHistory.removeLast(dictationHistory.count - 20) }
+        if let data = try? JSONEncoder().encode(dictationHistory) {
+            try? data.write(to: Self.historyFile, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.historyFile.path)
+        }
+    }
+
+    var lastDictation: String? { dictationHistory.first }
+
+    /// Copies the last dictation to the clipboard.
+    @discardableResult
+    func copyLastDictation() -> Bool {
+        guard let text = lastDictation else { return false }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        return true
+    }
+
+    /// Double-tap of the dictation key: drop the dictation that the first tap just started and paste the last one.
+    func pasteLastDictationFromDoubleTap() -> Bool {
+        guard mode == .dictating, Date().timeIntervalSince(dictationStartedAt) < 0.6, let text = lastDictation else { return false }
+        stopFeeding()
+        Task { [live] in await live.stop() }
+        mode = .idle
+        capsule.model.phase = .inserted
+        capsule.model.preview = ""
+        let target = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        Task { [weak self] in
+            guard let self else { return }
+            do { try await self.inserter.insert(text, bundleID: target) } catch {
+                self.copyLastDictation()
+                self.capsule.model.phase = .failed("Copied instead, press ⌘V")
+            }
+            self.capsule.relayout()
+            self.capsule.hide(after: 0.8)
+            self.unduck()
+            self.startWakeListening()
+        }
+        return true
+    }
+
     private func beginDictation() {
+        dictationStartedAt = Date()
         stopWakeListening()
         mode = .dictating
         finalText = ""; interimText = ""
@@ -980,6 +1102,7 @@ final class VoiceCoordinator {
             do {
                 try await self.inserter.insert(text, bundleID: self.dictationTarget)
                 self.capsule.model.phase = .inserted; self.capsule.relayout()
+                self.remember(dictation: text)
             } catch {
                 self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Omi"); self.capsule.relayout()
             }

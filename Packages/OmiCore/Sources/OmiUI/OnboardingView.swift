@@ -216,8 +216,8 @@ public struct OnboardingView: View {
             }
         case .done:
             VStack(alignment: .leading, spacing: 12) {
-                tip("“Hey Omi” or tap Option", "Ask anything, then keep talking. Say “thanks” or press Esc when done.")
-                tip("Tap Control", "Dictate into any app; tap again to insert.")
+                tip("“Hey Omi” or tap Option", "Ask anything, then keep talking. Say “stop” or tap Option to interrupt; “thanks” or Esc when done.")
+                tip("Tap Control", "Dictate into any app; tap again to insert. Double-tap to paste your last dictation.")
                 tip("“That was wrong”", "Saves a report so it gets fixed.")
                 tip("Settings", "Voices, speed, memory and privacy. Right-click the menu-bar icon.")
                 Button("Start using Omi") { model.finish(model.name) }.buttonStyle(InkButtonStyle()).padding(.top, 6)

@@ -97,6 +97,8 @@ public final class PanelModel {
     public var level: Double = 0
     /// Omi answered and is listening for a follow-up (no wake word needed).
     public var followUp = false
+    /// Omi is talking: the footer shows how to interrupt.
+    public var speaking = false
     public var typed: String = ""
     public var quietMode = false
 
@@ -346,6 +348,12 @@ public struct PanelView: View {
 
     @ViewBuilder private var footer: some View {
         let followUpBar: AnyView? = {
+            if model.speaking, !model.followUp {
+                return AnyView(HStack(spacing: 6) {
+                    Image(systemName: "waveform").font(.system(size: 11, weight: .semibold)).foregroundStyle(OmiTheme.accent)
+                    hint("Talking"); Spacer(); hint("say \u{201C}stop\u{201D} or tap"); KeyCap("⌥")
+                })
+            }
             guard model.followUp else { return nil }
             switch model.state {
             case .answer, .done, .unsupported, .problem:
