@@ -18,3 +18,5 @@ Evals/fixtures/private/
 .claude/
 !Packages/OmiCore/Sources/OmiWake/Resources/WakeEmbedding.mlmodelc/
 .worktrees/
+.worktrees.noindex/
+build.noindex/
