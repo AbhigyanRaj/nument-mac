@@ -51,6 +51,12 @@ public final class PlaybackMeter: @unchecked Sendable {
     private var generation = 0
     private var stopping = false
     private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    /// When everything scheduled so far should have finished playing (wall clock), and each buffer's own end.
+    /// AVAudioPlayerNode's `.dataPlayedBack` callback sometimes never arrives (output stalls, device or voice
+    /// processing hiccups); without a deadline Omi would think it's still talking forever.
+    private var expectedEnd = ContinuousClock.now
+    private var deadlines: [Int: ContinuousClock.Instant] = [:]
+    static let completionGrace: Duration = .milliseconds(2_500)
 
     /// Speech volume 0…1 (restored after a fade).
     public var volume: Float = 1 {
@@ -91,6 +97,15 @@ public final class PlaybackMeter: @unchecked Sendable {
         let id = nextID
         let wasIdle = pending.isEmpty
         pending.insert(id)
+        let seconds = Double(playable.frameLength) / playable.format.sampleRate / Double(max(engine.speechRate, 0.5))
+        let begin = max(ContinuousClock.now, expectedEnd)
+        expectedEnd = begin + .milliseconds(Int(seconds * 1000))
+        deadlines[id] = expectedEnd
+        let gen = generation
+        Task { [weak self] in
+            try? await Task.sleep(until: begin + .milliseconds(Int(seconds * 1000)) + Self.completionGrace, clock: .continuous)
+            self?.forceComplete(id: id, generation: gen)
+        }
         node.scheduleBuffer(
             playable, completionCallbackType: .dataPlayedBack,
             completionHandler: Self.makeCompletion(self, id: id, generation: generation))
@@ -137,6 +152,8 @@ public final class PlaybackMeter: @unchecked Sendable {
 
     /// Forgets everything scheduled (after `stop` or an engine rebuild, which discards node schedules).
     private func dropAll() {
+        expectedEnd = ContinuousClock.now
+        deadlines.removeAll()
         guard !pending.isEmpty else { return }
         let dropped = pending.count
         generation += 1
@@ -146,7 +163,15 @@ public final class PlaybackMeter: @unchecked Sendable {
         eventSink.yield(.stopped(pending: dropped))
     }
 
+    /// The buffer should long have finished but no completion came: treat it as played.
+    private func forceComplete(id: Int, generation: Int) {
+        guard generation == self.generation, pending.contains(id) else { return }
+        Log.event(.tts, "speech_completion_timeout")
+        completed(id: id, generation: generation)
+    }
+
     private func completed(id: Int, generation: Int) {
+        deadlines.removeValue(forKey: id)
         guard generation == self.generation, pending.remove(id) != nil else { return }
         waiters.removeValue(forKey: id)?.resume()
         eventSink.yield(.finished(id: id))

@@ -105,7 +105,30 @@ final class VoiceCoordinator {
     /// A short reply to the last proactive nudge ("done", "later") is handled there (returns the line to say).
     var interceptUtterance: ((String) -> String?)?
     private var speakTask: Task<Void, Never>?
-    private(set) var isSpeaking = false
+    private(set) var isSpeaking = false {
+        didSet { if isSpeaking, !oldValue { startSpeakingWatchdog() } }
+    }
+    private var speakingWatchdog: Task<Void, Never>?
+
+    /// "Talking" with no sound for 6 s means the voice or the audio output stalled: stop waiting, so Omi never
+    /// sits on "Say stop or tap ⌥" unable to listen.
+    private func startSpeakingWatchdog() {
+        speakingWatchdog?.cancel()
+        speakingWatchdog = Task { [weak self] in
+            var silentFor = 0.0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, self.isSpeaking else { return }
+                silentFor = (self.speechPlayer?.meter.level() ?? 0) > 0 ? 0 : silentFor + 0.5
+                if silentFor >= 6 {
+                    Log.event(.tts, "speech_stalled")
+                    self.stopSpeaking()
+                    if self.mode == .idle, self.panel.isVisible { self.followUpAfterReply() }
+                    return
+                }
+            }
+        }
+    }
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
     var replyStyle: () -> OmiFoundation.ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
     var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
