@@ -149,6 +149,15 @@ public struct ProactiveStore: Sendable {
         }
     }
 
+    /// How many times cards whose key starts with `keyPrefix` were shown (the last month).
+    public func shownCount(keyPrefix: String) async throws -> Int {
+        let escaped = keyPrefix.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        return try await writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM proactive_log WHERE key LIKE ? ESCAPE '\\'", arguments: [escaped + "%"]) ?? 0
+        }
+    }
+
     // MARK: state
 
     public func state(_ key: String) async throws -> String? {

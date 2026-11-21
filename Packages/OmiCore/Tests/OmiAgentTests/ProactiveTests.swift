@@ -171,8 +171,9 @@ struct ProactiveHarness {
         h.clock.set(to: istDate(9, 55))
         let card = try #require(await h.engine.tick().first)
         #expect(card.kind == .meeting)
-        #expect(card.title == "Standup starts in 5 minutes.")
-        #expect(card.spoken?.hasSuffix("Open it?") == true)
+        #expect(card.title == "Standup in 5 minutes.")
+        #expect(card.spoken?.hasSuffix("Join?") == true)
+        #expect(card.actions.first?.label == "Join")
         #expect(card.url == "https://meet.google.com/abc")
         #expect(await h.engine.perform("open", on: card) == .openURL("https://meet.google.com/abc"))
         await h.engine.delivered(card)
@@ -184,8 +185,8 @@ struct ProactiveHarness {
         var prefs = ProactivePrefs()
         prefs.maxNudgesPerHour = 1
         let events = [
-            CalendarClient.Event(id: "a", title: "A", start: istDate(10, 4), end: istDate(10, 30)),
-            CalendarClient.Event(id: "b", title: "B", start: istDate(10, 5), end: istDate(10, 30)),
+            CalendarClient.Event(id: "a", title: "A", start: istDate(10, 4), end: istDate(10, 30), attendees: ["Priya"]),
+            CalendarClient.Event(id: "b", title: "B", start: istDate(10, 5), end: istDate(10, 30), attendees: ["Priya"]),
         ]
         let h = try ProactiveHarness.make(at: istDate(10), prefs: prefs, calendar: FakeCalendarService(events))
         let first = await h.engine.tick()
@@ -194,21 +195,77 @@ struct ProactiveHarness {
         #expect(await h.engine.tick().isEmpty)   // limit reached for this hour
     }
 
-    @Test func dueTodayAndReplyNudgesFromOpenLoops() async throws {
-        let h = try ProactiveHarness.make(at: istDate(9))
+    @Test func promiseDueTodayIsNudgedThatMorningAndDoneClosesIt() async throws {
+        let h = try ProactiveHarness.make(at: istDate(8, day: 20))
         let due = try await h.memory.addOpenLoop(text: "Send the invoice to Priya", dueAt: istDate(17))
-        let reply = try await h.memory.addOpenLoop(text: "Reply to Rahul about the offsite", counterpart: "person:rahul")
-        h.clock.set(to: istDate(14))   // the reply promise is now 5 hours old
-        let cards = await h.engine.tick()
-        let dueCard = try #require(cards.first { $0.kind == .openLoop })
-        #expect(dueCard.title == "Due today: Send the invoice to Priya.")
-        #expect(dueCard.loopIDs == [due])
-        let replyCard = try #require(cards.first { $0.kind == .replyNudge })
-        #expect(replyCard.title == "You said you'd reply to Rahul about the offsite.")
-        await h.engine.delivered(replyCard)
-        #expect(try await h.memory.openLoops().first { $0.id == reply }?.nudgedAt != nil)
-        #expect(await h.engine.perform("loop_done", on: dueCard) == .notice("Marked done."))
+        h.clock.set(to: istDate(9))
+        #expect(await h.engine.tick().isEmpty)   // too early on the due day
+        h.clock.set(to: istDate(9, 35))
+        let card = try #require(await h.engine.tick().first)
+        #expect(card.kind == .openLoop && card.badge == "Due today")
+        #expect(card.title == "You said you'd send the invoice to Priya.")
+        #expect(card.spoken == "You said you'd send the invoice to Priya. Done yet?")
+        #expect(card.actions.map(\.id) == ["loop_done", "loop_later"])
+        #expect(card.loopIDs == [due])
+        await h.engine.delivered(card)
+        #expect(try await h.memory.openLoops().first { $0.id == due }?.nudgedAt != nil)
+        h.clock.advance(by: .seconds(600))
+        #expect(await h.engine.tick().isEmpty)   // once
+        #expect(await h.engine.perform("loop_done", on: card) == .notice("Marked done."))
         #expect(try await h.memory.openLoops().contains { $0.id == due } == false)
+    }
+
+    @Test func undatedPromiseWaitsForNextMorningAndLaterAsksAgain() async throws {
+        let h = try ProactiveHarness.make(at: istDate(15))
+        let id = try await h.memory.addOpenLoop(text: "I'll reply to Rahul about the offsite", counterpart: "person:rahul")
+        h.clock.set(to: istDate(21))
+        #expect(await h.engine.tick().isEmpty)   // same day: no nudge
+        h.clock.set(to: istDate(9, 50, day: 22))
+        #expect(await h.engine.tick().isEmpty)   // before 10:00
+        h.clock.set(to: istDate(10, 1, day: 22))
+        let card = try #require(await h.engine.tick().first)
+        #expect(card.title == "You said you'd reply to Rahul about the offsite.")
+        await h.engine.delivered(card)
+        #expect(await h.engine.perform("loop_later", on: card) == .notice("Okay, I'll remind you later."))
+        h.clock.advance(by: .seconds(3_600))
+        #expect(await h.engine.tick().isEmpty)   // not yet
+        h.clock.advance(by: .seconds(2 * 3_600 + 60))
+        let again = try #require(await h.engine.tick().first)
+        #expect(again.loopIDs == [id])
+        await h.engine.delivered(again)
+        h.clock.advance(by: .seconds(4 * 3_600))
+        #expect(await h.engine.tick().isEmpty)   // two a day at most, and not again within 20 hours
+    }
+
+    @Test func atMostTwoPromiseNudgesADay() async throws {
+        var prefs = ProactivePrefs()
+        prefs.maxNudgesPerHour = 10
+        let h = try ProactiveHarness.make(at: istDate(8), prefs: prefs)
+        var ids: [Int64] = []
+        for t in ["Send the deck to Rahul", "Pay the electricity bill", "Book the cab"] {
+            ids.append(try await h.memory.addOpenLoop(text: t, dueAt: istDate(18)))
+        }
+        h.clock.set(to: istDate(10))
+        let cards = await h.engine.tick()
+        #expect(cards.count == 2)
+        for c in cards { await h.engine.delivered(c) }
+        h.clock.advance(by: .seconds(3_600))
+        #expect(await h.engine.tick().isEmpty)
+        h.clock.set(to: istDate(10, day: 22))
+        let next = await h.engine.tick()
+        #expect(next.count == 2)
+        #expect(next.first?.loopIDs == [ids[2]] && next.first?.badge == "Overdue")   // the one not nudged yet goes first
+    }
+
+    @Test func spokenRepliesToANudge() {
+        #expect(PromiseReply.action(for: "done") == "loop_done")
+        #expect(PromiseReply.action(for: "Hey Omi, it's done!") == "loop_done")
+        #expect(PromiseReply.action(for: "haan ho gaya") == "loop_done")
+        #expect(PromiseReply.action(for: "remind me later") == "loop_later")
+        #expect(PromiseReply.action(for: "not yet") == "loop_later")
+        #expect(PromiseReply.action(for: "baad mein") == "loop_later")
+        #expect(PromiseReply.action(for: "done with the deck, now email Rahul the summary please") == nil)
+        #expect(PromiseReply.action(for: "what's the time") == nil)
     }
 
     @Test func nudgesOffMeansNoNudges() async throws {
@@ -346,5 +403,66 @@ struct ProactiveHarness {
         #expect(try await h.memory.fact(b)?.tentative == false)
         await h.engine.delivered(review)
         #expect(await h.engine.noteActivity() == nil)   // next one in a week
+    }
+
+    @Test func meetingNudgeSaysWhoAndWhatFromMemory() async throws {
+        let standup = CalendarClient.Event(
+            id: "s1", title: "Standup", start: istDate(10), end: istDate(10, 15), meetLink: "https://zoom.us/j/123",
+            attendees: ["Rahul Mehta"])
+        let solo = CalendarClient.Event(id: "f", title: "Focus time", start: istDate(10), end: istDate(11))
+        let declined = CalendarClient.Event(id: "d", title: "Offsite prep", start: istDate(10), end: istDate(11),
+                                            attendees: ["Priya"], declined: true)
+        let allDay = CalendarClient.Event(id: "a", title: "Holiday", start: istDate(0), end: istDate(0, day: 22), allDay: true,
+                                          attendees: ["Priya"])
+        let h = try ProactiveHarness.make(at: istDate(9, 55), calendar: FakeCalendarService([standup, solo, declined, allDay]))
+        _ = try await h.memory.addOpenLoop(text: "Rahul will fix the WhatsApp flake", ownerSide: "them", counterpart: "person:rahul")
+        let cards = await h.engine.tick().filter { $0.kind == .meeting }
+        #expect(cards.count == 1)   // no attendees and no link, declined and all-day events are skipped
+        let card = try #require(cards.first)
+        #expect(card.title == "Standup with Rahul in 5 minutes.")
+        #expect(card.spoken == "Standup with Rahul in 5 minutes. Last time: Rahul will fix the WhatsApp flake. Join?")
+        #expect(card.rows.contains { $0.id == "memory" && $0.text == "Rahul will fix the WhatsApp flake" })
+        #expect(await h.engine.perform("open", on: card) == .openURL("https://zoom.us/j/123"))
+    }
+
+    @Test func macCalendarComesFirstThenGoogle() async throws {
+        let clock = ManualClock(now: istDate(8, 5))
+        let db = try OmiDatabase.inMemory()
+        let google = FakeCalendarService([CalendarClient.Event(id: "g", title: "Google event", start: istDate(11), end: istDate(12))])
+        let local = AppleEventKit.Event(id: "l", title: "Dentist", start: istDate(9, 30), end: istDate(10), allDay: false,
+                                        calendar: "Home", link: nil)
+        let sources = ProactiveSources(
+            calendar: { google }, memory: MemoryStore(db, clock: clock),
+            localEvents: { _, _ in [ProactiveSources.event(local)] },
+            reminders: {
+                [AppleEventKit.Reminder(id: "r1", title: "Buy milk", due: istDate(18), list: "Home", completed: false),
+                 AppleEventKit.Reminder(id: "r2", title: "Renew passport", due: istDate(9, day: 30), list: "Home", completed: false)]
+            })
+        let engine = ProactiveEngine(store: ProactiveStore(db, clock: clock), sources: sources, clock: clock, timeZone: ist)
+        let brief = await engine.briefNow()
+        #expect(brief.rows.contains { $0.text == "Dentist" })
+        #expect(!brief.rows.contains { $0.text == "Google event" })
+        #expect(brief.rows.contains { $0.id == "reminder:r1" })
+        #expect(!brief.rows.contains { $0.id == "reminder:r2" })   // not due today
+        #expect(brief.title == "Good morning! One meeting today: Dentist at 9:30 AM. One reminder today.")
+        // No Mac calendar access: Google instead.
+        let googleOnly = ProactiveEngine(
+            store: ProactiveStore(db, clock: clock),
+            sources: ProactiveSources(calendar: { google }, localEvents: { _, _ in nil }), clock: clock, timeZone: ist)
+        #expect(await googleOnly.briefNow().rows.contains { $0.text == "Google event" })
+    }
+
+    @Test func briefHasPromisesDueAndOneThingFromYesterday() async throws {
+        let h = try ProactiveHarness.make(at: istDate(19, day: 20))
+        _ = try await h.memory.insertFact(FactDraft(predicate: "likes", text: "Abhigyan likes masala chai", importance: 0.4), tentative: false)
+        _ = try await h.memory.insertFact(FactDraft(predicate: "plan", text: "Abhigyan is moving to Pune in March", importance: 0.9), tentative: false)
+        _ = try await h.memory.insertFact(FactDraft(predicate: "health", text: "Something sensitive", sensitivity: .sensitive, importance: 1),
+                                          tentative: false)
+        _ = try await h.memory.addOpenLoop(text: "Send the deck to Rahul", dueAt: istDate(12))
+        h.clock.set(to: istDate(8, 30))
+        let brief = await h.engine.briefNow()
+        #expect(brief.rows.contains { $0.id == "yesterday" && $0.text == "Abhigyan is moving to Pune in March" })
+        #expect(brief.rows.contains { $0.text == "Send the deck to Rahul" && $0.detail == "You promised" })
+        #expect(brief.title.contains("One promise is due today."))
     }
 }

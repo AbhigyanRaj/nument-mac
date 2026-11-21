@@ -96,6 +96,8 @@ final class VoiceCoordinator {
     private var modelWakeTask: Task<Void, Never>?
     /// "That was wrong" / "report a problem": save a report for the tester.
     var onReport: ((String) -> Void)?
+    /// A short reply to the last proactive nudge ("done", "later") is handled there (returns the line to say).
+    var interceptUtterance: ((String) -> String?)?
     private var speakTask: Task<Void, Never>?
     private(set) var isSpeaking = false
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
@@ -921,6 +923,7 @@ final class VoiceCoordinator {
     }
 
     private func run(_ said: String, source: InputSource) {
+        if let reply = interceptUtterance?(said) { mode = .idle; endConversation(say: reply); return }   // "done" after a nudge
         if Self.isCopyLastDictation(said) {
             mode = .idle
             let ok = copyLastDictation()

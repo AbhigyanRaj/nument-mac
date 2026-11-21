@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var capsule = CapsuleController()
     private var voiceID: VoiceIDService?
     private var proactive: ProactiveCoordinator?
+    private var errorReporting: ErrorReporting?
     private var lastDictationTap = Date.distantPast
     private var enrollClips: [[Float]] = [[], [], []]
 
@@ -85,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             env.start(settings: settingsStore.snapshot)
             settingsWindow.onShow = { [weak env] model in Task { await env?.refreshSettingsExtras(model.extras) } }
             self.env = env
+            let reporting = ErrorReporting(database: env.database, memory: env.memory) { [weak self] in
+                self?.settingsStore.snapshot ?? SettingsSnapshot()
+            }
+            reporting.start()
+            errorReporting = reporting
+            settingsWindow.onExportErrorReports = { [weak self] in self?.exportErrorReports() }
             if let panel = self.panel {
                 let voice = VoiceCoordinator(panel: panel, capsule: capsule)
                 voice.wakeEnabled = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
@@ -168,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 proactive.isBusy = { [weak voice] in voice.map { $0.mode != .idle || $0.isSpeaking || $0.inCall() } ?? true }
                 proactive.speak = { [weak voice] line in voice?.speakNotice(line) }
                 voice.onActivity = { [weak proactive] in proactive?.noteActivity() }
+                voice.interceptUtterance = { [weak proactive] said in proactive?.interceptUtterance(said) }
                 if OnboardingWindowController.isComplete { proactive.start() }
                 self.proactive = proactive
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
@@ -189,6 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onboarding.onFinished = { [weak self] name in
                 guard let self else { return }
                 if !name.isEmpty { self.settingsStore.update { $0.ownerName = name } }
+                if self.onboarding.model.sendErrorReports {
+                    self.settingsStore.update { $0.privacyErrorReports = true }
+                    self.settingsWindow.model.errorReports = true
+                }
                 self.startGestures()
                 self.voice?.start()
                 self.proactive?.start()
@@ -243,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menu.addItem(withTitle: "Pause listening until tomorrow", action: #selector(pauseListeningTomorrow), keyEquivalent: "").target = self
             }
             menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Export error reports…", action: #selector(exportErrorReportsFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             let debug = NSMenuItem(title: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "")
             debug.target = self
@@ -271,7 +284,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let profiles = bridge?.sessions.count ?? 0
         lines.append(profiles > 0 ? "● Chrome connected (\(profiles) profile\(profiles == 1 ? "" : "s"))" : "○ Chrome not connected")
         if let mic = AudioDevices.defaultInputDevice()?.name { lines.append("Mic: \(mic)") }
+        if let health = env?.health { lines += health.statusLines }
+        env?.refreshHealth()   // counts for the next time the menu opens
         return lines
+    }
+
+    @objc private func exportErrorReportsFromMenu() { exportErrorReports() }
+
+    func exportErrorReports() {
+        guard let reporting = errorReporting else { return }
+        Task { @MainActor in
+            if await reporting.export() != nil {
+                voice?.showNotice("Saved your error reports as a zip on the Desktop.")
+            } else {
+                let on = settingsStore.snapshot.privacyErrorReports
+                voice?.showNotice(on ? "No error reports yet." : "No error reports. Turn them on in Settings, Privacy.")
+            }
+        }
     }
 
     @objc private func reportProblemFromMenu() { reportProblem(note: nil) }

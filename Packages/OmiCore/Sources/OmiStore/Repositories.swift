@@ -259,6 +259,15 @@ public struct TaskRepository: Sendable {
         }
     }
 
+    /// Tasks that finished after `date`, oldest first (error reports).
+    public func finished(after date: Date, limit: Int = 200) async throws -> [TaskRecord] {
+        try await writer.read { db in
+            try TaskRecord.fetchAll(
+                db, sql: "SELECT * FROM task WHERE finished_at IS NOT NULL AND finished_at > ? ORDER BY finished_at LIMIT ?",
+                arguments: [date.epochMilliseconds, limit])
+        }
+    }
+
     /// Crash recovery (Step 3.11): tasks left `running` become `interrupted`. Returns how many changed.
     @discardableResult
     public func markRunningAsInterrupted() async throws -> Int {

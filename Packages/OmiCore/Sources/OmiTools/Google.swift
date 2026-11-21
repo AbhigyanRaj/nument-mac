@@ -229,8 +229,14 @@ public struct CalendarClient: Sendable {
 
     public struct Event: Sendable, Equatable {
         public var id, title: String; public var start, end: Date?; public var allDay: Bool; public var meetLink: String?
-        public init(id: String, title: String, start: Date?, end: Date?, allDay: Bool = false, meetLink: String? = nil) {
+        /// Other people invited (display name or email; the owner left out).
+        public var attendees: [String]
+        /// The owner declined it, or it was cancelled.
+        public var declined: Bool
+        public init(id: String, title: String, start: Date?, end: Date?, allDay: Bool = false, meetLink: String? = nil,
+                    attendees: [String] = [], declined: Bool = false) {
             self.id = id; self.title = title; self.start = start; self.end = end; self.allDay = allDay; self.meetLink = meetLink
+            self.attendees = attendees; self.declined = declined
         }
     }
 
@@ -246,9 +252,15 @@ public struct CalendarClient: Sendable {
         return (json["items"]?.arrayValue ?? []).map { e in
             let s = e["start"]?["dateTime"]?.stringValue ?? e["start"]?["date"]?.stringValue
             let en = e["end"]?["dateTime"]?.stringValue ?? e["end"]?["date"]?.stringValue
+            let people = e["attendees"]?.arrayValue ?? []
+            let me = people.first { $0["self"]?.boolValue == true }
+            let others = people.filter { $0["self"]?.boolValue != true && $0["resource"]?.boolValue != true }
+                .compactMap { $0["displayName"]?.stringValue ?? $0["email"]?.stringValue }
+            let text = [e["location"]?.stringValue, e["description"]?.stringValue].compactMap { $0 }.joined(separator: " ")
             return Event(id: e["id"]?.stringValue ?? "", title: e["summary"]?.stringValue ?? "(no title)",
                          start: s.flatMap(Self.parse), end: en.flatMap(Self.parse), allDay: e["start"]?["date"] != nil,
-                         meetLink: e["hangoutLink"]?.stringValue)
+                         meetLink: e["hangoutLink"]?.stringValue ?? MeetingLinks.first(in: text), attendees: others,
+                         declined: me?["responseStatus"]?.stringValue == "declined" || e["status"]?.stringValue == "cancelled")
         }
     }
 

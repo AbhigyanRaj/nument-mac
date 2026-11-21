@@ -29,6 +29,8 @@ final class ProactiveCoordinator {
     private var hideTask: Task<Void, Never>?
     private var polling = false
     private var observers: [NSObjectProtocol] = []
+    /// The last promise nudge and when it showed, so a spoken "done" / "later" right after it applies to it.
+    private var recentPromise: (card: ProactiveCard, at: Date)?
 
     init(engine: ProactiveEngine, panel: PanelController, prefs: ProactivePrefs) {
         self.engine = engine
@@ -41,6 +43,7 @@ final class ProactiveCoordinator {
     static func make(env: AppEnvironment, panel: PanelController, settings: SettingsSnapshot) -> ProactiveCoordinator {
         let google = env.google
         let whatsapp = AppWhatsApp()
+        let memory = env.memory
         let sources = ProactiveSources(
             calendar: { @Sendable in await MainActor.run { google.calendar() } },
             gmail: { @Sendable in await MainActor.run { google.mail() } },
@@ -51,7 +54,18 @@ final class ProactiveCoordinator {
                         && !NSRunningApplication.runningApplications(withBundleIdentifier: WhatsAppDriver.bundleID).isEmpty
                 }
             },
-            memory: env.memory)
+            memory: memory,
+            knownEntities: { (try? await memory.knownPeople()) ?? [] },
+            // The Mac's own calendars and reminders, only once the owner has allowed them (a poll never asks).
+            localEvents: { from, to in
+                guard let ek = AppleEventKit.shared, AppleEventKit.calendarAuthorized,
+                      let events = try? await ek.events(from: from, to: to) else { return nil }
+                return events.map(ProactiveSources.event)
+            },
+            reminders: {
+                guard let ek = AppleEventKit.shared, AppleEventKit.remindersAuthorized else { return nil }
+                return try? await ek.reminders()
+            })
         let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
         let engine = ProactiveEngine(
             store: ProactiveStore(env.database), sources: sources,
@@ -158,6 +172,7 @@ final class ProactiveCoordinator {
         guard showing == nil || !isShowingCard, interruptible, !queue.isEmpty else { return }
         let card = queue.removeFirst()
         show(card)
+        if card.kind == .openLoop || card.kind == .replyNudge { recentPromise = (card, Date()) }
         Task { [engine] in await engine.delivered(card) }
         if prefs.speak, let line = card.spoken, !line.isEmpty { speak?(line) }
     }
@@ -185,15 +200,32 @@ final class ProactiveCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.showNext() }
     }
 
+    /// The owner spoke right after a promise nudge: "done" / "ho gaya" or "later" / "baad mein" is handled here
+    /// (returns the line to say); anything else returns nil and goes to the agent as usual.
+    func interceptUtterance(_ said: String) -> String? {
+        guard let recent = recentPromise, Date().timeIntervalSince(recent.at) < 120,
+              let action = PromiseReply.action(for: said) else { return nil }
+        recentPromise = nil
+        let card = recent.card
+        Task { [engine] in _ = await engine.perform(action, on: card) }
+        if showing?.id == card.id { hideTask?.cancel(); if isShowingCard { panel.hide() }; showing = nil }
+        return action == "loop_done" ? "Nice, marked it done." : "Okay, I'll remind you later."
+    }
+
     private func handle(_ action: String, row: String?) {
         guard let card = showing else { return }
+        if action == "loop_done" || action == "loop_later" { recentPromise = nil }
         Task { [weak self] in
             guard let self else { return }
             switch await self.engine.perform(action, row: row, on: card) {
             case .none: break
             case .close: self.close()
             case .openURL(let s):
-                if let url = URL(string: s) { NSWorkspace.shared.open(url) }
+                if MeetingLinks.first(in: s) != nil {
+                    _ = await MeetingLinks.open(s)   // Zoom links in the Zoom app, like calendar.join_meeting
+                } else if let url = URL(string: s) {
+                    NSWorkspace.shared.open(url)
+                }
                 self.close()
             case .openApp(let bundleID):
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) { NSWorkspace.shared.open(url) }

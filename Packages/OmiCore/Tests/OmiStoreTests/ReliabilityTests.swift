@@ -117,4 +117,27 @@ import Testing
             #expect(indexes.contains("episode_started"))
         }
     }
+
+    @Test func healthStatusLinesForTheMenu() async throws {
+        var r = DatabaseHealthReport()
+        r.facts = 42
+        #expect(r.statusLines == ["Memory: 42 facts · 0 pending"])
+        r.extractionBacklog = 2
+        r.integrityOK = false
+        #expect(r.statusLines.count == 3)
+        #expect(r.statusLines[0] == "Memory: 42 facts · 2 pending")
+        #expect(r.statusLines[1].hasPrefix("⚠︎ Database check failed"))
+        #expect(r.statusLines[2] == "⚠︎ 2 conversations not in memory yet (retrying)")
+        // Fresh counts: the backlog drops once the session is extracted.
+        let db = try OmiDatabase.inMemory()
+        let sessions = SessionRepository(db)
+        let s = try await sessions.start(trigger: .tap)
+        _ = try await TurnRepository(db).append(sessionID: s.id, role: .user, text: "hello")
+        try await sessions.end(s.id)
+        let health = DatabaseHealth(db)
+        #expect(await health.refreshCounts(DatabaseHealthReport()).extractionBacklog == 1)
+        try await sessions.markEpisodeExtracted(s.id)
+        let fresh = await health.refreshCounts(r)
+        #expect(fresh.extractionBacklog == 0 && fresh.facts == 0 && fresh.integrityOK == false)
+    }
 }

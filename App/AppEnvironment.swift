@@ -30,6 +30,8 @@ final class AppEnvironment {
     /// MCP connectors (Settings → Connectors); the agent loads their tools per turn.
     lazy var connectors = Connectors.makeManager(secrets: secrets, root: paths.root)
     private(set) var startupNotice: String?
+    /// The launch health check (integrity, stuck rows, backlog, counts); counts refreshed when the menu opens.
+    private(set) var health: DatabaseHealthReport?
     private var timers: [Timer] = []
 
     init() throws {
@@ -59,7 +61,10 @@ final class AppEnvironment {
         // Health check + crash recovery: integrity, tasks/steps a previous launch left running become "interrupted",
         // open sessions are ended, extraction backlog counted. One log line (Step 3.11).
         let launchedAt = self.launchedAt
-        Task.detached(priority: .userInitiated) { [database] in _ = await DatabaseHealth(database).run(launchedAt: launchedAt) }
+        Task.detached(priority: .userInitiated) { [database, weak self] in
+            let report = await DatabaseHealth(database).run(launchedAt: launchedAt)
+            await MainActor.run { self?.health = report }
+        }
         // Embed existing memories that have no vector yet, after launch has settled.
         if let indexer = memoryIndexer {
             Task.detached(priority: .utility) {
@@ -71,6 +76,15 @@ final class AppEnvironment {
         let tick = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.maintenance() } }
         timers.append(tick)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.maintenance() }
+    }
+
+    /// Re-counts facts and the extraction backlog for the Status menu (shows on the next open).
+    func refreshHealth() {
+        guard let current = health else { return }
+        Task.detached(priority: .utility) { [database, weak self] in
+            let report = await DatabaseHealth(database).refreshCounts(current)
+            await MainActor.run { self?.health = report }
+        }
     }
 
     func stop() {

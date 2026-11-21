@@ -105,6 +105,8 @@ public final class SettingsModel {
     public var meetingsMode = "Ask each time"
     public var timelineEnabled = true
     public var clipboardEnabled = true
+    /// Opt-in error reports (queued on this Mac; nothing is sent without an upload address).
+    public var errorReports = false
     // Terminal & coding: the agent "dev.code" hands work to (display name).
     public var codingEngine = "Claude Code"
     public static let codingEngines = ["Claude Code", "Codex", "OpenCode"]
@@ -183,7 +185,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.voiceLab)|\(model.codingEngine)" + proactiveKey
+        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey
     }
 
     private var proactiveKey: String {
@@ -284,13 +286,13 @@ public struct SettingsView: View {
             }
         case .proactive:
             card {
-                row("Morning brief", "Calendar, important mail, WhatsApp and what's due, on your first minute at the Mac") {
+                row("Morning brief", "Calendar, reminders, important mail, unread WhatsApp and promises due, on your first minute at the Mac") {
                     HStack(spacing: 10) {
                         if model.briefEnabled { timePicker($model.briefMinutes) }
                         Toggle("", isOn: $model.briefEnabled).toggleStyle(.switch)
                     }
                 }
-                row("Nudges", "Meetings 5 minutes before, things due today, replies you promised") {
+                row("Nudges", "Meetings 5 minutes before (who, and what you last discussed), and promises you made (at most 2 a day; say “done” or “later”)") {
                     Toggle("", isOn: $model.nudgesEnabled).toggleStyle(.switch)
                 }
                 row("At most", "\(model.maxNudgesPerHour) nudges an hour") {
@@ -330,6 +332,12 @@ public struct SettingsView: View {
                 }
                 row("Clipboard history", "Find something you copied earlier. Passwords are never kept.") {
                     Toggle("", isOn: $model.clipboardEnabled).toggleStyle(.switch)
+                }
+                row("Send error reports", "Failed or stuck tasks: tool errors, timings, models and app version, with names masked. Never audio or your messages. Kept on this Mac for 7 days; nothing is uploaded yet.") {
+                    HStack(spacing: 10) {
+                        Button("Export…") { model.onAction("errorReports.export") }.buttonStyle(SoftButtonStyle())
+                        Toggle("", isOn: $model.errorReports).toggleStyle(.switch)
+                    }
                 }
             }
             Text("Stays on this Mac: your voice, memory, timeline, clipboard and voice print. Sent to your AI provider: the text of a request, with names masked.")

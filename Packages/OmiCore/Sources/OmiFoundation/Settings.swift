@@ -44,6 +44,8 @@ public enum SettingsKeys {
     public static let llmUseRecommendedRouting = "llm.routing.useRecommended"
     public static let privacyLocalOnly = "privacy.localOnly"
     public static let privacyDebugPayloads = "privacy.debugPayloads"
+    public static let privacyErrorReports = "privacy.errorReports"
+    public static let privacyErrorReportsEndpoint = "privacy.errorReports.endpoint"
     public static let memoryEnabled = "memory.enabled"
     public static let memoryTranscriptRetentionDays = "memory.transcriptRetentionDays"
     public static let timelineEnabled = "timeline.enabled"
@@ -281,6 +283,10 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var llmUseRecommendedRouting = true
     public var privacyLocalOnly = false
     public var privacyDebugPayloads = false
+    /// Opt-in error reports (Settings → Privacy, onboarding). Off by default.
+    public var privacyErrorReports = false
+    /// Where reports would upload. Empty (the default) means nothing is ever sent; reports only queue locally.
+    public var privacyErrorReportsEndpoint = ""
     public var memoryEnabled = true
     public var memoryTranscriptRetentionDays = 90
     public var timelineEnabled = true
@@ -398,6 +404,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.llmUseRecommendedRouting, \.llmUseRecommendedRouting),
             field(K.privacyLocalOnly, \.privacyLocalOnly),
             field(K.privacyDebugPayloads, \.privacyDebugPayloads),
+            field(K.privacyErrorReports, \.privacyErrorReports),
+            field(K.privacyErrorReportsEndpoint, \.privacyErrorReportsEndpoint),
             field(K.memoryEnabled, \.memoryEnabled),
             field(K.memoryTranscriptRetentionDays, \.memoryTranscriptRetentionDays),
             field(K.timelineEnabled, \.timelineEnabled),
