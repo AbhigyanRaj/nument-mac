@@ -284,6 +284,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let profiles = bridge?.sessions.count ?? 0
         lines.append(profiles > 0 ? "● Chrome connected (\(profiles) profile\(profiles == 1 ? "" : "s"))" : "○ Chrome not connected")
         if let mic = AudioDevices.defaultInputDevice()?.name { lines.append("Mic: \(mic)") }
+        if let health = env?.health { lines += health.statusLines }
+        env?.refreshHealth()   // counts for the next time the menu opens
         return lines
     }
 

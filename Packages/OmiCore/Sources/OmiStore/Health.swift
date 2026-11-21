@@ -16,6 +16,17 @@ public struct DatabaseHealthReport: Sendable, Equatable {
     public var milliseconds = 0
 
     public init() {}
+
+    /// Lines for the menu's Status section: "Memory: 42 facts · 0 pending", plus a warning when the integrity
+    /// check failed or conversations are still waiting to be remembered.
+    public var statusLines: [String] {
+        var lines = ["Memory: \(facts) \(facts == 1 ? "fact" : "facts") · \(extractionBacklog) pending"]
+        if !integrityOK { lines.append("⚠︎ Database check failed. Omi restores the last backup if it can't open.") }
+        if extractionBacklog > 0 {
+            lines.append("⚠︎ \(extractionBacklog) conversation\(extractionBacklog == 1 ? "" : "s") not in memory yet (retrying)")
+        }
+        return lines
+    }
 }
 
 /// Launch-time database check: `PRAGMA quick_check`, stuck-row cleanup (tasks / steps left `running`, sessions
@@ -27,6 +38,18 @@ public struct DatabaseHealth: Sendable {
     public init(_ database: OmiDatabase, clock: any OmiClock = SystemClock()) {
         self.database = database
         self.clock = clock
+    }
+
+    /// Fresh fact count and extraction backlog (cheap; for the Status menu between launches' full checks).
+    public func refreshCounts(_ report: DatabaseHealthReport) async -> DatabaseHealthReport {
+        var r = report
+        r.extractionBacklog = (try? await SessionRepository(database, clock: clock).extractionBacklog()) ?? r.extractionBacklog
+        if let facts = try? await database.writer.read({ db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM fact WHERE deleted_at IS NULL AND superseded_by IS NULL") ?? 0
+        }) {
+            r.facts = facts
+        }
+        return r
     }
 
     /// `launchedAt`: rows started after it belong to this launch and are left alone.
