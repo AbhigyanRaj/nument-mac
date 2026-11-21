@@ -102,6 +102,6 @@ enum ComputerPack {
     ) { args, ctx in
         guard let agent = ctx.services.computer else { return .fail(notReady) }
         let r = await agent.read(app: args.string("app"))
-        return r.ok ? .ok(Minimizer.screenText(r.text), data: ["layer": .string(r.layer.rawValue)]) : .fail(r.text)
+        return r.ok ? .ok(Minimizer.screenText(r.text), data: ["layer": .string(r.layer.rawValue)], verified: r.whole) : .fail(r.text)
     }
 }

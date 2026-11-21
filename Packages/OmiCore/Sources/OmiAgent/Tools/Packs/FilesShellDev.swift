@@ -29,10 +29,11 @@ enum FilesPack {
     ) { args, _ in
         let query = try ToolKit.required(args, "query")
         let after = ToolKit.date(args.string("modified_after"))
-        let found = await FileTools.find(query: query, kind: args.string("kind"), after: after, limit: 15)
+        let (found, complete) = await FileTools.findDetailed(query: query, kind: args.string("kind"), after: after, limit: 15)
         let data = BridgeJSON.array(found.map { f -> BridgeJSON in
             ["name": .string(f.name), "path": .string(f.path), "last_used": ToolKit.iso(f.lastUsed)]
         })
+        if found.isEmpty, !complete { return .ok("Spotlight didn't finish searching in time, so I can't say it isn't there.", data: data, verified: false) }
         return .ok(found.isEmpty ? "No files found." : "Found \(found.count) file\(found.count == 1 ? "" : "s").", data: data)
     }
 

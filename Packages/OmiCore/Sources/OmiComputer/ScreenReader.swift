@@ -10,6 +10,8 @@ extension ComputerAgent {
         public var text: String
         public var layer: PerceptionLayer
         public var costINR: Double
+        /// false = little was readable (no Screen Recording), so the text may miss most of the window.
+        public var whole: Bool = true
     }
 
     public func read(app: String? = nil, maxChars: Int = 6_000) async -> ScreenRead {
@@ -38,7 +40,8 @@ extension ComputerAgent {
             guard ScreenCapture.hasPermission else {
                 ScreenCapture.requestPermission()
                 return ScreenRead(ok: true, text: obs.render(maxChars: maxChars)
-                    + "\n(Little is readable here. Allow Screen Recording for Omi so I can look at the window.)", layer: .ax, costINR: 0)
+                    + "\n(Little is readable here. Allow Screen Recording for Omi so I can look at the window.)", layer: .ax, costINR: 0,
+                    whole: false)
             }
             let shot = try await VisionPerceiver.perceive(target, base: obs)
             guard let img = shot.screenshot else { throw ComputerError.permission("Screen Recording") }

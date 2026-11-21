@@ -10,10 +10,23 @@ enum SpotifyPack {
     static let control = ToolDefinition(
         name: "spotify.control", description: "Play, pause, next or previous in Spotify (a video in Chrome: chrome.media).",
         schema: .object([.init("op", .string(enumValues: SpotifyTools.Op.allCases.map(\.rawValue)))]), risk: .safe,
-        timeout: .seconds(5), pack: .spotify, sideEffects: true
-    ) { args, _ in
+        timeout: .seconds(8), pack: .spotify, sideEffects: true
+    ) { args, ctx in
         guard let op = args.string("op").flatMap(SpotifyTools.Op.init(rawValue:)) else { throw ToolError.badArguments("op") }
-        return await SpotifyTools.control(op)
+        return op == .pause ? await pauseAnything(chrome: ctx.services.chrome) : await SpotifyTools.control(op)
+    }
+
+    /// "Pause the music": Spotify if it is actually playing, else a Chrome tab that is playing sound (YouTube etc.).
+    /// Says what it found; never "paused" without a read-back.
+    static func pauseAnything(chrome: ChromeTools?) async -> ToolResult {
+        let spotify = await SpotifyTools.control(.pause)
+        guard spotify.data["noop"]?.boolValue == true else { return spotify }
+        guard let chrome else { return spotify }
+        switch await chrome.pauseAudible() {
+        case .result(let r): return r
+        case .nothingPlaying: return .ok("Nothing's playing in Spotify or Chrome.", data: ["noop": true])
+        case .unreadable: return .ok("\(spotify.summary) I couldn't check Chrome.", data: ["noop": true], verified: false)
+        }
     }
 
     static let nowPlaying = ToolDefinition(
@@ -26,20 +39,22 @@ enum SpotifyPack {
         schema: .object([
             .init("query", .string(), required: false), .init("uri", .string(description: "spotify:track:…"), required: false),
         ]),
-        risk: .safe, timeout: .seconds(15), pack: .spotify, sideEffects: true
+        risk: .safe, timeout: .seconds(25), pack: .spotify, sideEffects: true
     ) { args, ctx in
         if let uri = args.string("uri") { return await SpotifyTools.play(uri: uri) }
         let query = try ToolKit.required(args, "query")
         if let secrets = ctx.services.secrets, let id = try? secrets.get("spotify.clientID"),
            let secret = try? secrets.get("spotify.clientSecret"),
            let uri = await SpotifyTools.searchWebAPI(query, clientID: id, clientSecret: secret) {
-            return await SpotifyTools.play(uri: uri)
+            let r = await SpotifyTools.play(uri: uri)
+            if r.ok, r.verification == .verified { return r }
         }
-        return SpotifyTools.openSearch(query)
+        // Search in the app and press the top result; verified with AppleScript before it says "Playing".
+        return await SpotifyTools.playTopResult(query)
     }
 
     static let search = ToolDefinition(
-        name: "spotify.search", description: "Open Spotify's search for a query (when the exact item is unclear).",
+        name: "spotify.search", description: "Only open Spotify's search page for a query, without playing. To play something use spotify.play.",
         schema: .object([.init("query", .string())]), risk: .safe, timeout: .seconds(5), pack: .spotify, sideEffects: true
     ) { args, _ in SpotifyTools.openSearch(try ToolKit.required(args, "query")) }
 }

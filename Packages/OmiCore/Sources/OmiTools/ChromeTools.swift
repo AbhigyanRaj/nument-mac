@@ -139,20 +139,71 @@ public struct ChromeTools: Sendable {
                 e["role"]?.stringValue == "link" && (e["name"]?.stringValue?.count ?? 0) > 12
                     && !(e["name"]?.stringValue?.lowercased().contains("sponsored") ?? false) && e["inViewport"]?.boolValue == true
             }
-            guard let ref = link?["ref"]?.stringValue else { return .ok("Opened YouTube results for “\(query)”.", verified: false) }
+            guard let ref = link?["ref"]?.stringValue else {
+                return .ok("Opened YouTube results for “\(query)”, but nothing is playing yet.", verified: false)
+            }
             _ = try await bridge.request("page.act", args: ["tabId": tabArg, "actions": [["op": "click", "ref": .string(ref)]]], profile: profile)
-            try? await Task.sleep(for: .seconds(2))
-            let state = try? await bridge.request("media.control", args: ["tabId": tabArg, "op": "state"], profile: profile)
-            let playing = state?["paused"]?.boolValue == false
-            return .ok("Playing “\(link?["name"]?.stringValue ?? query)”.", verified: playing)
+            let title = link?["name"]?.stringValue ?? query
+            var playing = false
+            for _ in 0..<10 where !playing {
+                try? await Task.sleep(for: .milliseconds(500))
+                let state = try? await bridge.request("media.control", args: ["tabId": tabArg, "op": "state"], profile: profile)
+                playing = state?["paused"]?.boolValue == false
+            }
+            return playing ? .ok("Playing “\(title)”.")
+                : .ok("Opened “\(title)” on YouTube, but I can't confirm it's playing.", verified: false)
         } catch { return Self.fail(error) }
     }
 
-    public func media(_ op: String, value: Double? = nil, profile: String? = nil) async -> ToolResult {
+    /// Play / pause / toggle / volume / seek on the active tab's (or `tabID`'s) video; play and pause are read back.
+    public func media(_ op: String, value: Double? = nil, tabID: Int? = nil, profile: String? = nil) async -> ToolResult {
         var args: [String: JSONValue] = ["op": .string(op)]
         if let value { args["value"] = .number(value) }
-        do { return .ok(op == "pause" ? "Paused." : "Done.", data: try await bridge.request("media.control", args: .object(args), profile: profile)) }
-        catch { return Self.fail(error) }
+        if let tabID { args["tabId"] = .number(Double(tabID)) }
+        do {
+            let r = try await bridge.request("media.control", args: .object(args), profile: profile)
+            let paused = r["paused"]?.boolValue
+            switch op {
+            case "pause":
+                return paused == true ? .ok("Paused.", data: r) : .ok("I asked the video to pause, but it's still playing.", data: r, verified: false)
+            case "play":
+                // play() is async in the page: give it a moment, then read the state back.
+                if paused == false { return .ok("Playing.", data: r) }
+                try? await Task.sleep(for: .milliseconds(600))
+                var stateArgs: [String: JSONValue] = ["op": "state"]
+                if let tabID { stateArgs["tabId"] = .number(Double(tabID)) }
+                let s = try? await bridge.request("media.control", args: .object(stateArgs), profile: profile)
+                return s?["paused"]?.boolValue == false ? .ok("Playing.", data: s ?? r)
+                    : .ok("I asked the video to play, but it's still paused.", data: s ?? r, verified: false)
+            case "toggle":
+                return .ok(paused == true ? "Paused." : "Playing.", data: r, verified: paused != nil)
+            default:
+                return .ok("Done.", data: r)
+            }
+        } catch { return Self.fail(error) }
+    }
+
+    public enum AudiblePause: Sendable, Equatable {
+        case nothingPlaying          // tabs were read and none plays sound
+        case unreadable              // Chrome didn't answer: can't say either way
+        case result(ToolResult)
+    }
+
+    /// Pauses every Chrome tab that is playing sound (YouTube etc.), each read back.
+    public func pauseAudible(profile: String? = nil) async -> AudiblePause {
+        guard let list = (try? await bridge.request("tabs.list", profile: profile))?.arrayValue else { return .unreadable }
+        let audible = list.filter { $0["audible"]?.boolValue == true }
+        guard !audible.isEmpty else { return .nothingPlaying }
+        var paused: [String] = []
+        for t in audible {
+            guard let id = t["id"]?.intValue else { continue }
+            let r = await media("pause", tabID: id, profile: profile)
+            if r.ok, r.verification == .verified { paused.append(t["title"]?.stringValue ?? "the video") }
+        }
+        guard let first = paused.first else { return .result(.fail("Chrome is playing sound, but I couldn't pause it.")) }
+        let name = first.count > 60 ? String(first.prefix(60)) + "…" : first
+        return .result(.ok(paused.count == 1 ? "Paused \(name)." : "Paused \(paused.count) Chrome tabs.",
+                           data: ["tabs": .number(Double(paused.count))]))
     }
 
     static func urlFor(_ text: String) -> String {
