@@ -1,5 +1,5 @@
 <!-- claude-task.md v1 · Appendix C.7 · placeholders: owner_name, request, path, branch, context -->
-Task from {{owner_name}} (via Omi, voice): "{{request}}"
+Task from {{owner_name}} (via {{assistant_name}}, voice): "{{request}}"
 Repository: {{path}} (branch {{branch}})
 Context: {{context}}
 Rules:

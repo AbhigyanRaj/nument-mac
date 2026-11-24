@@ -3,10 +3,14 @@ import Observation
 
 // MARK: - Keys (Appendix E)
 
-/// Every settings key in the `com.voicely.omi` defaults suite.
+/// Every settings key in the `com.nument.app` defaults suite.
 public enum SettingsKeys {
     public static let schemaVersion = "settings.schemaVersion"
     public static let ownerName = "owner.name"
+    /// What the assistant is called ("Omi" by default); the wake word follows it.
+    public static let assistantName = "assistant.name"
+    /// Tester build: the owner agreed to share usage analytics (setup's consent step). Required to use the app.
+    public static let analyticsConsent = "privacy.analyticsConsent"
     public static let appearance = "ui.appearance"
     public static let quietMode = "ui.quietMode"
     public static let launchAtLogin = "app.launchAtLogin"
@@ -239,9 +243,12 @@ extension CodingEngine: SettingValueConvertible {}
 /// Immutable copy of every setting, safe to hand to actors (they never touch `UserDefaults`).
 public struct SettingsSnapshot: Sendable, Equatable {
     public static let currentSchemaVersion = 1
-    public static let defaultBackupFolder = "~/Library/Mobile Documents/com~apple~CloudDocs/Omi Backups"
+    public static let defaultAssistantName = "Omi"
+    public static let defaultBackupFolder = "~/Library/Mobile Documents/com~apple~CloudDocs/Nument Backups"
 
     public var ownerName = ""
+    public var assistantName = SettingsSnapshot.defaultAssistantName
+    public var analyticsConsent = false
     public var appearance = Appearance.system
     public var quietMode = false
     public var launchAtLogin = true
@@ -318,6 +325,12 @@ public struct SettingsSnapshot: Sendable, Equatable {
 
     public static let defaults = SettingsSnapshot()
 
+    /// The assistant's name, trimmed; "Omi" when empty.
+    public var assistantDisplayName: String {
+        let t = assistantName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? Self.defaultAssistantName : t
+    }
+
     /// Effective flag: the `ff.*` value combined with the user-facing setting it depends on.
     public func isEnabled(_ flag: FeatureFlag) -> Bool {
         guard featureFlags[flag] else { return false }
@@ -370,6 +383,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
         typealias K = SettingsKeys
         let base: [Field] = [
             field(K.ownerName, \.ownerName),
+            field(K.assistantName, \.assistantName),
+            field(K.analyticsConsent, \.analyticsConsent),
             field(K.appearance, \.appearance),
             field(K.quietMode, \.quietMode),
             field(K.launchAtLogin, \.launchAtLogin),
@@ -508,7 +523,7 @@ public enum SettingsMigrations {
 
 // MARK: - Store
 
-/// Observable settings backed by the `com.voicely.omi` defaults suite. Main-actor only; actors get `snapshot`.
+/// Observable settings backed by the `com.nument.app` defaults suite. Main-actor only; actors get `snapshot`.
 @MainActor
 @Observable
 public final class SettingsStore {
@@ -518,7 +533,7 @@ public final class SettingsStore {
     @ObservationIgnored private let defaults: UserDefaults
 
     /// - Parameters:
-    ///   - defaults: Defaults to `UserDefaults(suiteName: "com.voicely.omi")`.
+    ///   - defaults: Defaults to `UserDefaults(suiteName: "com.nument.app")`.
     ///   - renames: Key renames to migrate (tests inject their own).
     public init(
         defaults: UserDefaults? = nil, schemaVersion: Int = SettingsSnapshot.currentSchemaVersion,

@@ -33,4 +33,38 @@ import Testing
         #expect(PhraseSpotter(plainOmiEnabled: false).spot("Omi open notes") == nil)
         #expect(PhraseSpotter(plainOmiEnabled: false).spot("hey omi open notes")?.phrase == .heyOmi)
     }
+
+    // MARK: Assistant name
+
+    @Test func trainedModelOnlyForOmi() {
+        #expect(PhraseSpotter.usesTrainedModel(for: "Omi"))
+        #expect(PhraseSpotter.usesTrainedModel(for: " omi "))
+        #expect(PhraseSpotter.usesTrainedModel(for: ""))          // empty falls back to Omi
+        #expect(!PhraseSpotter.usesTrainedModel(for: "Jarvis"))
+        #expect(!PhraseSpotter.usesTrainedModel(for: "Omi Two"))
+        #expect(PhraseSpotter.wakePhrases(for: "Jarvis") == ["Jarvis", "Hey Jarvis"])
+        #expect(PhraseSpotter.wakePhrases(for: "") == ["Omi", "Hey Omi"])
+    }
+
+    @Test func customNameWakes() {
+        let s = PhraseSpotter(name: "Jarvis")
+        #expect(!s.isDefaultName)
+        #expect(s.spot("Hey Jarvis, open Slack") == .init(phrase: .heyOmi, remainder: "open slack"))
+        #expect(s.spot("jarvis play lo-fi") == .init(phrase: .omi, remainder: "play lo fi"))
+        #expect(s.spot("so hey jarvis set a timer")?.remainder == "set a timer")
+        #expect(s.spot("Hey Omi open notes") == nil)              // the old name no longer wakes it
+        #expect(s.spot("I told jarvis about it") == nil)
+        #expect(s.isWakeWord("Jarvis"))
+        #expect(!s.isWakeWord("omi"))
+        #expect(PhraseSpotter(plainOmiEnabled: false, name: "Jarvis").spot("jarvis open notes") == nil)
+    }
+
+    @Test func multiWordNameAndRename() {
+        var s = PhraseSpotter(name: "Mister Bean")
+        #expect(s.spot("hey mister bean what's up")?.remainder == "what's up")
+        #expect(s.spot("mister bean stop")?.phrase == .omi)
+        s.name = "Omi"
+        #expect(s.isDefaultName)
+        #expect(s.spot("Hey Amy play lo-fi")?.phrase == .heyOmi)   // back to Omi's tuned forms
+    }
 }
