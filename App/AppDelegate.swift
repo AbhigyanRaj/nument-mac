@@ -1,4 +1,5 @@
 import AppKit
+import OmiAccount
 import OmiASR
 import OmiAudio
 import OmiAX
@@ -34,18 +35,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var demoTour: DemoTour?
     private var lastDictationTap = Date.distantPast
     private var enrollClips: [[Float]] = [[], [], []]
+    /// Nument account: sign-in, access checks, analytics.
+    private let account = NumentAccount()
+    private var updater: Updater?
+    private let accessNotice = AccessNoticeWindow()
+    private var nameRebuild: DispatchWorkItem?
+
+    /// Listening, dictation, the panel and the agent run only while Nument access is good (or in dev direct mode).
+    var featuresAllowed: Bool { Brain.devDirect || account.access.state.allowsFeatures }
+    private var assistantName: String { settingsStore.snapshot.assistantDisplayName }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One Omi at a time (e.g. the installed app and a dev build): hand over to the running one.
         let me = ProcessInfo.processInfo.processIdentifier
-        if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.voicely.omi")
+        if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? OmiIdentifiers.bundleID)
             .first(where: { $0.processIdentifier != me }), ProcessInfo.processInfo.environment["OMI_ALLOW_SECOND"] == nil {
-            Log.app.notice("another Omi is running; exiting")
+            Log.app.notice("another Nument is running; exiting")
             other.activate()
             NSApp.terminate(nil)
             return
         }
-        // Local log file (~/Library/Logs/Omi/omi.log, rotating, masked): unified logging drops info lines.
+        // Local log file (~/Library/Logs/Nument/omi.log, rotating, masked): unified logging drops info lines.
         Log.installFileSink(FileLogSink(directory: AppPaths.standard.logs))
         Log.event(.app, "app_launched")
         NSApp.setActivationPolicy(.accessory)
@@ -86,9 +96,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.account.checkSoon()
                 guard OnboardingWindowController.isComplete else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.voice?.systemDidWake() }
             }
+        }
+        // Paused-access window for screenshots (nothing else starts).
+        if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"], demo.hasPrefix("access-") {
+            showAccessDemo(demo == "access-offline" ? .unreachable : .ended)
+            return
         }
         // Live demo tours: the real UI with scripted content. Nothing else starts (no mic, wake word, audio or network).
         if let demo = ProcessInfo.processInfo.environment["OMI_DEMO_STATE"], demo.hasPrefix("tour") {
@@ -97,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if demo == "tour-coach" {
                 // Wait until the status item has its place in the menu bar.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { CoachMark.show(under: item.button) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { CoachMark.show(under: item.button, assistant: self.assistantName) }
                 return
             }
             if demo == "tour-onboarding" {
@@ -111,18 +127,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        updater = Updater()
+        configureAccount()
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
         startBridge()
         do {
             let env = try AppEnvironment()
             env.start(settings: settingsStore.snapshot)
-            // Providers first: dictation polish and meeting notes build their AI clients before the agent does.
-            Brain.seedProvidersIfNeeded(secrets: env.secrets)
-            settingsWindow.onShow = { [weak env] model in
+            // Dev direct gateway first (debug only): dictation polish and meeting notes build their AI clients early.
+            Brain.seedDevGatewayIfNeeded(secrets: env.secrets)
+            settingsWindow.onShow = { [weak env, weak self] model in
+                self?.refreshAccountRows()
                 guard let env else { return }
-                ProviderSettings.wire(model.extras, secrets: env.secrets, setRows: { [weak model] in model?.providers = $0 },
-                                      onChanged: { [weak env] in env?.onProvidersChanged() })
                 Task { await env.refreshSettingsExtras(model.extras) }
             }
             self.env = env
@@ -134,6 +151,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsWindow.onExportErrorReports = { [weak self] in self?.exportErrorReports() }
             if let panel = self.panel {
                 let voice = VoiceCoordinator(panel: panel, capsule: capsule)
+                voice.featuresAllowed = { [weak self] in self?.featuresAllowed ?? true }
+                voice.onBlocked = { [weak self] in self?.showAccessNoticeIfNeeded(force: true) }
+                voice.onAgentError = { [weak self] code in
+                    if code == OmiError.Code.accessEnded.rawValue || code == OmiError.Code.llmAuthFailed.rawValue { self?.account.checkSoon() }
+                }
+                voice.assistantName = assistantName
                 voice.wakeEnabled = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
                 voice.polisher = DictationPolisher(llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database),
                                                    resources: Bundle.main.resourceURL ?? URL(fileURLWithPath: "."))
@@ -161,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 voice.onReport = { [weak self] said in self?.reportProblem(note: said) }
                 settingsWindow.onSettingsChanged = { [weak self, weak voice] snap in
                     voice?.applySettings(snap)
+                    self?.assistantNameMayHaveChanged(snap.assistantDisplayName)
                     if let runtime = self?.runtime { Task { await runtime.setOwnerName(snap.ownerName) } }
                     AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
                     self?.env?.recorder.timelineEnabled = snap.timelineEnabled
@@ -179,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         mc.mode = { store.snapshot.meetingsMode }
                         mc.ask = { [weak voice] title in
                             await voice?.askYesNo(badge: "Google Meet", question: "Take notes for \(title)?",
-                                                  body: "Omi transcribes on this Mac and writes a summary with your action items. Audio is deleted after the call.",
+                                                  body: "Nument transcribes on this Mac and writes a summary with your action items. Audio is deleted after the call.",
                                                   primary: "Take notes") ?? false
                         }
                         mc.notify = { [weak voice] text in voice?.showNotice(text) }
@@ -191,7 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                         for session in bridge.sessions { mc.handle(.connected(session)) }  // profiles that connected before us
                     }
-                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName, confirmations: voice.confirmationsHandler,
+                    let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName,
+                                                        assistantName: assistantName, confirmations: voice.confirmationsHandler,
                                                         bridge: self.bridge, meetings: self.meetings?.store, google: env.google)
                     voice.attach(runtime: runtime)
                     env.onProvidersChanged = { [weak self, weak voice, weak env] in
@@ -200,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         voice.polisher = DictationPolisher(llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database),
                                                            resources: Bundle.main.resourceURL ?? URL(fileURLWithPath: "."))
                         if let rebuilt = try? Brain.makeRuntime(env: env, ownerName: self.settingsStore.snapshot.ownerName,
+                                                                assistantName: self.assistantName,
                                                                 confirmations: voice.confirmationsHandler, bridge: self.bridge,
                                                                 meetings: self.meetings?.store, google: env.google) {
                             voice.attach(runtime: rebuilt)
@@ -215,13 +241,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } catch {
                     Log.app.error("agent runtime failed to start")
                 }
-                if OnboardingWindowController.isComplete { voice.start() }
+                if OnboardingWindowController.isComplete, featuresAllowed { voice.start() }
                 self.voice = voice
                 // Fresh install: the voice ships inside the app; the hearing model downloads in the background.
                 ModelProvisioner.ensurePhonon()
                 if !ModelProvisioner.qwenInstalled {
                     Task { @MainActor [weak voice] in
-                        voice?.showNotice("Downloading Omi's speech model (850 MB) so I hear you better. You can keep using me.")
+                        voice?.showNotice("Downloading the speech model (850 MB) so I hear you better. You can keep using me.")
                         let ok = await ModelProvisioner.downloadQwen()
                         if ok { voice?.qwenModelInstalled(); voice?.showNotice("Speech model ready. I'll hear you much better now.") }
                         else { voice?.showNotice("I couldn't download my speech model. I'll try again next time you open me.") }
@@ -239,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 proactive.speak = { [weak voice] line in voice?.speakNotice(line) }
                 voice.onActivity = { [weak proactive] in proactive?.noteActivity() }
                 voice.interceptUtterance = { [weak proactive] said in proactive?.interceptUtterance(said) }
-                if OnboardingWindowController.isComplete { proactive.start() }
+                if OnboardingWindowController.isComplete, featuresAllowed { proactive.start() }
                 self.proactive = proactive
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 voice.listenTestAudioIfRequested()
@@ -253,11 +279,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             Log.app.error("environment failed to start")
         }
-        if OnboardingWindowController.isComplete {
+        // Analytics runs whenever the tester is signed in and agreed (also while setup is still open).
+        if account.isSignedIn, settingsStore.snapshot.analyticsConsent { account.startAnalytics(); Updater.flushPendingEvents() }
+        if OnboardingWindowController.isComplete, account.isSignedIn || Brain.devDirect {
             startGestures()
+            showAccessNoticeIfNeeded()
         } else {
             configureOnboarding()
             onboarding.onNameKnown = { [weak self] name in self?.saveOwnerName(name) }
+            onboarding.onAssistantNameKnown = { [weak self] name in self?.saveAssistantName(name) }
             onboarding.onFinished = { [weak self] rawName in
                 guard let self else { return }
                 let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,10 +296,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.settingsStore.update { $0.privacyErrorReports = true }
                     self.settingsWindow.model.errorReports = true
                 }
+                self.saveAssistantName(self.onboarding.model.assistant)
                 self.startGestures()
-                self.voice?.start()
-                self.proactive?.start()
-                CoachMark.showOnce(under: self.statusItem?.button)
+                if self.featuresAllowed {
+                    self.voice?.start()
+                    self.proactive?.start()
+                }
+                CoachMark.showOnce(under: self.statusItem?.button, assistant: self.assistantName)
             }
             onboarding.show()
             // Start the tap as soon as Input Monitoring is granted, so "Try it" works inside onboarding.
@@ -289,7 +322,154 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: Nument account
+
+    /// Sign-in callbacks, access checks and what happens when access changes.
+    private func configureAccount() {
+        account.onSignInPhase = { [weak self] phase in
+            guard let self else { return }
+            self.onboarding.model.signIn = phase
+            guard case .signedIn = phase else { return }
+            self.refreshAccountRows()
+            if OnboardingWindowController.isComplete {
+                // Signed back in after a sign-out: setup was done before, so just close it.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    guard let self else { return }
+                    self.onboarding.close()
+                    self.startGestures()
+                    if self.settingsStore.snapshot.analyticsConsent { self.account.startAnalytics() }
+                }
+            } else if self.onboarding.model.step == .signIn {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                    guard let m = self?.onboarding.model, m.step == .signIn, m.isSignedIn else { return }
+                    m.next()
+                }
+            }
+        }
+        account.access.onChange = { [weak self] new, old in self?.accessChanged(new, from: old) }
+        account.access.onLimits = { [weak self] _ in self?.refreshAccountRows() }
+        settingsWindow.model.onAction = { [weak self, previous = settingsWindow.model.onAction] action in
+            switch action {
+            case "account.signOut": self?.signOut()
+            case "updates.check": self?.updater?.checkForUpdates()
+            default: previous(action)
+            }
+        }
+        if account.isSignedIn { account.startChecks() }
+    }
+
+    /// Access ended or Nument unreachable past the grace period: everything that listens or acts stops until a later
+    /// check succeeds. Back to normal on the next good check.
+    private func accessChanged(_ state: AccessState, from old: AccessState) {
+        Log.event(.app, "access_changed", ["allowed": .bool(state.allowsFeatures)])
+        refreshAccountRows()
+        if state.allowsFeatures {
+            accessNotice.hide()
+            guard !old.allowsFeatures, OnboardingWindowController.isComplete else { return }
+            voice?.startIfNeeded()
+            proactive?.start()
+        } else {
+            voice?.cancelAll()
+            voice?.stopWakeListening()
+            panel?.hide()
+            capsule.hide()
+            showAccessNoticeIfNeeded()
+        }
+    }
+
+    /// The "Access ended" / "Can't reach Nument" window, when that's the state (`force`: also after a key tap).
+    private func showAccessNoticeIfNeeded(force: Bool = false) {
+        guard !Brain.devDirect else { return }
+        let kind: AccessNoticeModel.Kind
+        switch account.access.state {
+        case .revoked: kind = .ended
+        case .unreachable: kind = .unreachable
+        case .signedOut:
+            if force || OnboardingWindowController.isComplete { onboarding.show() }
+            return
+        case .active, .offline: return
+        }
+        let m = accessNotice.model
+        m.onQuit = { NSApp.terminate(nil) }
+        m.onRetry = { [weak self, weak m] in
+            guard let self else { return }
+            m?.checking = true
+            Task { @MainActor in
+                await self.account.access.check()
+                m?.checking = false
+                if !self.account.access.state.allowsFeatures { self.showAccessNoticeIfNeeded() }
+            }
+        }
+        accessNotice.show(kind)
+    }
+
+    /// OMI_DEMO_STATE=access-ended|access-offline: the paused window, for screenshots.
+    private func showAccessDemo(_ kind: AccessNoticeModel.Kind) {
+        accessNotice.model.onQuit = { NSApp.terminate(nil) }
+        accessNotice.show(kind)
+    }
+
+    private func signOut() {
+        account.signOut()
+        voice?.cancelAll()
+        voice?.stopWakeListening()
+        panel?.hide()
+        refreshAccountRows()
+        configureOnboarding()
+        onboarding.model.signIn = .idle
+        onboarding.model.step = .signIn
+        onboarding.show()
+    }
+
+    /// Settings → General: who's signed in and today's usage.
+    private func refreshAccountRows() {
+        let m = settingsWindow.model
+        let a = account.access.account
+        m.accountEmail = a.isSignedIn ? (a.user?.email ?? "Signed in") : ""
+        switch account.access.state {
+        case .active: m.accountStatus = "Nument tester"
+        case .offline: m.accountStatus = "Offline. Nument keeps working for up to 3 days."
+        case .revoked: m.accountStatus = "Access ended"
+        case .unreachable: m.accountStatus = "Can't reach Nument"
+        case .signedOut: m.accountStatus = ""
+        }
+        m.usageLine = a.limits?.summary() ?? ""
+        m.usageFraction = a.limits?.usedFraction
+    }
+
+    /// The `nument://auth` callback from the browser sign-in.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where account.handle(url: url) { onboarding.show() }
+    }
+
     // MARK: menu bar
+
+    /// The assistant's name: settings, the voice (wake word), and the agent's prompts (rebuilt, debounced).
+    private func saveAssistantName(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = n.isEmpty ? SettingsSnapshot.defaultAssistantName : n
+        guard settingsStore.snapshot.assistantName != value else { return }
+        settingsStore.update { $0.assistantName = value }
+        settingsWindow.model.assistantName = value
+        voice?.applySettings(settingsStore.snapshot)
+        assistantNameMayHaveChanged(value)
+    }
+
+    private var builtForAssistant = ""
+    private func assistantNameMayHaveChanged(_ name: String) {
+        if builtForAssistant.isEmpty { builtForAssistant = name; return }
+        guard name != builtForAssistant else { return }
+        nameRebuild?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.assistantName != self.builtForAssistant else { return }
+                self.builtForAssistant = self.assistantName
+                self.env?.onProvidersChanged()   // rebuilds the agent with the new name in its prompts
+            }
+        }
+        nameRebuild = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
 
     /// One place for the owner's name: settings, the open Settings window, the agent and the proactive engine.
     private func saveOwnerName(_ name: String) {
@@ -301,6 +481,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func finishSetupFromMenu() { onboarding.show() }
+    @objc private func checkForUpdates() { updater?.checkForUpdates() }
+    @objc private func signInFromMenu() {
+        configureOnboarding()
+        onboarding.model.step = .signIn
+        onboarding.show()
+    }
+    @objc private func showAccessFromMenu() { showAccessNoticeIfNeeded(force: true) }
 
     @objc private func pauseListeningHour() { pauseListening(until: Date().addingTimeInterval(3600)) }
     @objc private func pauseListeningTomorrow() {
@@ -323,23 +510,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menu.addItem(item)
             }
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Talk to Omi  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+            if !account.isSignedIn, !Brain.devDirect {
+                menu.addItem(withTitle: "Sign in to Nument…", action: #selector(signInFromMenu), keyEquivalent: "").target = self
+            } else if !featuresAllowed {
+                menu.addItem(withTitle: "Nument is paused…", action: #selector(showAccessFromMenu), keyEquivalent: "").target = self
+            }
+            menu.addItem(withTitle: "Talk to \(assistantName)  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
             menu.addItem(withTitle: "What can I say?", action: #selector(openSkills), keyEquivalent: "").target = self
             if let last = voice?.lastDictation {
                 let preview = last.count > 40 ? String(last.prefix(40)) + "…" : last
                 menu.addItem(withTitle: "Copy last dictation: \u{201C}\(preview)\u{201D}", action: #selector(copyLastDictation), keyEquivalent: "").target = self
             }
             if let until = voice?.listening.pausedUntil, until > Date() {
-                menu.addItem(withTitle: "Resume listening for \u{201C}Hey Omi\u{201D}", action: #selector(resumeListening), keyEquivalent: "").target = self
+                menu.addItem(withTitle: "Resume listening for \u{201C}Hey \(assistantName)\u{201D}", action: #selector(resumeListening), keyEquivalent: "").target = self
             } else {
                 menu.addItem(withTitle: "Pause listening for 1 hour", action: #selector(pauseListeningHour), keyEquivalent: "").target = self
                 menu.addItem(withTitle: "Pause listening until tomorrow", action: #selector(pauseListeningTomorrow), keyEquivalent: "").target = self
             }
             if !OnboardingWindowController.isComplete {
-                menu.addItem(withTitle: "Finish setting up Omi…", action: #selector(finishSetupFromMenu), keyEquivalent: "").target = self
+                menu.addItem(withTitle: "Finish setting up Nument…", action: #selector(finishSetupFromMenu), keyEquivalent: "").target = self
             }
             menu.addItem(withTitle: "Report a problem…", action: #selector(reportProblemFromMenu), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Export error reports…", action: #selector(exportErrorReportsFromMenu), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             let debug = NSMenuItem(title: "Debug: save app UI maps", action: #selector(dumpAXMaps), keyEquivalent: "")
             debug.target = self
@@ -347,11 +540,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             debug.keyEquivalentModifierMask = [.option]
             menu.addItem(debug)
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Quit Omi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(withTitle: "Quit Nument", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem?.menu = menu
             sender.performClick(nil)
             statusItem?.menu = nil
         } else if let panel {
+            if !featuresAllowed, OnboardingWindowController.isComplete { showAccessNoticeIfNeeded(force: true); return }
             if panel.isVisible { panel.hide() } else { showHome() }
         }
     }
@@ -363,8 +557,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let s = settingsStore.snapshot
         var lines: [String] = []
         let wake = s.wakeHeyEnabled || s.wakePlainEnabled
-        lines.append(wake ? "● Listening for “Hey Omi”" : "○ Wake word off (tap ⌥ to talk)")
-        lines.append(Brain.isConfigured ? "● AI ready" : "○ AI not set up (Settings → Providers)")
+        lines.append(wake ? "● Listening for “Hey \(assistantName)”" : "○ Wake word off (tap ⌥ to talk)")
+        switch account.access.state {
+        case _ where Brain.devDirect: lines.append(Brain.isConfigured ? "● AI ready (dev gateway)" : "○ Dev gateway not set up (.env.local)")
+        case .active: lines.append("● Nument connected" + (account.access.limits.map { " · \(Int(($0.usedFraction * 100).rounded()))% used today" } ?? ""))
+        case .offline: lines.append("◐ Nument offline (works up to 3 days)")
+        case .revoked: lines.append("○ Nument access ended")
+        case .unreachable: lines.append("○ Can't reach Nument")
+        case .signedOut: lines.append("○ Not signed in to Nument")
+        }
         let profiles = bridge?.sessions.count ?? 0
         lines.append(profiles > 0 ? "● Chrome connected (\(profiles) profile\(profiles == 1 ? "" : "s"))" : "○ Chrome not connected")
         if let mic = AudioDevices.defaultInputDevice()?.name { lines.append("Mic: \(mic)") }
@@ -393,7 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let db = env?.database, snap = settingsStore.snapshot, status = statusLines()
         Task { @MainActor in
             _ = await ProblemReporter.save(note: note, database: db, settings: snap, status: status)
-            voice?.showNotice("Saved a report in “Omi reports” on your Desktop.")
+            voice?.showNotice("Saved a report in “Nument reports” on your Desktop.")
         }
     }
     @objc private func openSettings() { settingsWindow.show() }
@@ -538,7 +739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "report": panel.model.state = .done(summary: "Got it, I saved a report so this gets fixed.", steps: [], undoLabel: nil, cost: nil)
         case "choice": panel.model.state = .choice(question: "Which Rahul?", options: [ChoiceOption("Rahul Mehta", detail: "WhatsApp · chatted yesterday"), ChoiceOption("Rahul (Office)", detail: "Work email")])
         case "unsupported": panel.model.state = .unsupported(message: "I can't book cabs yet.", alternative: "Open Uber in Chrome so you can book it yourself.")
-        case "permission": panel.model.state = .permission(title: "Add your AI provider.", why: "Settings → Providers. Simple commands and dictation still work.")
+        case "permission": panel.model.state = .permission(title: "Sign in to Nument.", why: "Right-click the menu-bar icon → Sign in to Nument. Dictation still works.")
         case "offline": panel.model.state = .offline(abilities: ["Open apps and change volume", "Dictation", "Timers and reminders"])
         case "brief": panel.model.state = .card(CardInfo(id: "brief", badge: "Morning brief", title: "Good morning. Three things today.", rows: [
             .init(id: "e1", glyph: "◷", text: "Design review with Priya", detail: "11:30 · Google Meet"),
@@ -592,9 +793,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return name.isEmpty ? "\(part)." : "\(part), \(name)."
     }
 
-    /// Voice, Chrome and Voice ID steps of onboarding talk to the running app.
+    /// Sign-in, consent, voice, Chrome and Voice ID steps of onboarding talk to the running app.
     private func configureOnboarding() {
         let m = onboarding.model
+        m.startSignIn = { [weak self] in self?.account.startSignIn() }
+        m.cancelSignIn = { [weak self] in self?.account.cancelSignIn() }
+        if account.isSignedIn { m.signIn = .signedIn(email: account.email) } else if case .signedIn = m.signIn { m.signIn = .idle }
+        m.consentAgreed = settingsStore.snapshot.analyticsConsent
+        if m.assistantName == "Omi" { m.assistantName = assistantName }
+        m.onConsent = { [weak self] in
+            guard let self else { return }
+            self.settingsStore.update { $0.analyticsConsent = true }
+            self.account.startAnalytics()
+            Updater.flushPendingEvents()
+            Telemetry.record("onboarding_step", ["step": "consent_agreed"])
+        }
+        // Signed out or never agreed: setup can't resume past those steps.
+        if !account.isSignedIn, !Brain.devDirect, m.step.rawValue > OnboardingModel.Step.signIn.rawValue { m.step = .signIn }
+        else if !m.consentAgreed, m.step.rawValue > OnboardingModel.Step.consent.rawValue { m.step = .consent }
+        else if account.isSignedIn, m.consentAgreed, m.step.rawValue < OnboardingModel.Step.name.rawValue { m.step = .name }
         m.voices = [
             .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm, natural"),
             .init(id: "phonon:Harper", name: "Harper", detail: "Bright, friendly"),
@@ -654,7 +871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let cal = voice.calibrateWake(with: enrollClips), let data = try? JSONEncoder().encode(cal) {
                     try? env?.secrets.set("wake.calibration", String(decoding: data, as: UTF8.self))
                 }
-                m.enrollMessage = "Done. Only you can wake Omi now."
+                m.enrollMessage = "Done. Only you can wake \(self.assistantName) now."
                 settingsStore.update { $0.voiceIDEnabled = true }
                 voice.applySettings(settingsStore.snapshot)
             } catch let e as VoiceIDError {
@@ -684,6 +901,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// picked up from the stored turns at the next launch.
     func applicationWillTerminate(_ notification: Notification) {
         Log.event(.app, "app_quitting")
+        account.flushOnQuit()
         if let runtime {
             let done = DispatchSemaphore(value: 0)
             Task.detached(priority: .userInitiated) {
@@ -700,7 +918,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if OnboardingWindowController.isComplete { showHome() } else { onboarding.show() }
+        if !OnboardingWindowController.isComplete || (!account.isSignedIn && !Brain.devDirect) { onboarding.show() }
+        else if !featuresAllowed { showAccessNoticeIfNeeded(force: true) }
+        else { showHome() }
         return false
     }
 
@@ -708,7 +928,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func applyLaunchAtLogin(_ enabled: Bool) {
         guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
         // A launch agent (not a plain login item) so launchd also restarts Omi if it ever crashes.
-        let service = SMAppService.agent(plistName: "com.voicely.omi.agent.plist")
+        let service = SMAppService.agent(plistName: "com.nument.app.agent.plist")
         do {
             if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() }
             if enabled, service.status != .enabled { try service.register() }

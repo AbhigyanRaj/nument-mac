@@ -39,6 +39,22 @@ final class VoiceCoordinator {
     private var dictationTarget: String?
     private var sessionOpen = false
     var wakeEnabled = true
+    /// Nument access: false while access has ended or Nument is unreachable past the grace period. Listening,
+    /// dictation, the panel and the agent stay off until it's true again.
+    var featuresAllowed: () -> Bool = { true }
+    /// What the assistant is called. "Omi" keeps the trained wake model; any other name wakes through the transcript
+    /// spotter only ("<Name>", "Hey <Name>").
+    var assistantName = "Omi" {
+        didSet {
+            guard assistantName != oldValue else { return }
+            spotter.name = assistantName
+            hints.removeAll { PhraseSpotter.wakePhrases(for: oldValue).contains($0) }
+            hints.insert(contentsOf: PhraseSpotter.wakePhrases(for: assistantName), at: 0)
+            if wakeTask != nil || modelWakeTask != nil { stopWakeListening(); startWakeListening() }
+        }
+    }
+    /// The trained detector, only while the assistant is called Omi.
+    private var activeWakeModel: WakeWordModel? { PhraseSpotter.usesTrainedModel(for: assistantName) ? wakeModel : nil }
     var polisher: DictationPolisher?
     /// Spoken replies (Step 10). Voice turns speak + show; typed turns only show.
     private var speech: SpeechQueue?
@@ -132,6 +148,10 @@ final class VoiceCoordinator {
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
     var replyStyle: () -> OmiFoundation.ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
     var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
+    /// Feature use while access is off (key taps): the app shows why.
+    var onBlocked: (() -> Void)?
+    /// A turn failed with this `OmiError` code (the app re-checks Nument access on NUM-003).
+    var onAgentError: ((String) -> Void)?
     var hints: [String] = ["Omi", "Hey Omi", "GitHub", "Claude", "Claude Code", "Codex", "OpenCode", "WhatsApp", "Spotify",
                            "Chrome", "Gmail", "YouTube", "Finder", "Terminal", "Slack", "Notion", "Google Meet"]
     /// Base words plus the owner's own vocabulary (first 100 = Apple's limit; Qwen keeps the first 50).
@@ -246,6 +266,11 @@ final class VoiceCoordinator {
         }
     }
 
+    /// Access came back (or setup finished): start once, else just resume wake listening.
+    func startIfNeeded() {
+        if audioStarted { startWakeListening() } else { start() }
+    }
+
     func start() {
         audioStarted = true
         let autoEC = settingsSnapshot().echoCancellation
@@ -267,7 +292,7 @@ final class VoiceCoordinator {
             try? await Task.sleep(for: .seconds(8))
             guard let self, !self.audioReady else { return }
             Log.audio.error("audio engine start is taking too long")
-            self.showNotice("Your Mac's audio isn't responding yet. Omi will start listening as soon as it does.")
+            self.showNotice("Your Mac's audio isn't responding yet. Nument will start listening as soon as it does.")
         }
         setUpSpeech()
         if wakeEnabled { startWakeListening() }
@@ -422,7 +447,9 @@ final class VoiceCoordinator {
         let route = OutputRoute.current()
         let meter = speechPlayer?.meter
         let strictness = bargeStrictness
-        let wake = wakeModel
+        let wake = activeWakeModel
+        let nameWord = PhraseSpotter.normalize(assistantName).first ?? "omi"
+        let bargeHints = [PhraseSpotter.wakePhrases(for: assistantName)[0], "stop", "ruko"]
         wake?.reset()
         energyBargeTask?.cancel()
         energyBargeTask = Task { [weak self] in
@@ -435,7 +462,7 @@ final class VoiceCoordinator {
                 if Task.isCancelled { return }
                 // "Omi" spoken over Omi's voice: the trained detector hears it through the echo.
                 if let wake, wake.process(f) != nil {
-                    let selfSaid = await MainActor.run { self?.replyWords.contains("omi") ?? true }
+                    let selfSaid = await MainActor.run { self?.replyWords.contains(nameWord) ?? true }
                     if !selfSaid { await MainActor.run { self?.interruptAndListen(prefill: "") }; return }
                 }
                 let (p, rms) = f.samples.withUnsafeBufferPointer { buf -> (Float, Float) in
@@ -456,7 +483,7 @@ final class VoiceCoordinator {
             await live.stop()
             try? await Task.sleep(for: .milliseconds(150))
             let partials: AsyncStream<AppleLiveTranscriber.Partial>
-            do { partials = try await listener.start(hints: ["Omi", "stop", "ruko"]) } catch {
+            do { partials = try await listener.start(hints: bargeHints) } catch {
                 if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("DUPLEX start failed: \(error)"); fflush(stdout) }
                 return
             }
@@ -473,7 +500,7 @@ final class VoiceCoordinator {
                     self.stopFromDuplex()
                     return
                 }
-                if novel.contains(where: { PhraseSpotter.isOmiWord($0) }) {
+                if novel.contains(where: { spotter.isWakeWord($0) }) {
                     let rest = spotter.spot(p.text)?.remainder ?? ""
                     self.interruptAndListen(prefill: rest)
                     return
@@ -740,7 +767,9 @@ final class VoiceCoordinator {
     // MARK: Omi (Option tap / wake phrase)
 
     func toggleOmi() {
+        guard featuresAllowed() else { onBlocked?(); return }
         if micClosed { openMic { [weak self] in self?.toggleOmi() }; return }
+        if mode == .idle { Telemetry.record("feature_used", ["feature": "talk_key"]) }
         if mode == .thinking || (isSpeaking && mode == .idle) { interruptAndListen(prefill: ""); return }
         if inFollowUp, (finalText + interimText).trimmingCharacters(in: .whitespaces).isEmpty { endConversation(); return }
         switch mode {
@@ -915,6 +944,7 @@ final class VoiceCoordinator {
         if let voiceID { let strict = VoiceIDStrictness(onlyMyVoice: snapshot.voiceIDEnabled); Task { await voiceID.setStrictness(strict) } }
         EarconPlayerShared.volume = Float(snapshot.earconVolume)
         spotter.plainOmiEnabled = snapshot.wakePlainEnabled
+        assistantName = snapshot.assistantDisplayName
         if let wakeModel {
             var c = wakeModel.configuration
             c.heyEnabled = snapshot.wakeHeyEnabled
@@ -939,7 +969,7 @@ final class VoiceCoordinator {
         prepareAudio()
         guard let setup = speechSetup else { return }
         let name = settingsSnapshot().ownerName.split(separator: " ").first.map(String.init) ?? ""
-        let line = hinglish ? VoiceCatalog.hindiPreviewLine : "Hi \(name), it's Omi. This is how I'll sound."
+        let line = hinglish ? VoiceCatalog.hindiPreviewLine : "Hi \(name), it's \(assistantName). This is how I'll sound."
         stopSpeaking()
         Task {
             let speech = await setup.value
@@ -984,12 +1014,13 @@ final class VoiceCoordinator {
     /// Debug (OMI_QWEN_PROBE): load Qwen in the signed app and transcribe a file of 16 kHz Float32 samples.
     func probeASR(rawFile: String) {
         guard let qwen else { print("QWEN no model"); fflush(stdout); return }
+        let assistantName = self.assistantName
         Task.detached {
             do {
                 let data = try Data(contentsOf: URL(fileURLWithPath: rawFile))
                 let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
                 let t0 = Date()
-                let t = try await qwen.transcribe(samples, hints: VocabularyHints(terms: ["Omi"]))
+                let t = try await qwen.transcribe(samples, hints: VocabularyHints(terms: [assistantName]))
                 print("QWEN \(Int(Date().timeIntervalSince(t0) * 1000)) ms [\(t.language)] \(t.text) | \(t.romanized)")
             } catch { print("QWEN error \(error)") }
             fflush(stdout)
@@ -1068,6 +1099,8 @@ final class VoiceCoordinator {
 
     func submitTyped(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard featuresAllowed() else { onBlocked?(); return }
+        Telemetry.record("feature_used", ["feature": "typed"])
         stopFeeding()
         stopWakeListening()
         openSessionIfNeeded()
@@ -1089,7 +1122,7 @@ final class VoiceCoordinator {
             return
         }
         guard let runtime else {
-            panel.model.state = .permission(title: "Add your AI provider.", why: "Settings → Providers. Simple commands and dictation still work.")
+            panel.model.state = .permission(title: "Sign in to Nument.", why: "Right-click the menu-bar icon → Sign in to Nument. Dictation still works.")
             mode = .idle
             return
         }
@@ -1192,7 +1225,8 @@ final class VoiceCoordinator {
                     self.panel.model.state = .choice(question: q, options: options.map { ChoiceOption($0, detail: "") })
                 case .unsupported(_, let closest, let message):
                     self.panel.model.state = .unsupported(message: message, alternative: closest)
-                case .error(_, let message):
+                case .error(let code, let message):
+                    self.onAgentError?(code)
                     let msg = Self.noDash(message)
                     self.panel.model.state = .problem(title: msg, detail: "", options: ["Try again"])
                     self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
@@ -1343,6 +1377,7 @@ final class VoiceCoordinator {
     // MARK: Dictation (Control tap → talk → Control tap to insert)
 
     func toggleDictation() {
+        guard featuresAllowed() || mode == .dictating else { onBlocked?(); return }
         if micClosed { openMic { [weak self] in self?.toggleDictation() }; return }
         if mode == .dictating { finishDictation() } else if mode == .idle { beginDictation() }
     }
@@ -1451,8 +1486,15 @@ final class VoiceCoordinator {
                 try await self.inserter.insert(text, bundleID: self.dictationTarget)
                 self.capsule.model.phase = .inserted; self.capsule.relayout()
                 self.remember(dictation: text)
+                // Analytics: counts and the app only, never the dictated text.
+                Telemetry.record("dictation", ["words": .int(text.split(whereSeparator: \.isWhitespace).count),
+                                               "app": .string(self.dictationTarget ?? "-"),
+                                               "ms": .int(Int(Date().timeIntervalSince(self.dictationStartedAt) * 1000)),
+                                               "status": "inserted"])
             } catch {
-                self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Omi"); self.capsule.relayout()
+                Telemetry.record("dictation", ["words": .int(text.split(whereSeparator: \.isWhitespace).count),
+                                               "app": .string(self.dictationTarget ?? "-"), "status": "failed"])
+                self.capsule.model.phase = .failed(TextInserter.isSecureInputOn ? "Can't type into password fields" : "Turn on Accessibility for Nument"); self.capsule.relayout()
             }
             self.capsule.hide(after: 0.6)
             self.unduck()
@@ -1636,17 +1678,18 @@ final class VoiceCoordinator {
 
     /// Wake fired (transcript spotter or trained model): checks, then ting + listen.
     private func wakeFired(remainder: String) {
-        guard mode == .idle else { return }
+        guard mode == .idle, featuresAllowed() else { return }
+        Telemetry.record("feature_used", ["feature": "wake_word", "trained": .bool(activeWakeModel != nil)])
         stopWakeListening()
         EarconPlayerShared.play()
         beginListening(prefill: remainder, lookback: remainder.isEmpty ? 0.3 : 4.0)
     }
 
     func startWakeListening() {
-        guard wakeEnabled, wakeTask == nil, mode == .idle, !micClosed else { return }
+        guard wakeEnabled, wakeTask == nil, mode == .idle, !micClosed, featuresAllowed() else { return }
         guard listening.decide() == .listening || panel.isVisible else { return }
-        // Trained detector: ~1% CPU on 80 ms frames. Voice ID still decides whether it's the owner.
-        if let model = wakeModel, modelWakeTask == nil {
+        // Trained detector (Omi only): ~1% CPU on 80 ms frames. Voice ID still decides whether it's the owner.
+        if let model = activeWakeModel, modelWakeTask == nil {
             model.reset()
             let processor = self.processor
             modelWakeTask = Task { [weak self] in
@@ -1661,8 +1704,9 @@ final class VoiceCoordinator {
             }
         }
         let processor = self.processor, wl = self.wakeListener, spotter = self.spotter
+        let wakeHints = PhraseSpotter.wakePhrases(for: assistantName)
         wakeTask = Task { [weak self] in
-            guard let partials = try? await wl.start(hints: ["Omi", "Hey Omi"]) else { return }
+            guard let partials = try? await wl.start(hints: wakeHints) else { return }
             // Energy gate: silence never reaches the recognizer (keeps idle CPU low); 300 ms pre-roll + 1 s hangover.
             let feeder = Task {
                 var model = EnergySpeechModel(frameSize: 1_600)

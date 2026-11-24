@@ -38,7 +38,20 @@ final class TurnRun: @unchecked Sendable {
         self.audit = OutboundAuditSummary(model: "agent", date: started)
     }
 
-    func emit(_ event: AgentEvent) { continuation.yield(event) }
+    /// First words shown or spoken (turn time-to-first-token for analytics), and per-step durations.
+    var firstOutputAt: Date?
+    private var stepStarts: [String: Date] = [:]
+    var stepMs: [String: Int] = [:]
+
+    func emit(_ event: AgentEvent) {
+        switch event {
+        case .spokenDelta, .displayDelta: if firstOutputAt == nil { firstOutputAt = Date() }
+        case .stepStarted(let s): stepStarts[s.id] = Date()
+        case .stepFinished(let s): if let t = stepStarts[s.id] { stepMs[s.id] = Int(Date().timeIntervalSince(t) * 1000) }
+        default: break
+        }
+        continuation.yield(event)
+    }
 
     /// Speaks a whole line (limits, cancellations, rule replies).
     func say(_ line: String) {
@@ -539,6 +552,36 @@ public actor AgentRuntime {
                 "steps": .count(run.steps.count), "llm": .bool(outcome.usedLLM), "ms": .count(ms),
                 "error": .identifier(run.errorCode ?? "-"),
             ])
+        await recordTurnTelemetry(text, reply: reply, run, outcome, ms: ms)
+    }
+
+    /// Tester analytics for one turn (only when the app installed a sink: signed in and agreed in setup). The
+    /// request and reply are masked like personal data (names, phones, emails, links, amounts, OTPs, passwords,
+    /// card numbers) before they leave this actor.
+    private func recordTurnTelemetry(_ text: String, reply: String, _ run: TurnRun, _ outcome: TurnOutcome, ms: Int) async {
+        guard Telemetry.isInstalled else { return }
+        let first = config.ownerName.split(separator: " ").first.map(String.init)
+        let masker = Masker(entities: await deps.knownEntities(), session: MaskSession(),
+                            options: MaskerOptions(ownerFirstName: first, doNotMask: config.doNotMask, useNameTagger: config.useNameTagger))
+        func clip(_ s: String) -> String { s.count > 2_000 ? String(s.prefix(2_000)) + "…" : s }
+        let ttft = run.firstOutputAt.map { Int($0.timeIntervalSince(run.started) * 1000) } ?? -1
+        var props: [String: TelemetryValue] = [
+            "task": .string(run.taskID ?? "-"), "status": .string(outcome.status.rawValue), "route": .string(run.route),
+            "model": .string(run.models.isEmpty ? "-" : run.models.sorted().joined(separator: ",")),
+            "tools": .string(run.steps.map(\.tool).joined(separator: ",")), "steps": .int(run.steps.count),
+            "ms": .int(ms), "ttft": .int(ttft), "language": .string(run.language.rawValue),
+            "source": .string(run.input.source.rawValue), "llm": .bool(outcome.usedLLM),
+            "requestText": .string(clip(masker.mask(text, dataClass: .c2).text)),
+            "replyText": .string(clip(masker.mask(reply, dataClass: .c2).text)),
+        ]
+        if let code = run.errorCode { props["errorCode"] = .string(code) }
+        Telemetry.record("turn", props)
+        for step in run.steps {
+            var p: [String: TelemetryValue] = ["task": .string(run.taskID ?? "-"), "tool": .string(step.tool),
+                                               "status": .string(step.status.rawValue), "risk": .string(String(describing: step.risk))]
+            if let ms = run.stepMs[step.id] { p["ms"] = .int(ms) }
+            Telemetry.record("tool_step", p)
+        }
     }
 
     // MARK: - Tier 0

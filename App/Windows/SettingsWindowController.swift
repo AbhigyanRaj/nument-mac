@@ -68,7 +68,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            w.title = "Omi Settings"
+            w.title = "Nument Settings"
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.minSize = NSSize(width: 880, height: 600)
@@ -115,6 +115,7 @@ final class SettingsWindowController {
     private func load() {
         let s = store.snapshot
         model.ownerName = s.ownerName
+        model.assistantName = s.assistantDisplayName
         model.quietMode = s.quietMode
         model.launchAtLogin = s.launchAtLogin
         model.meetingsMode = Self.meetingNames.first { $0.0 == s.meetingsMode }?.1 ?? "Ask each time"
@@ -277,6 +278,9 @@ final class SettingsWindowController {
     private func save(_ m: SettingsModel) {
         store.update { s in
             s.ownerName = m.ownerName
+            // Empty while typing keeps the old name; "Omi" if it's left empty.
+            let a = m.assistantName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !a.isEmpty { s.assistantName = a }
             s.quietMode = m.quietMode
             s.launchAtLogin = m.launchAtLogin
             s.meetingsMode = Self.meetingNames.first { $0.1 == m.meetingsMode }?.0 ?? .ask
@@ -333,7 +337,7 @@ final class SettingsWindowController {
             .contains { FileManager.default.isExecutableFile(atPath: $0) }
         model.pageStatus["whatsapp"] = [
             row("wa.app", "WhatsApp for Mac", "Needed to read and send messages", wa.installed, wa.running ? "Open" : "Installed", "Not installed"),
-            row("wa.ax", "Accessibility", "Lets Omi read and press things in WhatsApp", ax, "Allowed", "Off"),
+            row("wa.ax", "Accessibility", "Lets Nument read and press things in WhatsApp", ax, "Allowed", "Off"),
         ]
         model.pageStatus["spotify"] = [row("sp.app", "Spotify", "Play, pause, skip, search", sp.installed, sp.running ? "Open" : "Installed", "Not installed")]
         model.pageStatus["terminal"] = [
@@ -342,10 +346,10 @@ final class SettingsWindowController {
         ]
         let info = Bundle.main.infoDictionary
         model.pageStatus["about"] = [
-            row("v", "Version", "Omi \(info?["CFBundleShortVersionString"] as? String ?? "?")", true, "Beta", ""),
+            row("v", "Version", "Nument \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))", true, "Tester build", ""),
             row("asr", "Speech recognition", "Qwen3-ASR on this Mac", FileManager.default.fileExists(atPath: AppPaths.standard.models.appendingPathComponent("qwen3-asr-gguf").path), "Ready", "Using Apple fallback"),
             row("tts", "Voice", "Phonon on the Neural Engine", PhononSpeechEngine.isInstalled, "Ready", "Using Apple fallback"),
-            row("mem", "Memory in use", "Omi's own footprint", true, "\(ProblemReporter.footprintMB()) MB", ""),
+            row("mem", "Memory in use", "Nument's own footprint", true, "\(ProblemReporter.footprintMB()) MB", ""),
         ]
         model.chromeProfiles = chromeProfiles().map { ConnectionRow(id: $0, title: $0.isEmpty ? "Chrome profile" : $0, detail: "Extension connected", status: "Connected", ok: true) }
         ChromeSetup.refresh(model.chrome)

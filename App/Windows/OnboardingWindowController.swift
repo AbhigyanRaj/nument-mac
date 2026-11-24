@@ -23,6 +23,8 @@ final class OnboardingWindowController {
     var onFinished: (String) -> Void = { _ in }
     /// The owner left the name step with a name typed (saved right away, not only at Done).
     var onNameKnown: (String) -> Void = { _ in }
+    /// The assistant's name chosen on the name step.
+    var onAssistantNameKnown: (String) -> Void = { _ in }
     /// The app's speech engine, so the guide speaks in Omi's own voice without loading a second copy.
     var speechEngine: () -> (any SpeechEngine)? = { nil } {
         didSet { sound.speechEngine = speechEngine }
@@ -35,6 +37,8 @@ final class OnboardingWindowController {
     private static let stepKey = "onboarding.step"
     private static let nameKey = "onboarding.name"
     private var autoAdvance: DispatchWorkItem?
+    /// Permissions already reported (each once per launch).
+    private var permissionsSeen: Set<String> = []
     private var fakeKeys: Timer?
 
     init() {
@@ -62,6 +66,7 @@ final class OnboardingWindowController {
         model.requestScreen = {
             if !ComputerSetup.requestScreenRecording() { Self.openPane("Privacy_ScreenCapture") }
         }
+        model.quit = { NSApp.terminate(nil) }
         model.finish = { [weak self] name in
             OmiIdentifiers.defaults.set(true, forKey: "onboarding.completed")
             OmiIdentifiers.defaults.removeObject(forKey: Self.stepKey)
@@ -149,8 +154,14 @@ final class OnboardingWindowController {
     func startDemo() {
         demo = true
         let m = model
-        m.step = .welcome
+        m.step = .signIn
         m.name = ""
+        m.signIn = .idle
+        m.startSignIn = {
+            m.signIn = .waiting
+            later(2.0) { m.signIn = .signedIn(email: "tester@nument.in") }
+        }
+        m.cancelSignIn = { m.signIn = .idle }
         func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
         }
@@ -204,8 +215,9 @@ final class OnboardingWindowController {
             m.enrolled = [false, false, false]; m.name = ""; m.triedIt = false
             m.optionFelt = false; m.controlFelt = false
             m.sendErrorReports = false; m.speaksHindi = false; m.chosenVoice = "phonon:Juniper"
+            m.signIn = .idle; m.consentAgreed = false; m.assistantName = "Omi"
             for i in m.chrome.profiles.indices { m.chrome.profiles[i].connected = false }
-            m.step = .welcome
+            m.step = .signIn
         }
         show()
         if ProcessInfo.processInfo.environment["OMI_DEMO_AUTOPLAY"] == "1" { autoplay() }
@@ -219,8 +231,10 @@ final class OnboardingWindowController {
             DispatchQueue.main.asyncAfter(deadline: .now() + at) { MainActor.assumeIsolated { f() } }
             at += s
         }
-        step(3.0) {}
-        step(1.2) { m.next() }                                            // → name
+        step(2.0) {}
+        step(3.0) { m.startSignIn() }                                     // → signed in after 2 s
+        step(1.4) { m.next() }                                            // → consent
+        step(2.4) { m.consentAgreed = true; m.next() }                    // → name
         for (i, _) in "Abhigyan".enumerated() {
             step(0.12) { m.name = String("Abhigyan".prefix(i + 1)) }
         }
@@ -271,9 +285,13 @@ final class OnboardingWindowController {
         if !demo {
             OmiIdentifiers.defaults.set(step.rawValue, forKey: Self.stepKey)
             OmiIdentifiers.defaults.set(model.name, forKey: Self.nameKey)
-            // Past the name step: the name counts now, even if setup is closed before Done.
+            // Past the name step: the names count now, even if setup is closed before Done.
             let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if step.rawValue > OnboardingModel.Step.name.rawValue, !name.isEmpty { onNameKnown(name) }
+            if step.rawValue > OnboardingModel.Step.name.rawValue {
+                if !name.isEmpty { onNameKnown(name) }
+                onAssistantNameKnown(model.assistant)
+            }
+            Telemetry.record("onboarding_step", ["step": .string(String(describing: step)), "index": .int(step.rawValue)])
         }
         autoAdvance?.cancel()
         if step == .keys, !demo { installKeyMonitors() } else { removeKeyMonitors() }
@@ -300,8 +318,9 @@ final class OnboardingWindowController {
     private func preview(_ id: String) {
         let hindi = model.hindiVoices.contains { $0.id == id }
         let name = model.firstName
+        let a = model.assistant
         let line = hindi ? VoiceCatalog.hindiPreviewLine
-            : (name.isEmpty ? "Hi, it's Omi. This is how I'll sound." : "Hi \(name), it's Omi. This is how I'll sound.")
+            : (name.isEmpty ? "Hi, it's \(a). This is how I'll sound." : "Hi \(name), it's \(a). This is how I'll sound.")
         lineWork?.cancel()
         sound.speak(line, voice: id, preview: id)
     }
@@ -372,10 +391,15 @@ final class OnboardingWindowController {
 
     private func refresh() {
         guard !demo else { return }
+        let before = [model.micAllowed, model.inputMonitoringAllowed, model.accessibilityAllowed, model.screenAllowed]
         model.micAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         model.inputMonitoringAllowed = GestureTap.hasPermission
         model.accessibilityAllowed = AXIsProcessTrusted()
         model.screenAllowed = ComputerSetup.screenRecordingGranted
+        let after = [model.micAllowed, model.inputMonitoringAllowed, model.accessibilityAllowed, model.screenAllowed]
+        for (i, name) in ["microphone", "input_monitoring", "accessibility", "screen_recording"].enumerated() where after[i] && !before[i] {
+            if permissionsSeen.insert(name).inserted { Telemetry.record("permission_granted", ["permission": .string(name)]) }
+        }
         updateMeter()
         if model.step == .chrome { ChromeSetup.refresh(model.chrome) }
     }
