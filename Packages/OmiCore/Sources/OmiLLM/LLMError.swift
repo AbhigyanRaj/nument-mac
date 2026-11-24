@@ -55,10 +55,18 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
             "503", "500"].contains { text.contains($0) }
     }
 
+    /// The Nument proxy's error code (`daily_limit`, `global_budget`, `revoked`), carried as a `[code]` prefix.
+    public var proxyCode: String? {
+        guard case .http(_, let message?, _) = self, message.hasPrefix("["), let end = message.firstIndex(of: "]") else { return nil }
+        return String(message[message.index(after: message.startIndex)..<end])
+    }
+
     /// Worth trying the same provider again (after backoff).
     public var isRetryable: Bool {
         switch self {
-        case .http(let status, _, _): return [408, 409, 429, 500, 502, 503, 504].contains(status) || status >= 520
+        case .http(let status, _, _):
+            if proxyCode == "global_budget" || proxyCode == "daily_limit" { return false }
+            return [408, 409, 429, 500, 502, 503, 504].contains(status) || status >= 520
         case .streamError: return streamCodeLooksTransient
         case .transport, .timeout, .truncated: return true
         case .offline, .decoding, .missingCredentials, .noProvider, .allProvidersUnavailable, .cancelled: return false
@@ -68,7 +76,7 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
     /// Counts toward the provider's circuit breaker (health failures, not bad requests).
     public var countsTowardCircuit: Bool {
         switch self {
-        case .http(let status, _, _): return status == 429 || status >= 500
+        case .http(let status, _, _): return (status == 429 || status >= 500) && proxyCode != "global_budget"
         case .streamError: return streamCodeLooksTransient
         case .transport, .timeout, .truncated: return true
         default: return false
@@ -114,8 +122,12 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
         let code: OmiError.Code
         switch self {
         case .http(let status, _, _):
-            if status == 401 || status == 403 {
-                code = .llmAuthFailed
+            if status == 402 || proxyCode == "daily_limit" {
+                code = .dailyLimitReached       // Nument: today's allowance is used up
+            } else if proxyCode == "global_budget" {
+                code = .numentAtCapacity
+            } else if status == 401 || status == 403 {
+                code = .accessEnded             // Nument: revoked tester or invalid device token
             } else if status == 429 || status >= 500 {
                 code = .llmRateLimited
             } else if status == 400 || status == 404 || status == 405 {
@@ -161,7 +173,17 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
 
     /// Builds an `.http` error from a failed response: extracts the provider message and `Retry-After`.
     static func fromHTTP(status: Int, headers: [String: String], body: Data, now: Date) -> LLMError {
-        .http(status: status, message: extractMessage(body), retryAfter: parseRetryAfter(headers, now: now))
+        var message = extractMessage(body)
+        if let code = extractCode(body) { message = "[\(code)] " + (message ?? "") }
+        return .http(status: status, message: message, retryAfter: parseRetryAfter(headers, now: now))
+    }
+
+    /// The Nument proxy's machine code: `{"error":{"code":"daily_limit"}}`, `{"code":"…"}` or `{"error":"daily_limit"}`.
+    static func extractCode(_ body: Data) -> String? {
+        guard !body.isEmpty, let value = try? JSONValue.parse(body) else { return nil }
+        let raw = value["error"]?["code"]?.stringValue ?? value["code"]?.stringValue ?? value["error"]?.stringValue
+        guard let raw, ["daily_limit", "global_budget", "revoked", "invalid_token", "not_invited"].contains(raw) else { return nil }
+        return raw
     }
 
     /// `{"error":{"message":…}}` (OpenAI/LiteLLM), `{"error":{"code":…,"message":…}}` (Gemini), or a list of those.

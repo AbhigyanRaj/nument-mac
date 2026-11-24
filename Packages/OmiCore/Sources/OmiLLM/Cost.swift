@@ -74,7 +74,7 @@ public struct PriceTable: Codable, Sendable, Equatable {
     }
 }
 
-/// Running spend per day and per task with the caps from Settings → Routing (₹50/day, ₹5/task).
+/// Running spend per day and per task with the local caps (₹50/day, ₹5/task).
 public actor CostLedger {
     public enum Decision: Sendable, Equatable {
         case allow

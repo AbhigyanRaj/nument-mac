@@ -161,12 +161,31 @@ import Testing
         #expect(LLMError.http(status: 503, message: nil, retryAfter: nil).isRetryable)
         #expect(!LLMError.http(status: 400, message: nil, retryAfter: nil).isRetryable)
         #expect(!LLMError.http(status: 400, message: nil, retryAfter: nil).countsTowardCircuit)
-        #expect(LLMError.http(status: 401, message: nil, retryAfter: nil).omiError.code == .llmAuthFailed)
+        #expect(LLMError.http(status: 401, message: nil, retryAfter: nil).omiError.code == .accessEnded)
         #expect(LLMError.http(status: 429, message: nil, retryAfter: nil).omiError.code == .llmRateLimited)
         #expect(LLMError.timeout(.firstToken).omiError.code == .llmTimeout)
         #expect(LLMError.wrap(URLError(.notConnectedToInternet)) == .offline)
         #expect(LLMError.offline.omiError.code == .offline)
         #expect(LLMError.timeout(.idle).statusLabel == "timeout_idle")
+    }
+
+    @Test func numentProxyErrorsMapToClearMessages() {
+        let now = Date()
+        let daily = LLMError.fromHTTP(status: 402, headers: [:], body: Data(#"{"error":{"code":"daily_limit","message":"Daily limit reached"}}"#.utf8), now: now)
+        #expect(daily.proxyCode == "daily_limit")
+        #expect(daily.omiError.code == .dailyLimitReached)
+        #expect(daily.omiError.userMessage == "You've used today's Nument allowance. It resets at 12:00 AM.")
+        #expect(!daily.isRetryable)
+        let budget = LLMError.fromHTTP(status: 503, headers: [:], body: Data(#"{"error":"global_budget"}"#.utf8), now: now)
+        #expect(budget.omiError.code == .numentAtCapacity)
+        #expect(budget.omiError.userMessage == "Nument is at capacity today. Try again later.")
+        #expect(!budget.isRetryable)
+        #expect(!budget.countsTowardCircuit)
+        let revoked = LLMError.fromHTTP(status: 403, headers: [:], body: Data(#"{"error":{"code":"revoked"}}"#.utf8), now: now)
+        #expect(revoked.omiError.code == .accessEnded)
+        #expect(revoked.omiError.userMessage == "Your access to Nument has ended. Contact the Nument team.")
+        // A plain 503 from the provider is still a retryable busy error.
+        #expect(LLMError.fromHTTP(status: 503, headers: [:], body: Data(), now: now).omiError.code == .llmRateLimited)
     }
 }
 

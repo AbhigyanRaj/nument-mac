@@ -18,7 +18,7 @@ final class AppEnvironment {
     /// One vault for the whole app (one Keychain item, one prompt per update at most).
     /// `OMI_DEV_SECRETS=1` (debug runs): in-memory secrets seeded from `.env.local`, no Keychain prompts, no backups.
     nonisolated static let devSecrets = ProcessInfo.processInfo.environment["OMI_DEV_SECRETS"] == "1"
-    static let sharedSecrets: any SecretStore = devSecrets ? InMemorySecretStore() : ProviderKeyFallbackStore(primary: VaultSecretStore())
+    static let sharedSecrets: any SecretStore = devSecrets ? InMemorySecretStore() : VaultSecretStore()
     let database: OmiDatabase
     let memory: MemoryStore
     /// Fact and episode vectors (on-device embedder); nil when this Mac has no embedding model.
@@ -119,7 +119,7 @@ final class AppEnvironment {
 
     // MARK: Settings data
 
-    /// Settings → Providers saved a provider: the app rebuilds its AI clients.
+    /// Something the AI clients were built from changed (sign-in, the assistant's name): the app rebuilds them.
     var onProvidersChanged: @MainActor () -> Void = {}
 
     func refreshSettingsExtras(_ x: SettingsExtras) async {
@@ -200,25 +200,4 @@ final class AppEnvironment {
         case .other: return f.isOwnerSaved ? "Noted" : "Other"
         }
     }
-}
-
-/// Provider keys fall back to a private config file when the Keychain can't be read (a self-signed app's Keychain
-/// access is tied to one exact build, and macOS doesn't always ask again after an update).
-/// File (created by the owner, mode 0600): ~/Library/Application Support/Omi/.env.local with OMI_GATEWAY_KEY=…
-final class ProviderKeyFallbackStore: SecretStore, @unchecked Sendable {
-    private let primary: any SecretStore
-    init(primary: any SecretStore) { self.primary = primary }
-
-    static var file: URL { AppPaths.standard.root.appendingPathComponent(".env.local") }
-
-    func get(_ key: String) throws -> String? {
-        if let v = try? primary.get(key), !v.isEmpty { return v }
-        guard key.hasPrefix("provider."), key.hasSuffix(".apiKey"),
-              let env = try? DotEnv.load(Self.file), let k = env["OMI_GATEWAY_KEY"], !k.isEmpty else {
-            return try primary.get(key)
-        }
-        return k
-    }
-    func set(_ key: String, _ value: String) throws { try primary.set(key, value) }
-    func delete(_ key: String) throws { try primary.delete(key) }
 }

@@ -9,17 +9,13 @@ import OmiSecrets
 /// Recording permission for Settings / onboarding. Kept apart from VoiceCoordinator on purpose.
 @MainActor
 enum ComputerSetup {
-    /// Skills cache and audit log live under ~/Library/Application Support/Omi.
+    /// Skills cache and audit log live under ~/Library/Application Support/Nument.
     static var skillsURL: URL { AppPaths.standard.skills.appendingPathComponent("computer-skills.json") }
     static var auditURL: URL { AppPaths.standard.root.appendingPathComponent("computer-audit.jsonl") }
 
     /// nil-safe: without a Gemini base URL the computer-use (hardest) layer is simply off.
     static func makeAgent(llm: LLMClient, secrets: any SecretStore, bridge: BridgeServer?) -> ComputerAgent {
-        var gemini: GeminiProvider?
-        if let s = OmiIdentifiers.defaults.string(forKey: Brain.geminiBaseKey), let base = URL(string: s) {
-            gemini = GeminiProvider(endpoint: ProviderEndpoint(baseURL: base, secrets: secrets, secretKey: SecretKey.providerAPIKey("gemini")),
-                                    transport: URLSessionTransport())
-        }
+        let gemini = Brain.endpoints(secrets: secrets).gemini.map { GeminiProvider(endpoint: $0, transport: URLSessionTransport()) }
         let deps = ComputerDependencies(
             llm: llm, gemini: gemini, browser: bridge.map(BridgeBrowserLink.init(bridge:)),
             skills: SkillCache(url: skillsURL), audit: ComputerAuditLog(url: auditURL),

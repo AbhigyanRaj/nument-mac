@@ -33,7 +33,8 @@ public struct GeminiProvider: LLMProvider {
             // URLs are never logged or recorded; `LLMError` scrubs `key=` from any transport message.
             let key = try endpoint.apiKey(for: id)
             let path = "/v1beta/models/\(model.rawValue):streamGenerateContent?alt=sse&key=\(Self.queryEscape(key))"
-            return ProviderStreaming.jsonRequest(url: try endpoint.url(path), body: body, headers: ["x-goog-api-key": key])
+            return ProviderStreaming.jsonRequest(url: try endpoint.url(path), body: body,
+                                                 headers: endpoint.extraHeaders(job: request.job, key: key).merging(["x-goog-api-key": key]) { _, b in b })
         }
     }
 
@@ -42,7 +43,8 @@ public struct GeminiProvider: LLMProvider {
     public func generateContent(body: JSONValue, model: ModelID) async throws -> JSONValue {
         let key = try endpoint.apiKey(for: id)
         let path = "/v1beta/models/\(model.rawValue):generateContent?key=\(Self.queryEscape(key))"
-        var request = ProviderStreaming.jsonRequest(url: try endpoint.url(path), body: body, headers: ["x-goog-api-key": key])
+        var request = ProviderStreaming.jsonRequest(url: try endpoint.url(path), body: body,
+                                                    headers: endpoint.extraHeaders(job: .computerVision, key: key).merging(["x-goog-api-key": key]) { _, b in b })
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 60
         let (head, data): (HTTPResponseHead, Data)
@@ -85,7 +87,9 @@ public struct GeminiProvider: LLMProvider {
 
     private func getRequest(_ path: String) throws -> URLRequest {
         var request = URLRequest(url: try endpoint.url(path))
-        request.setValue(try endpoint.apiKey(for: id), forHTTPHeaderField: "x-goog-api-key")
+        let key = try endpoint.apiKey(for: id)
+        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        for (k, v) in endpoint.extraHeaders(job: nil, key: key) { request.setValue(v, forHTTPHeaderField: k) }
         request.cachePolicy = .reloadIgnoringLocalCacheData
         return request
     }

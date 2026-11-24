@@ -1,4 +1,5 @@
 import Foundation
+import OmiAccount
 import OmiAgent
 import OmiBridge
 import OmiFoundation
@@ -10,21 +11,32 @@ import OmiStore
 import OmiTools
 
 /// Builds the AgentRuntime from the app's services (implementation.md Step 13 wiring).
+///
+/// AI is managed by Nument: the OpenAI and Gemini providers point at the Nument proxy
+/// (`api.nument.in/v1/ai/openai`, `/v1/ai/gemini`) with the device access token as the key. Debug builds can talk to the
+/// developer's gateway from `.env.local` instead with `OMI_DEV_DIRECT_GATEWAY=1`.
 @MainActor
 enum Brain {
     static let openAIBaseKey = "provider.openai.baseURL"
     static let geminiBaseKey = "provider.gemini.baseURL"
 
-    /// Dev convenience: if the Keychain has no provider key yet, import it once from the repo's `.env.local`.
-    static func seedProvidersIfNeeded(secrets: any SecretStore) {
+    /// Debug builds only: use the developer gateway from `.env.local` (no Nument account needed).
+    nonisolated static let devDirect: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["OMI_DEV_DIRECT_GATEWAY"] == "1"
+        #else
+        return false
+        #endif
+    }()
+
+    /// Dev direct mode: import the gateway once from the repo's `.env.local` (never in release builds).
+    static func seedDevGatewayIfNeeded(secrets: any SecretStore) {
+        guard devDirect else { return }
         let defaults: UserDefaults? = OmiIdentifiers.defaults
         let haveKey = ((try? secrets.get(SecretKey.providerAPIKey("openai"))) ?? nil) != nil
         guard !haveKey || defaults?.string(forKey: openAIBaseKey) == nil else { return }
-        // The owner's private config (~/Library/Application Support/Omi/.env.local, 0600) first, so an installed app
-        // reconnects after settings were reset; then a repo .env.local next to a dev build.
-        let candidates = [ProviderKeyFallbackStore.file, DotEnv.find(from: Bundle.main.bundleURL)].compactMap { $0 }
-        guard let env = candidates.lazy.compactMap({ try? DotEnv.load($0) }).first(where: { $0["OMI_OPENAI_BASE"] != nil }) else {
-            Log.app.notice("no AI provider configured yet")
+        guard let file = DotEnv.find(from: Bundle.main.bundleURL), let env = try? DotEnv.load(file), env["OMI_OPENAI_BASE"] != nil else {
+            Log.app.notice("dev direct gateway: no .env.local with OMI_OPENAI_BASE")
             return
         }
         if let key = env["OMI_GATEWAY_KEY"] {
@@ -33,26 +45,41 @@ enum Brain {
         }
         if let o = env["OMI_OPENAI_BASE"] { defaults?.set(o, forKey: openAIBaseKey) }
         if let g = env["OMI_GEMINI_BASE"] { defaults?.set(g, forKey: geminiBaseKey) }
-        Log.app.info("provider settings imported from .env.local")
+        Log.app.info("dev direct gateway imported from .env.local")
     }
 
+    /// The AI is usable: signed in to Nument (or the dev gateway is set up).
     static var isConfigured: Bool {
-        OmiIdentifiers.defaults.string(forKey: openAIBaseKey) != nil
+        devDirect ? OmiIdentifiers.defaults.string(forKey: openAIBaseKey) != nil : NumentAccount.store.accessToken != nil
+    }
+
+    /// Where the two providers live and how they authenticate.
+    static func endpoints(secrets: any SecretStore) -> (openAI: ProviderEndpoint?, gemini: ProviderEndpoint?) {
+        if devDirect {
+            let d = OmiIdentifiers.defaults
+            let o = d.string(forKey: openAIBaseKey).flatMap(URL.init(string:))
+            let g = d.string(forKey: geminiBaseKey).flatMap(URL.init(string:))
+            return (o.map { ProviderEndpoint(baseURL: $0, secrets: secrets, secretKey: SecretKey.providerAPIKey("openai")) },
+                    g.map { ProviderEndpoint(baseURL: $0, secrets: secrets, secretKey: SecretKey.providerAPIKey("gemini")) })
+        }
+        let keys = managedKeys(NumentAccount.store)
+        let config = NumentAccount.config
+        return (ProviderEndpoint(baseURL: config.openAIBase, secrets: keys, secretKey: SecretKey.providerAPIKey("openai"), managed: true),
+                ProviderEndpoint(baseURL: config.geminiBase, secrets: keys, secretKey: SecretKey.providerAPIKey("gemini"), managed: true))
+    }
+
+    /// The device token as the providers' key (read per request, so a new sign-in works without a rebuild).
+    nonisolated static func managedKeys(_ store: AccountStore) -> ManagedKeyStore {
+        ManagedKeyStore { store.accessToken }
     }
 
     static func makeLLM(secrets: any SecretStore, database: OmiDatabase) throws -> LLMClient {
-        let defaults: UserDefaults? = OmiIdentifiers.defaults
         let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
         var providers: [any LLMProvider] = []
         let transport = URLSessionTransport()
-        if let s = defaults?.string(forKey: openAIBaseKey), let base = URL(string: s) {
-            providers.append(OpenAIResponsesProvider(
-                endpoint: ProviderEndpoint(baseURL: base, secrets: secrets, secretKey: SecretKey.providerAPIKey("openai")), transport: transport))
-        }
-        if let s = defaults?.string(forKey: geminiBaseKey), let base = URL(string: s) {
-            providers.append(GeminiProvider(
-                endpoint: ProviderEndpoint(baseURL: base, secrets: secrets, secretKey: SecretKey.providerAPIKey("gemini")), transport: transport))
-        }
+        let ep = endpoints(secrets: secrets)
+        if let o = ep.openAI { providers.append(OpenAIResponsesProvider(endpoint: o, transport: transport)) }
+        if let g = ep.gemini { providers.append(GeminiProvider(endpoint: g, transport: transport)) }
         let table = try RoutingTable.load(from: res.appendingPathComponent("models-llm.json"))
         let prices = try? PriceTable.load(from: res.appendingPathComponent("prices.json"))
         let ledger = prices.map { CostLedger(prices: $0) }
@@ -60,9 +87,9 @@ enum Brain {
                          recorder: StoreLLMCallRecorder(repo: LLMCallRepository(database)))
     }
 
-    static func makeRuntime(env: AppEnvironment, ownerName: String, confirmations: any ConfirmationHandler, bridge: BridgeServer?,
-                            meetings: MeetingStore? = nil, google: GoogleAccounts? = nil) throws -> AgentRuntime {
-        seedProvidersIfNeeded(secrets: env.secrets)
+    static func makeRuntime(env: AppEnvironment, ownerName: String, assistantName: String = "Omi", confirmations: any ConfirmationHandler,
+                            bridge: BridgeServer?, meetings: MeetingStore? = nil, google: GoogleAccounts? = nil) throws -> AgentRuntime {
+        seedDevGatewayIfNeeded(secrets: env.secrets)
         let res = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
         let llm = try makeLLM(secrets: env.secrets, database: env.database)
         let apps = AppTools.installedApps().map { AppCandidate(id: $0.bundleID, name: $0.name) }
@@ -87,7 +114,7 @@ enum Brain {
                                     watchers: ProactiveStore(env.database),
                                     computer: ComputerSetup.makeAgent(llm: llm, secrets: env.secrets, bridge: bridge))
         let deps = AgentDependencies(
-            llm: llm, prompts: try PromptLibrary(resources: res),
+            llm: llm, prompts: try PromptLibrary(resources: res, assistantName: assistantName),
             confirmations: confirmations, services: services, rules: rules,
             stores: AgentStores(database: env.database),
             // People learned from conversations are recognised by name (masked, linked to their facts).
@@ -95,7 +122,7 @@ enum Brain {
             connectors: MCPConnectorTools(manager: env.connectors))
         // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
-        config.doNotMask.formUnion(["Omi", "Voicely", "omi"])   // Omi is "me", never a hidden person
+        config.doNotMask.formUnion(["Omi", "Voicely", "omi", "Nument", assistantName])   // the assistant is "me", never a hidden person
         return AgentRuntime(configuration: config, dependencies: deps)
     }
 }

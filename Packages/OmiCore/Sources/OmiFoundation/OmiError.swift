@@ -107,6 +107,12 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
         case databaseReset = "DB-002"
         case backupFailed = "BKP-001"
         case keychainFailed = "SEC-001"
+        /// Nument (managed AI): today's allowance is used up (proxy 402 daily_limit).
+        case dailyLimitReached = "NUM-001"
+        /// Nument's overall budget for today is spent (proxy 503 global_budget).
+        case numentAtCapacity = "NUM-002"
+        /// The tester's access was revoked or the device token is no longer valid (401/403).
+        case accessEnded = "NUM-003"
         case internalError = "INT-001"
 
         /// Whether trying the same thing again later can succeed.
@@ -140,7 +146,7 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
             if let permission {
                 let name = value("permission", permission.displayName)
                 let ability = permission == .automation ? "control \(value("app", "that app"))" : permission.ability
-                return "Turn on \(name) for Omi to \(ability)."
+                return "Turn on \(name) for Nument to \(ability)."
             }
             switch self {
             case .micUnavailable:
@@ -150,14 +156,17 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
             case .asrModelLoadFailed: return "Speech recognition is restarting. Try again in a moment."
             case .transcriptionFailed: return "I didn't catch that. Try again?"
             case .voiceFailed: return "Text only for this reply."
-            case .llmAuthFailed: return "The AI provider rejected the key. Check Settings → Providers."
-            case .providerNotSet: return "I'm not connected to an AI provider yet. Add one in Settings → Providers."
-            case .providerMisconfigured: return "My AI provider's settings look wrong. Check the address in Settings → Providers."
+            case .llmAuthFailed: return "You're signed out of Nument. Sign in again from the menu bar icon."
+            case .providerNotSet: return "Sign in to Nument to use me. Open the menu bar icon to finish setup."
+            case .providerMisconfigured: return "Nument's AI service had a problem with that. Try again in a minute."
+            case .dailyLimitReached: return "You've used today's Nument allowance. It resets at 12:00 AM."
+            case .numentAtCapacity: return "Nument is at capacity today. Try again later."
+            case .accessEnded: return "Your access to Nument has ended. Contact the Nument team."
             case .llmRateLimited: return "The AI service is busy. Try again in a minute."
             case .llmTimeout: return "That took too long. Try again?"
             case .offline: return "You're offline. I can still do local things like apps, music and dictation."
             case .costCapReached:
-                return "Today's AI budget is used up. Raise it in Settings → Routing, or I can do local things."
+                return "Today's AI budget is used up. I can still do local things like apps, music and dictation."
             case .neverSendContent: return "That chat is private in your settings, so I won't read it."
             case .appNotAvailable: return "\(value("app", "That app")) isn't open. Open it?"
             case .uiElementNotFound:
@@ -180,7 +189,7 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
             case .internalError: return "That didn't work. Try again?"
             case .permMicrophone, .permAccessibility, .permInputMonitoring, .permAutomation, .permContacts,
                 .permCalendars, .permScreenRecording, .permAudioCapture, .permSpeechRecognition:
-                return "Turn on the permission for Omi in System Settings."
+                return "Turn on the permission for Nument in System Settings."
             }
         }
     }

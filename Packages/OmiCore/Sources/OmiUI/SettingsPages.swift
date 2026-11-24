@@ -28,21 +28,6 @@ public struct SpeedRow: Identifiable, Sendable, Equatable {
     public init(stage: String, p50: Int, budget: Int) { self.stage = stage; self.p50 = p50; self.budget = budget }
 }
 
-public struct ProviderDraft: Sendable, Equatable {
-    public var preset = "Custom"
-    public var name = ""
-    public var baseURL = ""
-    public var apiKey = ""
-    public var style = "OpenAI-compatible"
-    public init() {}
-}
-
-public struct RoutingRow: Identifiable, Sendable, Equatable {
-    public var id: String { job }
-    public var job: String, example: String, model: String
-    public init(job: String, example: String, model: String) { self.job = job; self.example = example; self.model = model }
-}
-
 extension SettingsModel {
     // Stored via associated storage on the model (see SettingsModelExtras).
 }
@@ -59,14 +44,6 @@ public final class SettingsExtras {
     public var spendMonth = "₹0"
     public var ramIdle = "-"
     public var cacheHit = "-"
-    public var routing: [RoutingRow] = []
-    public var availableModels: [String] = []
-    public var dailyCap = 50.0
-    public var taskCap = 5.0
-    public var draft = ProviderDraft()
-    public var addingProvider = false
-    public var testResult: String?
-    public var testOK = false
     public var googleAccounts: [ConnectionRow] = []
     public var feature = ""
     public var onForget: (Int64) -> Void = { _ in }
@@ -75,9 +52,6 @@ public final class SettingsExtras {
     public var loops: [MemoryLoopRow] = []
     public var onEditFact: (Int64, String) -> Void = { _, _ in }
     public var onCloseLoop: (Int64) -> Void = { _ in }
-    public var onTestProvider: (ProviderDraft) -> Void = { _ in }
-    public var onSaveProvider: (ProviderDraft) -> Void = { _ in }
-    public var onRoutingChange: (RoutingRow) -> Void = { _ in }
     public var onConnectGoogle: () -> Void = {}
     public var googleClientReady = false
     public var googleClientID = ""
@@ -170,87 +144,6 @@ struct SpeedPage: View {
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(OmiColor.groupFill, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(OmiColor.groupStroke, lineWidth: 0.5))
-    }
-}
-
-struct AddProviderSheet: View {
-    @Bindable var x: SettingsExtras
-    let presets = ["OpenAI", "Gemini", "Claude", "OpenRouter", "Groq", "Ollama", "Custom"]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add a provider").font(OmiType.title(26)).tracking(-0.5)
-            Text("Pick one, or connect anything that speaks the OpenAI or Gemini API.").font(OmiType.body(14)).foregroundStyle(OmiColor.secondary)
-            HStack(spacing: 6) {
-                ForEach(presets, id: \.self) { p in
-                    Button(p) { x.draft.preset = p; if x.draft.name.isEmpty || presets.contains(x.draft.name) { x.draft.name = p } }
-                        .buttonStyle(.plain).font(OmiType.body(13)).padding(.horizontal, 12).frame(height: 30)
-                        .background(x.draft.preset == p ? Color.accentColor.opacity(0.14) : OmiColor.groupFill, in: Capsule())
-                        .overlay(Capsule().strokeBorder(x.draft.preset == p ? Color.accentColor.opacity(0.3) : OmiColor.separator))
-                        .foregroundStyle(x.draft.preset == p ? Color.accentColor : OmiColor.primary)
-                }
-            }
-            field("Name", $x.draft.name, "My provider")
-            if ["Custom", "OpenRouter", "Ollama"].contains(x.draft.preset) { field("Base URL", $x.draft.baseURL, "https://…/v1") }
-            if x.draft.preset != "Ollama" { secure("API key", $x.draft.apiKey) }
-            if x.draft.preset == "Custom" {
-                Picker("API style", selection: $x.draft.style) { Text("OpenAI-compatible").tag("OpenAI-compatible"); Text("Gemini").tag("Gemini") }.pickerStyle(.segmented)
-            }
-            if let r = x.testResult {
-                HStack { Image(systemName: x.testOK ? "checkmark.circle.fill" : "xmark.circle.fill"); Text(r) }
-                    .font(OmiType.body(13.5)).foregroundStyle(x.testOK ? OmiColor.green : OmiColor.red)
-                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(x.testOK ? OmiColor.green.opacity(0.14) : OmiColor.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { x.addingProvider = false; x.testResult = nil }.buttonStyle(SoftButtonStyle())
-                Button("Test") { x.onTestProvider(x.draft) }.buttonStyle(SoftButtonStyle())
-                Button("Add provider") { x.onSaveProvider(x.draft); x.addingProvider = false }.buttonStyle(InkButtonStyle()).disabled(!x.testOK).opacity(x.testOK ? 1 : 0.4)
-            }
-        }
-        .padding(28).frame(width: 540)
-    }
-    func field(_ label: String, _ b: Binding<String>, _ placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(OmiType.label(13.5))
-            TextField(placeholder, text: b).textFieldStyle(.plain).font(OmiType.body(14)).padding(.horizontal, 14).frame(height: 38).background(OmiColor.fill, in: Capsule())
-        }
-    }
-    func secure(_ label: String, _ b: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(OmiType.label(13.5))
-            SecureField("Paste your key", text: b).textFieldStyle(.plain).font(OmiType.body(14)).padding(.horizontal, 14).frame(height: 38).background(OmiColor.fill, in: Capsule())
-            Text("Stored in your Mac's Keychain. Never leaves this Mac except to that provider.").font(OmiType.meta()).foregroundStyle(OmiColor.tertiary)
-        }
-    }
-}
-
-struct RoutingPage: View {
-    @Bindable var x: SettingsExtras
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SettingsCard {
-                ForEach($x.routing) { $r in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.job).font(OmiType.body(14.5).weight(.medium))
-                            Text(r.example).font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: $r.model) { ForEach(Array(Set(x.availableModels + [r.model])).sorted(), id: \.self) { Text($0) } }
-                            .frame(width: 220).onChange(of: r.model) { x.onRoutingChange(r) }
-                    }
-                    .padding(.vertical, 10)
-                    .overlay(alignment: .bottom) { Rectangle().fill(OmiColor.separator.opacity(0.7)).frame(height: 0.5) }
-                }
-            }
-            SettingsCard {
-                HStack { VStack(alignment: .leading) { Text("Daily spending limit").font(OmiType.body(14.5)); Text("Bigger tasks pause and ask once this is reached").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary) }
-                    Spacer(); Stepper("₹\(Int(x.dailyCap))", value: $x.dailyCap, in: 0...2_000, step: 10) }.padding(.vertical, 10)
-                HStack { VStack(alignment: .leading) { Text("Per-task limit").font(OmiType.body(14.5)); Text("Stops a task that would cost more").font(OmiType.meta(13)).foregroundStyle(OmiColor.secondary) }
-                    Spacer(); Stepper("₹\(Int(x.taskCap))", value: $x.taskCap, in: 1...200, step: 1) }.padding(.vertical, 10)
-            }
-        }
     }
 }
 

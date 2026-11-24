@@ -19,9 +19,10 @@ public struct OpenAIResponsesProvider: LLMProvider {
         let decoder = OpenAIResponsesDecoder(toolNames: ToolNameCodec.table(for: request.tools))
         return ProviderStreaming.run(transport: transport, decoder: decoder) {
             let body = Self.makeBody(request, model: model)
+            let key = try endpoint.apiKey(for: id)
             return ProviderStreaming.jsonRequest(
                 url: try endpoint.url("/responses"), body: body,
-                headers: ["Authorization": "Bearer \(try endpoint.apiKey(for: id))"])
+                headers: endpoint.extraHeaders(job: request.job, key: key).merging(["Authorization": "Bearer \(key)"]) { _, b in b })
         }
     }
 

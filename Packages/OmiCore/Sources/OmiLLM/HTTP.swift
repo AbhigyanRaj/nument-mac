@@ -102,11 +102,23 @@ public struct ProviderEndpoint: Sendable {
     public let baseURL: URL
     public let secretKey: String
     private let secrets: any SecretStore
+    /// Managed (Nument proxy): every request names its job in `x-nument-job` and also carries the device token
+    /// as a Bearer header (Gemini requests too).
+    public let managed: Bool
 
-    public init(baseURL: URL, secrets: any SecretStore, secretKey: String) {
+    public init(baseURL: URL, secrets: any SecretStore, secretKey: String, managed: Bool = false) {
         self.baseURL = baseURL
         self.secrets = secrets
         self.secretKey = secretKey
+        self.managed = managed
+    }
+
+    /// Extra headers for a request made for `job` (empty unless managed).
+    func extraHeaders(job: Job?, key: String) -> [String: String] {
+        guard managed else { return [:] }
+        var h = ["Authorization": "Bearer \(key)"]
+        if let job { h["x-nument-job"] = job.rawValue }
+        return h
     }
 
     func apiKey(for provider: ProviderID) throws -> String {
