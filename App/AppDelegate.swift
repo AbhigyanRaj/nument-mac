@@ -200,7 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: bridge, timeline: env.recorder,
                                                     micRing: voice.micRing, llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database))
                         let store = settingsStore
-                        mc.mode = { store.snapshot.meetingsMode }
+                        // No meeting notes while Nument access is paused (they use the AI).
+                        mc.mode = { [weak self] in (self?.featuresAllowed ?? true) ? store.snapshot.meetingsMode : .never }
                         mc.ask = { [weak voice] title in
                             await voice?.askYesNo(badge: "Google Meet", question: "Take notes for \(title)?",
                                                   body: "Nument transcribes on this Mac and writes a summary with your action items. Audio is deleted after the call.",
@@ -371,6 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             voice?.cancelAll()
             voice?.stopWakeListening()
+            proactive?.stop()
             panel?.hide()
             capsule.hide()
             showAccessNoticeIfNeeded()
