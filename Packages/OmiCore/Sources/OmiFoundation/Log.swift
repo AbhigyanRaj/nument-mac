@@ -122,6 +122,7 @@ public enum Log {
         let rendered = render(name: name.description, metadata: Array(metadata))
         logger(category).os.log(level: level.osType, "\(rendered, privacy: .public)")
         toFile(level, category, rendered)
+        Telemetry.forwardLogEvent(name.description, Array(metadata))
     }
 
     /// Logs an `OmiError`: the code is public, the developer detail is private (redacted in release logs)
@@ -132,6 +133,7 @@ public enum Log {
             "\(name.description, privacy: .public) code=\(code, privacy: .public) detail=\(error.underlying ?? "-", privacy: .private)"
         )
         toFile(.error, category, "\(name.description) code=\(code)")
+        Telemetry.record("error", ["code": .string(code), "context": .string(name.description), "area": .string(category.rawValue)])
     }
 
     /// Replaces user content with its length, for places that must mention it without revealing it.
@@ -231,7 +233,7 @@ public struct OmiLogger: Sendable {
     }
 }
 
-/// Local file log at `~/Library/Logs/Omi/omi.log` (unified logging drops info lines quickly). Masked lines only.
+/// Local file log at `~/Library/Logs/Nument/omi.log` (unified logging drops info lines quickly). Masked lines only.
 /// Rotates by size: when the file passes `maxBytes` it becomes `omi.log.1` (older copies dropped), so at most
 /// `keep` files of `maxBytes` exist. Files are created with mode 0600.
 public final class FileLogSink: Sendable {

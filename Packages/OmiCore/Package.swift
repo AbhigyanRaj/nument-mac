@@ -12,7 +12,7 @@ func tests(_ name: String, _ deps: [Target.Dependency] = [], exclude: [String] =
 
 let modules = ["OmiFoundation", "OmiSecrets", "OmiStore", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake", "OmiVoiceID", "OmiASR",
                "OmiTTS", "OmiLLM", "OmiPrivacy", "OmiMemory", "OmiResolve", "OmiAX", "OmiTools", "OmiBridge",
-               "OmiMCP", "OmiComputer", "OmiAgent", "OmiUI", "OmiEvalKit"]
+               "OmiMCP", "OmiComputer", "OmiAgent", "OmiUI", "OmiEvalKit", "OmiAccount"]
 
 let package = Package(
     name: "OmiCore",
@@ -59,6 +59,8 @@ let package = Package(
         lib("OmiComputer", ["OmiFoundation", "OmiAX", "OmiLLM", "OmiBridge"]),
         lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMCP", "OmiComputer", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
+        // Nument account: browser sign-in (PKCE), device token, access checks, analytics upload.
+        lib("OmiAccount", ["OmiFoundation", "OmiSecrets"]),
         lib("OmiEvalKit", ["OmiAgent", "OmiLLM", "OmiTools", "OmiResolve", "OmiPrivacy", "OmiBridge", "OmiFoundation",
                            "OmiSecrets", "Yams"]),
         // `omi-eval`: the eval runner (implementation.md Step 30). Real agent + real LLM, dry-run world.
