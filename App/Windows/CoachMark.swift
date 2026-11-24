@@ -3,20 +3,20 @@ import OmiFoundation
 import OmiUI
 import SwiftUI
 
-/// After setup: a dark coach mark hanging under Omi's menu-bar icon ("Tap ⌥ or say Hey Omi"), shown once.
+/// After setup: a dark coach mark hanging under the menu-bar icon ("Tap ⌥ or say Hey Omi"), shown once.
 @MainActor
 enum CoachMark {
     private static let shownKey = "coach.menuBar.shown"
     private static var panel: NSPanel?
 
-    static func showOnce(under button: NSStatusBarButton?) {
+    static func showOnce(under button: NSStatusBarButton?, assistant: String = "Omi") {
         guard !OmiIdentifiers.defaults.bool(forKey: shownKey) else { return }
         OmiIdentifiers.defaults.set(true, forKey: shownKey)
         // Let the setup window fade first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { show(under: button) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { show(under: button, assistant: assistant) }
     }
 
-    static func show(under button: NSStatusBarButton?) {
+    static func show(under button: NSStatusBarButton?, assistant: String = "Omi") {
         dismiss()
         let size = CGSize(width: 260, height: 132)
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
@@ -27,20 +27,28 @@ enum CoachMark {
         p.isOpaque = false
         p.hasShadow = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let host = NSHostingView(rootView: CoachMarkView(dismiss: { dismiss() }))
+        let host = NSHostingView(rootView: CoachMarkView(assistant: assistant, dismiss: { dismiss() }))
         host.frame = NSRect(origin: .zero, size: size)
         p.contentView = host
-        // Under the icon, the arrow pointing at it; kept on screen.
-        var anchor = CGPoint(x: (NSScreen.main?.frame.maxX ?? 1200) - 200, y: (NSScreen.main?.visibleFrame.maxY ?? 800))
+        // Under the icon, the arrow pointing at it; always below the menu bar and on screen.
+        var buttonRect: CGRect?
+        var screen = NSScreen.main
         if let b = button, let w = b.window {
             let r = w.convertToScreen(b.convert(b.bounds, to: nil))
-            anchor = CGPoint(x: r.midX, y: r.minY)
+            if r.width > 0, r.height > 0 {
+                buttonRect = r
+                screen = w.screen ?? NSScreen.screens.first { $0.frame.intersects(r) } ?? screen
+            }
         }
-        let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
-        var x = anchor.x - size.width / 2
-        if let f = screen?.visibleFrame { x = min(max(x, f.minX + 8), f.maxX - size.width - 8) }
-        p.setFrameOrigin(CGPoint(x: x, y: anchor.y - size.height - 4))
-        host.rootView = CoachMarkView(arrowX: anchor.x - x, dismiss: { dismiss() })
+        // The menu bar's real height (taller on notched screens); counted even when it auto-hides.
+        let barHeight = max(NSStatusBar.system.thickness, screen?.safeAreaInsets.top ?? 0, 24)
+        let place = CoachMarkPlacement.place(buttonRect: buttonRect, screen: screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900),
+                              visible: screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875),
+                              menuBarHeight: barHeight, size: size)
+        let anchor = place.anchor
+        let x = place.origin.x
+        p.setFrameOrigin(place.origin)
+        host.rootView = CoachMarkView(arrowX: anchor.x - x, assistant: assistant, dismiss: { dismiss() })
         p.alphaValue = 0
         p.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.3; p.animator().alphaValue = 1 }
@@ -59,6 +67,7 @@ enum CoachMark {
 
 private struct CoachMarkView: View {
     var arrowX: CGFloat = 130
+    var assistant = "Omi"
     let dismiss: () -> Void
     @State private var hover = false
     var body: some View {
@@ -69,7 +78,7 @@ private struct CoachMarkView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .offset(x: min(max(arrowX - 15 - 7, 10), 230 - 24))
             VStack(alignment: .leading, spacing: 0) {
-                Text("Tap \u{2325} or say \u{201C}Hey Omi\u{201D}")
+                Text("Tap \u{2325} or say \u{201C}Hey \(assistant)\u{201D}")
                     .font(Paper.ui(13, .semibold)).foregroundStyle(.white)
                 Text("I live up here.")
                     .font(Paper.ui(11.5)).foregroundStyle(.white.opacity(0.65)).padding(.top, 3)
@@ -95,7 +104,7 @@ private struct CoachMarkView: View {
         .shadow(color: .black.opacity(0.35), radius: 15, y: 10)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tap Option or say Hey Omi. Omi lives in the menu bar.")
+        .accessibilityLabel("Tap Option or say Hey \(assistant). \(assistant) lives in the menu bar.")
     }
 }
 
