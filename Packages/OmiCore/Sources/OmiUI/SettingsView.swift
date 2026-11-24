@@ -4,7 +4,7 @@ import SwiftUI
 /// each page reads/writes through `SettingsBindings` supplied by the app so OmiUI stays dependency-free.
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case general = "General", voice = "Voice", shortcuts = "Shortcuts", proactive = "Proactive"
-    case providers = "Providers", routing = "Routing", privacy = "Privacy"
+    case privacy = "Privacy"
     case google = "Google", connectors = "Connectors", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify"
     case terminal = "Terminal & coding"
     case memory = "Memory", aboutYou = "About you"
@@ -15,7 +15,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     var group: String {
         switch self {
         case .general, .voice, .shortcuts, .proactive: "App"
-        case .providers, .routing, .privacy: "Brain"
+        case .privacy: "App"
         case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
         case .history, .speed: "Activity"
@@ -25,7 +25,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .general: "gearshape"; case .voice: "waveform"; case .shortcuts: "command"; case .proactive: "bell.badge"
-        case .providers: "cpu"; case .routing: "arrow.triangle.branch"; case .privacy: "lock.shield"
+        case .privacy: "lock.shield"
         case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
         case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
@@ -42,8 +42,6 @@ extension SettingsPage {
         case .voice: ("waveform", 0xFF9500, nil)
         case .shortcuts: ("command", 0x636366, nil)
         case .proactive: ("bell.fill", 0xFF2D55, nil)
-        case .providers: ("cpu", 0x0A84FF, nil)
-        case .routing: ("arrow.triangle.branch", 0x30B0C7, nil)
         case .privacy: ("hand.raised.fill", 0xFF3B30, nil)
         case .google: ("envelope.fill", 0x0A84FF, nil)
         case .connectors: ("puzzlepiece.extension.fill", 0x5E5CE6, nil)
@@ -113,6 +111,14 @@ public final class SettingsModel {
     public var page: SettingsPage = .general
     // General
     public var ownerName = ""
+    /// What the assistant is called ("Omi"); the wake word follows it.
+    public var assistantName = "Omi"
+    // Nument account (read-only here; actions go through `onAction`: "account.signOut", "updates.check")
+    public var accountEmail = ""
+    public var accountStatus = ""
+    /// "Today: 40% of your daily allowance, resets 12:00 AM" (empty until the first heartbeat).
+    public var usageLine = ""
+    public var usageFraction: Double?
     public var quietMode = false
     public var speakReplies = true
     public var followUpSeconds = 8.0
@@ -174,7 +180,6 @@ public final class SettingsModel {
     public var echoCancellation = true
     public var voiceLab = true
     // Status rows
-    public var providers: [ConnectionRow] = []
     public var chromeProfiles: [ConnectionRow] = []
     /// Settings → Chrome: every Chrome profile with its connection status and a per-profile Set up.
     public var chrome = ChromeSetupModel()
@@ -219,7 +224,6 @@ public struct SettingsView: View {
         .tint(Paper.accent)
         .animation(.easeOut(duration: 0.15), value: model.page)
         .onChange(of: snapshotKey) { model.onChange(model) }
-        .sheet(isPresented: Binding(get: { model.extras.addingProvider }, set: { model.extras.addingProvider = $0 })) { AddProviderSheet(x: model.extras) }
         .frame(minWidth: 880, minHeight: 600)
     }
 
@@ -277,7 +281,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey
+        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey
     }
 
     private var proactiveKey: String {
@@ -293,14 +297,18 @@ public struct SettingsView: View {
             .labelsHidden().frame(width: 110)
     }
 
+    /// The assistant's name for copy ("Omi" unless renamed).
+    private var assistant: String {
+        let t = model.assistantName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "Omi" : t
+    }
+
     private var subtitle: String {
         switch model.page {
-        case .general: "How Omi behaves day to day."
+        case .general: "How \(assistant) behaves day to day, and your Nument account."
         case .voice: "How you call Omi, and how it sounds."
         case .shortcuts: "Keys for talking, dictating and stopping."
         case .proactive: "Morning brief, nudges and reminders, and when Omi stays quiet."
-        case .providers: "Where bigger tasks go. Simple ones never leave your Mac."
-        case .routing: "Which model handles which job, and your spending limits."
         case .privacy: "What Omi can see, and what leaves this Mac."
         case .google: "Gmail and Calendar accounts."
         case .connectors: "Notion, Linear, Jira, GitHub and any other MCP server."
@@ -313,7 +321,7 @@ public struct SettingsView: View {
         case .history: "Every task, with steps, timings and what was sent."
         case .speed: "How fast Omi is, and what it costs."
         case .skills: "Things Omi can do instantly."
-        case .about: "Omi by Voicely."
+        case .about: "Nument, with \(assistant) as your assistant."
         }
     }
 
@@ -321,7 +329,10 @@ public struct SettingsView: View {
         switch model.page {
         case .general:
             card {
-                row("Your name", "Omi uses it in greetings") { TextField("Name", text: $model.ownerName).textFieldStyle(.roundedBorder).frame(width: 200) }
+                row("Your name", "\(assistant) uses it in greetings") { TextField("Name", text: $model.ownerName).textFieldStyle(.roundedBorder).frame(width: 200) }
+                row("Your assistant's name", "Say \u{201C}Hey \(assistant)\u{201D} to call it. Only \u{201C}Omi\u{201D} uses the trained wake word; other names use speech recognition.") {
+                    TextField("Omi", text: $model.assistantName).textFieldStyle(.roundedBorder).frame(width: 200)
+                }
                 row("Speak replies", "When you talk to Omi, it answers out loud") { Toggle("", isOn: $model.speakReplies).toggleStyle(.switch) }
                 row("Gentle reminders", "Omi mentions things you said you'd do, once, when relevant") {
                     Toggle("", isOn: Binding(get: { !model.quietMode }, set: { model.quietMode = !$0 })).toggleStyle(.switch)
@@ -329,9 +340,25 @@ public struct SettingsView: View {
                 row("Follow-up window", "Keep listening after an answer: \(Int(model.followUpSeconds)) s") { Slider(value: $model.followUpSeconds, in: 0...15, step: 1).frame(width: 200) }
                 row("Open at login", nil) { Toggle("", isOn: $model.launchAtLogin).toggleStyle(.switch) }
             }
+            groupHeader("Nument account")
+            card {
+                row(model.accountEmail.isEmpty ? "Not signed in" : model.accountEmail, model.accountStatus.isEmpty ? nil : model.accountStatus) {
+                    if !model.accountEmail.isEmpty {
+                        Button("Sign out") { model.onAction("account.signOut") }.buttonStyle(SoftButtonStyle())
+                    }
+                }
+                row("Usage", model.usageLine.isEmpty ? "Shows after the first check with Nument." : model.usageLine) {
+                    if let f = model.usageFraction {
+                        ProgressView(value: f).progressViewStyle(.linear).tint(f > 0.85 ? Color(hex: 0xFF9500) : Paper.accent).frame(width: 140)
+                    }
+                }
+                row("Updates", "Nument checks once a day. You choose when to install.") {
+                    Button("Check for Updates…") { model.onAction("updates.check") }.buttonStyle(SoftButtonStyle())
+                }
+            }
         case .voice:
             card {
-                row("“Hey Omi”", "Wake phrase") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
+                row("\u{201C}Hey \(assistant)\u{201D}", "Wake phrase") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
                 row("Listening", "Smart: the mic (orange icon) is on only while you're at the Mac; off when locked, idle 5 min or in a call. The ⌥ key always works.") {
                     Picker("", selection: $model.listeningMode) { ForEach(["Smart", "Always", "Key only"], id: \.self) { Text($0) } }
                         .labelsHidden().frame(width: 130)
@@ -339,7 +366,7 @@ public struct SettingsView: View {
                 row("Echo cancellation", "On speakers, Omi never hears its own voice. Off only if your mic sounds muffled.") {
                     Toggle("", isOn: $model.echoCancellation).toggleStyle(.switch)
                 }
-                row("“Omi”", "Short wake word; may trigger by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
+                row("\u{201C}\(assistant)\u{201D}", "Short wake word; may trigger by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
                 row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }
                 row("Only my voice", "Others can't wake Omi or hear personal things") {
                     HStack(spacing: 10) {
@@ -410,9 +437,6 @@ public struct SettingsView: View {
             }
             Text("Never during calls or dictation. Reminders and watches: say “remind me at 6 to call Maa” or “tell me when Rahul replies”.")
                 .font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
-        case .providers:
-            statusCard(model.providers, empty: "No providers yet. Add the ET gateway or any OpenAI/Gemini-compatible URL.")
-            HStack { Spacer(); Button("Add provider") { model.extras.draft = ProviderDraft(); model.extras.testResult = nil; model.extras.addingProvider = true }.buttonStyle(InkButtonStyle()) }
         case .privacy:
             card {
                 row("Meeting notes", "Google Meet calls in Chrome. Audio is deleted after the call.") {
@@ -435,7 +459,7 @@ public struct SettingsView: View {
                     }
                 }
             }
-            Text("Stays on this Mac: your voice, memory, timeline, clipboard and voice print. Sent to your AI provider: the text of a request, with names masked.")
+            Text("Stays on this Mac: your voice, dictated text, memory, timeline, clipboard and voice print. Sent to Nument's AI service: the text of a request, with names masked. Tester analytics: your requests and \(assistant)'s replies with sensitive data masked.")
                 .font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
             statusCard(model.permissions, empty: "")
         case .chrome:
@@ -446,7 +470,6 @@ public struct SettingsView: View {
         case .memory: MemoryPage(x: model.extras)
         case .history: HistoryPage(x: model.extras)
         case .speed: SpeedPage(x: model.extras)
-        case .routing: RoutingPage(x: model.extras)
         case .google:
             GooglePage(x: model.extras)
         case .connectors:

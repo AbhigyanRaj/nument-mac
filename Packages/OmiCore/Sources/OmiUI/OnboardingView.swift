@@ -5,8 +5,9 @@ import SwiftUI
 /// injected by the app; this file only draws.
 @MainActor @Observable
 public final class OnboardingModel {
-    public enum Step: Int, CaseIterable, Sendable { case welcome, name, language, permissions, teach, keys, chrome, done }
-    public var step: Step = .welcome {
+    /// Sign-in first (invite-only tester build), then the analytics consent, then the personal steps.
+    public enum Step: Int, CaseIterable, Sendable { case signIn, consent, name, language, permissions, teach, keys, chrome, done }
+    public var step: Step = .signIn {
         didSet {
             guard step != oldValue else { return }
             forward = step.rawValue > oldValue.rawValue
@@ -25,6 +26,26 @@ public final class OnboardingModel {
     public var requestScreen: () -> Void = {}
     public var triedIt = false
     public var name = ""
+    /// The assistant's name (prefilled "Omi"); the wake word follows it.
+    public var assistantName = "Omi"
+
+    // Sign in to Nument (browser, like Claude Code)
+    public enum SignInPhase: Equatable, Sendable {
+        case idle
+        /// The browser is open; waiting for the nument://auth callback.
+        case waiting
+        case signedIn(email: String)
+        case failed(String)
+    }
+    public var signIn: SignInPhase = .idle
+    public var startSignIn: () -> Void = {}
+    public var cancelSignIn: () -> Void = {}
+    public var isSignedIn: Bool { if case .signedIn = signIn { return true } else { return false } }
+    /// The tester agreed to share usage analytics (required for the tester build).
+    public var consentAgreed = false
+    public var onConsent: () -> Void = {}
+    /// "Quit" from the consent step (the build can't be used without agreeing).
+    public var quit: () -> Void = {}
     /// "Send error reports" (off unless the owner ticks it on the last step).
     public var sendErrorReports = false
 
@@ -47,7 +68,10 @@ public final class OnboardingModel {
     public var previewing: String?
 
     // Voice ID (3 short phrases; also tunes the wake word to your voice)
-    public static let enrollPhrases = ["Hey Omi, what's on my calendar today?", "Omi, play some music.", "Hey Omi, remind me to call Mom at six."]
+    public var enrollPhrases: [String] {
+        let a = assistant
+        return ["Hey \(a), what's on my calendar today?", "\(a), play some music.", "Hey \(a), remind me to call Mom at six."]
+    }
     public var enrollAvailable = false
     public var enrolled: [Bool] = [false, false, false]
     public var recordingIndex: Int?
@@ -93,34 +117,44 @@ public final class OnboardingModel {
 
     public var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// The assistant's name for copy ("Omi" when left empty).
+    public var assistant: String {
+        let t = assistantName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "Omi" : t
+    }
+
     public func next() { if let n = Step(rawValue: step.rawValue + 1) { step = n } }
     public func back() { if let p = Step(rawValue: step.rawValue - 1) { step = p } }
-    /// Esc: back one step, or close the window on the first.
-    public func escape() { step == .welcome ? close() : back() }
+    /// Esc: back one step, or close the window on the first. Never back past sign-in or consent once done.
+    public func escape() {
+        if step == .signIn || (step == .name && consentAgreed) { close() } else { back() }
+    }
 
-    /// Six numbered steps between Welcome and Done: progress segments filled, and the eyebrow.
-    public var progress: Int { max(1, min(step.rawValue, 6)) }
+    /// Seven numbered steps between Sign in and Done: progress segments filled, and the eyebrow.
+    public static let numberedSteps = 7
+    public var progress: Int { max(1, min(step.rawValue, Self.numberedSteps)) }
     public var eyebrow: String {
         switch step {
-        case .welcome: "Welcome"
+        case .signIn: "Welcome to Nument"
         case .done: "All set"
-        default: "Step \(step.rawValue) of 6"
+        default: "Step \(step.rawValue) of \(Self.numberedSteps)"
         }
     }
 
-    /// What Omi says on each step (short, warm, no dashes; at most 15 words).
+    /// What the assistant says on each step (short, warm, no dashes; at most 15 words).
     public func line(for step: Step) -> String {
         switch step {
-        case .welcome: "Hi, I'm Omi. Let's get you set up. It takes about a minute."
-        case .name: "First things first. What should I call you?"
+        case .signIn: "Hi, I'm \(assistant). First, sign in to Nument in your browser."
+        case .consent: "A quick note on what testers share. Please give it a read."
+        case .name: "What should I call you? You can rename me too."
         case .language: firstName.isEmpty ? "Pick a voice you like for me. Tap play to hear it."
             : "Nice to meet you, \(firstName). Pick a voice you like for me."
         case .permissions: "macOS will ask a few questions. Allow each one, and I'll take it from there."
         case .teach: "Read these three lines aloud, so only your voice can wake me."
         case .keys: "Now try your keys. Tap option, then control."
         case .chrome: "Want me in Chrome too? It's optional. You can skip it."
-        case .done: firstName.isEmpty ? "You're all set. Tap option, or just say Hey Omi."
-            : "You're all set, \(firstName). Tap option, or just say Hey Omi."
+        case .done: firstName.isEmpty ? "You're all set. Tap option, or just say Hey \(assistant)."
+            : "You're all set, \(firstName). Tap option, or just say Hey \(assistant)."
         }
     }
 }
@@ -177,7 +211,7 @@ public struct OnboardingView: View {
         VStack {
             Spacer()
             HStack {
-                if model.step != .welcome {
+                if model.step != .signIn, model.step != .consent, !(model.step == .name && model.consentAgreed) {
                     let from = model.step
                     Button { if model.step == from { model.back() } } label: {
                         HStack(spacing: 3) {
@@ -207,6 +241,7 @@ private struct StepColumn: View {
     @Bindable var model: OnboardingModel
     let passive: Bool
     @FocusState private var nameFocused: Bool
+    @FocusState private var assistantFocused: Bool
     @State private var help = false
 
     var body: some View {
@@ -239,43 +274,47 @@ private struct StepColumn: View {
         .animation(.easeOut(duration: 0.2), value: help)
     }
 
-    private var controlsGap: CGFloat { model.step == .welcome ? 22 : 18 }
+    private var controlsGap: CGFloat { model.step == .signIn ? 22 : 18 }
 
     // MARK: copy
 
     private var title: String {
+        let a = model.assistant
         switch model.step {
-        case .welcome: "Talk to your Mac.\nIt talks back."
-        case .name: "What should I call you?"
-        case .language: "Pick Omi\u{2019}s voice"
-        case .permissions: "Let Omi hear and help"
-        case .teach: "Teach Omi your voice"
-        case .keys: "Try your two keys"
-        case .chrome: "Omi in Chrome"
-        case .done: "Say \u{201C}Hey Omi\u{201D}\nwhenever you need me."
+        case .signIn: return "Sign in to Nument"
+        case .consent: return "Help us test Nument"
+        case .name: return "What should I call you?"
+        case .language: return "Pick \(a)\u{2019}s voice"
+        case .permissions: return "Let \(a) hear and help"
+        case .teach: return "Teach \(a) your voice"
+        case .keys: return "Try your two keys"
+        case .chrome: return "\(a) in Chrome"
+        case .done: return "Say \u{201C}Hey \(a)\u{201D}\nwhenever you need me."
         }
     }
 
     @ViewBuilder private var bodyText: some View {
+        let a = model.assistant
         switch model.step {
-        case .welcome: Text("Omi listens when you call it, does the task, and remembers what matters. About a minute to set up.")
-        case .name: Text("Omi uses it when it talks to you. You can change it later.")
+        case .signIn: Text("Nument is invite-only while we test. Signing in takes a minute in your browser.")
+        case .consent: Text("This is a tester build. Using it means sharing usage analytics with the Nument team.")
+        case .name: Text("\(a) uses your name when it talks to you, and answers to its own. You can change both later.")
         case .language: Text("You can change it anytime. Hindi replies use their own voice.")
-        case .permissions: Text("macOS asks once for each. Everything stays on this Mac.")
-        case .teach: Text("Read each line aloud once, so only your voice can wake Omi.")
+        case .permissions: Text("macOS asks once for each. Your voice and dictation stay on this Mac.")
+        case .teach: Text("Read each line aloud once, so only your voice can wake \(a).")
         case .keys:
             Text("Tap ") + Text("\u{2325} Option").foregroundStyle(Paper.ink).font(Paper.ui(13, .medium))
                 + Text(" to talk and ") + Text("\u{2303} Control").foregroundStyle(Paper.ink).font(Paper.ui(13, .medium))
-                + Text(" to dictate. They light up when Omi feels them.")
-        case .chrome: Text("Optional. Omi can read pages, switch tabs and play videos for you.")
+                + Text(" to dictate. They light up when \(a) feels them.")
+        case .chrome: Text("Optional. \(a) can read pages, switch tabs and play videos for you.")
         case .done: Text("I\u{2019}ll sit in your menu bar. Right-click it for settings.")
         }
     }
 
     private var helpText: String? {
         switch model.step {
-        case .permissions: "Already on? In System Settings, turn Omi off and on again, then come back here."
-        case .keys: "Omi needs Input Monitoring to feel the keys. Turn it on for Omi, then try again."
+        case .permissions: "Already on? In System Settings, turn Nument off and on again, then come back here."
+        case .keys: "Nument needs Input Monitoring to feel the keys. Turn it on for Nument, then try again."
         default: nil
         }
     }
@@ -298,7 +337,8 @@ private struct StepColumn: View {
 
     @ViewBuilder private var controls: some View {
         switch model.step {
-        case .welcome: welcomeControls
+        case .signIn: SignInControls(model: model)
+        case .consent: ConsentControls(model: model)
         case .name: nameControls
         case .language: LanguageControls(model: model)
         case .permissions: permissionControls
@@ -309,33 +349,32 @@ private struct StepColumn: View {
         }
     }
 
-    private var welcomeControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            feature("option", "Tap Option to talk")
-            feature("control", "Tap Control to dictate")
-            feature("waveform", "Say \u{201C}Hey Omi\u{201D} anytime")
-        }
-    }
-
-    private func feature(_ symbol: String, _ text: String) -> some View {
-        HStack(spacing: 10) {
-            KeyGlyphSmall(symbol)
-            Text(text).font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
-        }
-    }
-
     private var nameControls: some View {
-        TextField("", text: $model.name, prompt: Text("Your first name").foregroundStyle(Paper.ink4))
-            .textFieldStyle(.plain)
-            .focused($nameFocused)
-            .onSubmit { if model.hasName, model.step == .name { model.next() } }
-            .modifier(PaperFieldFrame(focused: nameFocused))
-            .frame(width: 260)
-            .accessibilityLabel("Your first name")
-            .onAppear {
-                guard !passive else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { nameFocused = true }
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("", text: $model.name, prompt: Text("Your first name").foregroundStyle(Paper.ink4))
+                .textFieldStyle(.plain)
+                .focused($nameFocused)
+                .onSubmit { if model.hasName, model.step == .name { model.next() } }
+                .modifier(PaperFieldFrame(focused: nameFocused))
+                .frame(width: 260)
+                .accessibilityLabel("Your first name")
+                .onAppear {
+                    guard !passive else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { nameFocused = true }
+                }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Your assistant\u{2019}s name").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+                TextField("", text: $model.assistantName, prompt: Text("Omi").foregroundStyle(Paper.ink4))
+                    .textFieldStyle(.plain)
+                    .focused($assistantFocused)
+                    .onSubmit { if model.hasName, model.step == .name { model.next() } }
+                    .modifier(PaperFieldFrame(focused: assistantFocused))
+                    .frame(width: 260)
+                    .accessibilityLabel("Your assistant's name")
+                Text(PaperWake.hint(model.assistantName)).font(Paper.ui(11)).foregroundStyle(Paper.ink4)
+                    .frame(maxWidth: 300, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
+        }
     }
 
     private var permissionControls: some View {
@@ -370,7 +409,14 @@ private struct StepColumn: View {
 
     @ViewBuilder private var primary: some View {
         switch model.step {
-        case .welcome: pill("Get started") { model.next() }
+        case .signIn:
+            switch model.signIn {
+            case .idle: pill("Continue with email") { model.startSignIn() }
+            case .waiting: pill("Retry") { model.startSignIn() }
+            case .failed: pill("Try again") { model.startSignIn() }
+            case .signedIn: pill("Continue") { model.next() }
+            }
+        case .consent: pill("Agree and continue") { model.consentAgreed = true; model.onConsent(); model.next() }
         case .name: pill("Continue", enabled: model.hasName) { model.next() }
         case .permissions: pill("Continue", enabled: model.requiredPermissionsGranted) { model.next() }
         case .keys: pill(model.optionFelt || model.controlFelt ? "Works" : "Continue") { model.next() }
@@ -381,6 +427,8 @@ private struct StepColumn: View {
 
     @ViewBuilder private var secondary: some View {
         switch model.step {
+        case .signIn where model.signIn == .waiting: quiet("Cancel") { model.cancelSignIn() }
+        case .consent: quiet("Quit Nument") { model.quit() }
         case .name where !model.hasName: quiet("Skip") { model.next() }
         case .teach where !model.enrolled.allSatisfy({ $0 }): quiet("Skip for now") { model.next() }
         case .permissions where !model.requiredPermissionsGranted: quiet("Not working?") { help.toggle() }
@@ -404,6 +452,88 @@ private struct StepColumn: View {
 }
 
 // MARK: - Step controls
+
+/// Wake word copy for a chosen assistant name.
+enum PaperWake {
+    static func hint(_ name: String) -> String {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = t.isEmpty ? "Omi" : t
+        return t.isEmpty || t.lowercased() == "omi"
+            ? "Wake word: \u{201C}Hey Omi\u{201D}. Tuned for Omi, so it hears you best."
+            : "Wake word: \u{201C}Hey \(n)\u{201D}. Works through speech recognition; \u{201C}Omi\u{201D} is the most reliable."
+    }
+}
+
+private struct SignInControls: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch model.signIn {
+            case .idle:
+                feature("envelope", "Use the email your invite went to")
+                feature("globe", "Your browser opens nument.in to sign in")
+                feature("lock", "Then come right back here")
+            case .waiting:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for you to sign in in your browser\u{2026}").font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
+                }
+                .transition(.opacity)
+            case .signedIn(let email):
+                HStack(spacing: 8) {
+                    PaperCheck()
+                    Text(email.isEmpty ? "Signed in" : "Signed in as \(email)").font(Paper.ui(12.5, .medium)).foregroundStyle(Paper.ink)
+                }
+                .transition(.opacity)
+            case .failed(let message):
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle").font(.system(size: 11)).foregroundStyle(Color(hex: 0xFF3B30))
+                    Text(message).font(Paper.ui(12)).foregroundStyle(Paper.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: 340, alignment: .leading)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.signIn)
+    }
+
+    private func feature(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            KeyGlyphSmall(symbol)
+            Text(text).font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
+        }
+    }
+}
+
+private struct ConsentControls: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        let a = model.assistant
+        VStack(spacing: 0) {
+            line("chart.bar.fill", Color(hex: 0x0A84FF), "Shared", "What you ask \(a), \(a)\u{2019}s replies, tools used, timings and errors")
+            rule
+            line("eye.slash.fill", Color(hex: 0x5E5CE6), "Masked first", "Passwords, OTPs, card numbers, emails and phone numbers")
+            rule
+            line("mic.slash.fill", Color(hex: 0xFF3B30), "Never sent", "Dictated text and audio stay on this Mac")
+        }
+        .frame(width: 380)
+    }
+
+    private var rule: some View { Rectangle().fill(Paper.hairline).frame(height: 1) }
+
+    private func line(_ symbol: String, _ color: Color, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 10) {
+            IconSquare(symbol, color)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(Paper.ui(13, .medium)).foregroundStyle(Paper.ink)
+                Text(detail).font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 7)
+        .accessibilityElement(children: .combine)
+    }
+}
 
 private struct LanguageControls: View {
     @Bindable var model: OnboardingModel
@@ -606,7 +736,7 @@ private struct TeachRow: View {
             }
             .frame(width: 18)
             .animation(.spring(response: 0.35, dampingFraction: 0.62), value: done)
-            Text("\u{201C}\(OnboardingModel.enrollPhrases[index])\u{201D}")
+            Text("\u{201C}\(model.enrollPhrases[index])\u{201D}")
                 .font(Paper.ui(12.5))
                 .foregroundStyle(done || current ? Paper.ink : Paper.ink4)
                 .lineLimit(1).minimumScaleFactor(0.85)

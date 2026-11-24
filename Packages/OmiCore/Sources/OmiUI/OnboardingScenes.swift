@@ -9,7 +9,7 @@ import SwiftUI
 /// Six 22×3 pt segments, top centre. Filled segments are ink; a newly filled one draws in from the left.
 struct SetupProgress: View {
     let filled: Int
-    var count = 6
+    var count = OnboardingModel.numberedSteps
     var body: some View {
         HStack(spacing: 6) {
             ForEach(0..<count, id: \.self) { i in
@@ -114,18 +114,18 @@ struct Hero: View {
     /// Steps that share a scene (pill in a window) keep it, so only the words change.
     private var sceneKey: String {
         switch model.step {
-        case .welcome, .name, .language, .done: "window"
+        case .signIn, .consent, .name, .language, .done: "window"
         default: "\(model.step.rawValue)"
         }
     }
 
     @ViewBuilder private var scene: some View {
         switch model.step {
-        case .welcome, .name, .language, .done: WindowScene(model: model)
+        case .signIn, .consent, .name, .language, .done: WindowScene(model: model)
         case .permissions: PermissionScene(model: model)
         case .teach: TeachScene(model: model)
         case .keys: KeysScene(option: model.optionDown, control: model.controlDown,
-                              optionFelt: model.optionFelt, controlFelt: model.controlFelt)
+                              optionFelt: model.optionFelt, controlFelt: model.controlFelt, assistant: model.assistant)
         case .chrome: ChromeScene(chrome: model.chrome)
         }
     }
@@ -227,7 +227,7 @@ private struct WindowScene: View {
         let talking = model.guideSpeaking || model.previewing != nil
         SpeechLevel(active: talking) { level in
             MiniWindow {
-                MiniPill(text: line, level: level, live: talking, icon: model.step == .welcome || model.step == .done)
+                MiniPill(text: line, level: level, live: talking, icon: model.step == .signIn || model.step == .done)
                     .padding(.top, 26).padding(.trailing, 10)
             }
         }
@@ -235,13 +235,14 @@ private struct WindowScene: View {
 
     private var line: String {
         switch model.step {
-        case .name: return model.firstName.isEmpty ? "Hi there." : "Hi, \(model.firstName)."
+        case .name: return model.firstName.isEmpty ? "Hi there, I\u{2019}m \(model.assistant)." : "Hi \(model.firstName), I\u{2019}m \(model.assistant)."
         case .language:
             if let p = model.previewing, model.hindiVoices.contains(where: { $0.id == p }) { return "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}" }
-            let v = model.voices.first { $0.id == model.chosenVoice }?.name ?? "Omi"
+            let v = model.voices.first { $0.id == model.chosenVoice }?.name ?? model.assistant
             return "Hi, I\u{2019}m \(v)."
         case .done: return model.firstName.isEmpty ? "Ready when you are." : "Ready when you are, \(model.firstName)."
-        default: return "Hey, I\u{2019}m Omi."
+        case .consent: return "Thanks for testing."
+        default: return "Hey, I\u{2019}m \(model.assistant)."
         }
     }
 }
@@ -285,8 +286,8 @@ private struct MiniPane: View {
                 row(icon: AnyView(IconSquare("app.dashed", Color(hex: 0xC7C7CC), size: 16)), name: "Other app", on: false, faded: true)
                     .padding(.top, 10)
                 Rectangle().fill(Paper.hairline).frame(height: 1)
-                row(icon: AnyView(Image(nsImage: omiIcon).resizable().interpolation(.high).frame(width: 16, height: 16)), name: "Omi", on: on, faded: false)
-                Text(granted ? "Everything Omi needs is on." : "Turn on Omi, then come back.")
+                row(icon: AnyView(Image(nsImage: omiIcon).resizable().interpolation(.high).frame(width: 16, height: 16)), name: "Nument", on: on, faded: false)
+                Text(granted ? "Everything Nument needs is on." : "Turn on Nument, then come back.")
                     .font(Paper.ui(10.5)).foregroundStyle(Paper.ink3).padding(.top, 8)
             }
             .padding(12)
@@ -320,7 +321,7 @@ private struct MicPrompt: View {
             let pulse = reduceMotion ? 0.5 : 0.5 + 0.5 * sin(ctx.date.timeIntervalSinceReferenceDate * 2.4)
             VStack(spacing: 7) {
                 Image(nsImage: omiIcon).resizable().interpolation(.high).frame(width: 34, height: 34)
-                Text("\u{201C}Omi\u{201D} would like to access the microphone.")
+                Text("\u{201C}Nument\u{201D} would like to access the microphone.")
                     .font(Paper.ui(11, .semibold)).foregroundStyle(Paper.ink)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Text("So Omi can hear you when you call it.")
@@ -357,7 +358,7 @@ private struct TeachScene: View {
                         Capsule().fill(model.enrolled[k] ? Paper.ink : Paper.hairline).frame(width: k == i ? 18 : 7, height: 4)
                     }
                 }
-                Text(i.map { "\u{201C}\(OnboardingModel.enrollPhrases[$0])\u{201D}" } ?? "Omi knows your voice now.")
+                Text(i.map { "\u{201C}\(model.enrollPhrases[$0])\u{201D}" } ?? "\(model.assistant) knows your voice now.")
                     .font(Paper.title(18)).tracking(-0.3).foregroundStyle(Paper.ink)
                     .lineSpacing(1).fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
@@ -376,6 +377,7 @@ private struct TeachScene: View {
 /// Two keycaps that sink and ring indigo while held, and a quiet status line.
 private struct KeysScene: View {
     let option: Bool, control: Bool, optionFelt: Bool, controlFelt: Bool
+    var assistant = "Omi"
     var body: some View {
         VStack(spacing: 18) {
             HStack(spacing: 12) {
@@ -390,7 +392,7 @@ private struct KeysScene: View {
         }
     }
     private var status: String {
-        if option { return "Talking to Omi" }
+        if option { return "Talking to \(assistant)" }
         if control { return "Dictating" }
         if optionFelt && controlFelt { return "Both keys work" }
         if optionFelt { return "Option works. Now Control." }

@@ -3,18 +3,33 @@ import Testing
 
 @MainActor
 struct OnboardingModelTests {
-    @Test func sixNumberedStepsBetweenWelcomeAndDone() {
+    @Test func sevenNumberedStepsBetweenSignInAndDone() {
         let m = OnboardingModel()
-        #expect(m.eyebrow == "Welcome")
-        #expect(m.progress == 1)   // Welcome shows the first segment, like the approved design
+        #expect(m.step == .signIn)
+        #expect(m.eyebrow == "Welcome to Nument")
+        #expect(m.progress == 1)
+        m.step = .consent
+        #expect(m.eyebrow == "Step 1 of 7")
         m.step = .permissions
-        #expect(m.eyebrow == "Step 3 of 6")
-        #expect(m.progress == 3)
+        #expect(m.eyebrow == "Step 4 of 7")
+        #expect(m.progress == 4)
         m.step = .chrome
-        #expect(m.eyebrow == "Step 6 of 6")
+        #expect(m.eyebrow == "Step 7 of 7")
         m.step = .done
         #expect(m.eyebrow == "All set")
-        #expect(m.progress == 6)
+        #expect(m.progress == 7)
+    }
+
+    @Test func assistantNameFlowsIntoCopy() {
+        let m = OnboardingModel()
+        #expect(m.assistant == "Omi")
+        #expect(m.enrollPhrases[0].hasPrefix("Hey Omi"))
+        m.assistantName = "  Jarvis "
+        #expect(m.assistant == "Jarvis")
+        #expect(m.enrollPhrases[1] == "Jarvis, play some music.")
+        #expect(m.line(for: .done).contains("Hey Jarvis"))
+        m.assistantName = ""
+        #expect(m.assistant == "Omi")
     }
 
     @Test func escapeGoesBackAndClosesOnTheFirstStep() {
@@ -26,11 +41,20 @@ struct OnboardingModelTests {
         #expect(m.step == .name)
         #expect(!m.forward)
         m.escape()
-        #expect(m.step == .welcome)
+        #expect(m.step == .consent)
         #expect(!closed)
         m.escape()
+        #expect(m.step == .signIn)
+        m.escape()
         #expect(closed)
-        #expect(m.step == .welcome)
+        #expect(m.step == .signIn)
+        // After agreeing, Esc on the name step closes instead of going back to consent.
+        closed = false
+        m.consentAgreed = true
+        m.step = .name
+        m.escape()
+        #expect(closed)
+        #expect(m.step == .name)
     }
 
     @Test func stepChangesReportDirection() {
@@ -41,14 +65,15 @@ struct OnboardingModelTests {
         #expect(m.forward)
         m.back()
         #expect(!m.forward)
-        #expect(seen == [.name, .welcome])
+        #expect(seen == [.consent, .signIn])
     }
 
     /// Omi's spoken lines stay short and friendly: at most 15 words, no dashes.
     @Test func narrationLinesAreShort() {
         let m = OnboardingModel()
-        for name in ["", "Abhigyan"] {
+        for (name, assistant) in [("", "Omi"), ("Abhigyan", "Jarvis")] {
             m.name = name
+            m.assistantName = assistant
             for step in OnboardingModel.Step.allCases {
                 let line = m.line(for: step)
                 #expect(line.split(separator: " ").count <= 15, "\(step): \(line)")
