@@ -98,7 +98,7 @@ public struct TimelineStore: Sendable {
 /// Decides whether something may be recorded at all (Step 24.1 exclusions + secrets).
 public struct TimelinePolicy: Sendable {
     public var excludedApps: Set<String> = ["com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
-                                            "com.apple.keychainaccess", "com.voicely.omi"]
+                                            "com.apple.keychainaccess", "com.voicely.omi", "com.nument.app"]
     public var excludedDomains: [String] = ["bank", "netbanking", "paytm", "phonepe", "razorpay.com/pay", "upi", "health",
                                             "accounts.google.com", "login", "signin", "password"]
     public init() {}

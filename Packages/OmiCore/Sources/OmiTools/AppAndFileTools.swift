@@ -64,7 +64,7 @@ public enum AppTools {
 
     /// Moves/resizes the focused window of an app via Accessibility.
     public static func arrange(bundleID: String?, layout: Layout) -> ToolResult {
-        guard AXIsProcessTrusted() else { return .fail("Turn on Accessibility for Omi to arrange windows.") }
+        guard AXIsProcessTrusted() else { return .fail("Turn on Accessibility for Nument to arrange windows.") }
         let app = bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
             ?? NSWorkspace.shared.frontmostApplication
         guard let app else { return .fail("No app to arrange.") }

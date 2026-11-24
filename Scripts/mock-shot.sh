@@ -2,7 +2,7 @@
 # Window-only mock screenshot of a demo state (never full screen).
 # Usage: Scripts/mock-shot.sh <name> [wait-seconds] KEY=VAL ...
 #   e.g. Scripts/mock-shot.sh panel-confirm 6 OMI_DEMO_STATE=confirm OMI_DEMO_APPEARANCE=dark
-# Launches build/debug/Omi.app with the env, captures its largest on-screen window to build/mocks/<name>.png,
+# Launches build/debug/Nument.app with the env, captures its largest on-screen window to build/mocks/<name>.png,
 # then kills only the instance it started.
 set -u
 ROOT=${0:A:h:h}
@@ -12,7 +12,7 @@ OUT="build/mocks/$NAME.png"
 mkdir -p build/mocks
 WINID=build/winid
 [ -x "$WINID" ] && [ "$WINID" -nt Scripts/winid.swift ] || swiftc -O Scripts/winid.swift -o "$WINID"
-env OMI_DEV_SECRETS=1 OMI_ALLOW_SECOND=1 OMI_TTS_MUTE=1 "$@" build/debug/Omi.app/Contents/MacOS/Omi >/dev/null 2>&1 &
+env OMI_DEV_SECRETS=1 OMI_ALLOW_SECOND=1 OMI_TTS_MUTE=1 "$@" build/debug/Nument.app/Contents/MacOS/Nument >/dev/null 2>&1 &
 PID=$!
 perl -e "select(undef,undef,undef,$WAIT)"
 ok=0

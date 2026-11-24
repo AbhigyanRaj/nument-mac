@@ -35,6 +35,6 @@ import Testing
 
     @Test func keychainStoreDefaults() {
         // Construction only; no Keychain calls.
-        #expect(KeychainStore().service == "com.voicely.omi")
+        #expect(KeychainStore().service == "com.nument.app")
     }
 }

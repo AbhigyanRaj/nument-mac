@@ -5,51 +5,63 @@
 	<key>ATSApplicationFontsPath</key>
 	<string>Fonts</string>
 	<key>CFBundleDisplayName</key>
-	<string>Omi</string>
+	<string>Nument</string>
 	<key>CFBundleExecutable</key>
-	<string>Omi</string>
+	<string>Nument</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.voicely.omi</string>
+	<string>com.nument.app</string>
 	<key>CFBundleName</key>
-	<string>Omi</string>
+	<string>Nument</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.5</string>
+	<string>1.0.0</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.voicely.omi</string>
+			<string>com.nument.app.auth</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>omi</string>
+				<string>nument</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Omi controls apps like WhatsApp, Spotify, Terminal and Notes when you ask it to.</string>
+	<string>Nument controls apps like WhatsApp, Spotify, Terminal and Notes when you ask it to.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Omi records meeting audio for notes, only when you turn meeting notes on.</string>
+	<string>Nument records meeting audio for notes, only when you turn meeting notes on.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Omi reads and creates events when you ask about your schedule.</string>
+	<string>Nument reads and creates events when you ask about your schedule.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Omi uses your contacts to understand who you mean, like "call maa".</string>
+	<string>Nument uses your contacts to understand who you mean, like "call maa".</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Omi listens when you call it, to understand what you say. Audio is processed on this Mac and never saved.</string>
+	<string>Nument listens when you call it, to understand what you say. Audio is processed on this Mac and never saved.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Omi creates reminders when you ask it to.</string>
+	<string>Nument creates reminders when you ask it to.</string>
+	<key>SUFeedURL</key>
+	<string>https://api.nument.in/v1/updates/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>TeFuK6VcxBFOVN4U5YXqeCeSXB4Dh5riyk//a9xGatg=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Omi shows your words live while you speak, using on-device speech recognition.</string>
+	<string>Nument shows your words live while you speak, using on-device speech recognition.</string>
 </dict>
 </plist>

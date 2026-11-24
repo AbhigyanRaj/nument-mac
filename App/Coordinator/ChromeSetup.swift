@@ -4,11 +4,12 @@ import OmiFoundation
 import OmiTools
 import OmiUI
 
-/// Chrome integration setup: native-messaging host manifest pointing at this copy of Omi, and a stable
+/// Chrome integration setup: native-messaging host manifest pointing at this copy of Nument, and a stable
 /// unpacked-extension folder the owner loads once per profile.
 @MainActor
 enum ChromeSetup {
-    static let hostName = "com.voicely.omi"
+    /// Chrome native-messaging host name (must match `HOST` in Extension/chrome/src/sw.ts).
+    static let hostName = OmiIdentifiers.nativeHostName
     static let extensionID = "eeedjljipeiplpcpaonfgfagcpklbcod"
 
     static var extensionFolder: URL { AppPaths.standard.root.appendingPathComponent("ChromeExtension", isDirectory: true) }
@@ -20,7 +21,7 @@ enum ChromeSetup {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Google/Chrome/NativeMessagingHosts", isDirectory: true)
         let manifest: [String: Any] = [
-            "name": hostName, "description": "Omi bridge", "path": helper, "type": "stdio",
+            "name": hostName, "description": "Nument bridge", "path": helper, "type": "stdio",
             "allowed_origins": ["chrome-extension://\(extensionID)/"],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) else { return }

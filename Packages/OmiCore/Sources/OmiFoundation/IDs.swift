@@ -2,11 +2,13 @@ import Foundation
 
 /// Identifiers and identifiers-adjacent helpers (Part D.8).
 public enum OmiIdentifiers {
-    public static let bundleID = "com.voicely.omi"
-    public static let logSubsystem = "com.voicely.omi"
-    public static let keychainService = "com.voicely.omi"
-    public static let defaultsSuite = "com.voicely.omi"
-    public static let nativeHostName = "com.voicely.omi"
+    public static let bundleID = "com.nument.app"
+    public static let logSubsystem = "com.nument.app"
+    public static let keychainService = "com.nument.app"
+    public static let defaultsSuite = "com.nument.app"
+    public static let nativeHostName = "com.nument.app"
+    /// The product name (menus, windows, setup). The assistant inside it has its own name (`assistantName`, "Omi").
+    public static let productName = "Nument"
 }
 
 /// Time-ordered unique IDs (UUID version 7, lowercase) for `TEXT PRIMARY KEY` columns.
@@ -72,14 +74,14 @@ public struct AppPaths: Sendable, Equatable {
         self.logs = logs
     }
 
-    /// `~/Library/Application Support/Omi` and `~/Library/Logs/Omi`.
+    /// `~/Library/Application Support/Nument` and `~/Library/Logs/Nument`.
     public static var standard: AppPaths {
         let fm = FileManager.default
         let library = fm.urls(for: .libraryDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
         return AppPaths(
-            root: library.appendingPathComponent("Application Support/Omi", isDirectory: true),
-            logs: library.appendingPathComponent("Logs/Omi", isDirectory: true))
+            root: library.appendingPathComponent("Application Support/Nument", isDirectory: true),
+            logs: library.appendingPathComponent("Logs/Nument", isDirectory: true))
     }
 
     public var database: URL { root.appendingPathComponent("omi.sqlite") }
@@ -92,7 +94,7 @@ public struct AppPaths: Sendable, Equatable {
 }
 
 public extension OmiIdentifiers {
-    /// Omi's defaults. Inside Omi.app the standard domain *is* `com.voicely.omi` (a suite with the app's own
+    /// The app's defaults. Inside Nument.app the standard domain *is* `com.nument.app` (a suite with the app's own
     /// bundle ID doesn't work); in tools/tests we use the named suite.
     static var defaults: UserDefaults {
         Bundle.main.bundleIdentifier == defaultsSuite ? .standard : (UserDefaults(suiteName: defaultsSuite) ?? .standard)

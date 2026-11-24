@@ -3,7 +3,7 @@
 import { PROTOCOL_VERSION, type Envelope, type ErrorCode } from "./shared/protocol";
 import { meetWatcher } from "./content/meet";
 
-const HOST = "com.voicely.omi";
+const HOST = "com.nument.app";
 const EXT_VERSION = chrome.runtime.getManifest().version;
 let port: chrome.runtime.Port | null = null;
 let backoffMs = 1000;

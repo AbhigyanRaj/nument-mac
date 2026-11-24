@@ -142,7 +142,7 @@ func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
         #expect(LogCategory.allCases.map(\.rawValue) == [
             "app", "audio", "wake", "asr", "tts", "llm", "agent", "tools", "memory", "bridge", "store", "ui", "perf",
         ])
-        #expect(Log.subsystem == "com.voicely.omi")
+        #expect(Log.subsystem == "com.nument.app")
     }
 
     @Test func renderAndRedact() {

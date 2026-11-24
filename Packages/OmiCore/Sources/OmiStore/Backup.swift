@@ -15,11 +15,11 @@ public struct BackupManager: Sendable {
         self.database = database; self.folder = folder; self.clock = clock
     }
 
-    /// Default: iCloud Drive "Omi Backups" (falls back to Application Support if iCloud Drive isn't available).
+    /// Default: iCloud Drive "Nument Backups" (falls back to Application Support if iCloud Drive isn't available).
     public static func defaultFolder() -> URL {
         let icloud = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-        if FileManager.default.fileExists(atPath: icloud.path) { return icloud.appendingPathComponent("Omi Backups", isDirectory: true) }
+        if FileManager.default.fileExists(atPath: icloud.path) { return icloud.appendingPathComponent("Nument Backups", isDirectory: true) }
         return AppPaths.standard.root.appendingPathComponent("Backups", isDirectory: true)
     }
 

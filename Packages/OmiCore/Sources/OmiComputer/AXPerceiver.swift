@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import OmiAX
+import OmiFoundation
 
 /// Live AX handles for the ids of the latest AX observation (the executor acts on these).
 public final class AXHandleTable: @unchecked Sendable {
@@ -221,13 +222,13 @@ public enum AppTargeting {
     public static func frontmost(excluding ownBundle: String? = Bundle.main.bundleIdentifier) -> TargetApp? {
         let own = ProcessInfo.processInfo.processIdentifier
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != own, app.bundleIdentifier != ownBundle,
-           app.bundleIdentifier != "com.voicely.omi" {
+           app.bundleIdentifier != OmiIdentifiers.bundleID {
             return TargetApp(name: app.localizedName ?? "App", bundleID: app.bundleIdentifier, pid: app.processIdentifier)
         }
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
             guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != own,
-                  let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier != "com.voicely.omi" else { continue }
+                  let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier != OmiIdentifiers.bundleID else { continue }
             return TargetApp(name: app.localizedName ?? "App", bundleID: app.bundleIdentifier, pid: pid)
         }
         return nil

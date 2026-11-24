@@ -60,18 +60,22 @@ public actor QwenGGUF: FinalTranscriber, ModelLoading {
 
     public static let defaultEngineName = "qwen3-asr-0.6b-gguf-q8_0"
     public static let modelFileName = "Qwen3-ASR-0.6B-Q8_0.gguf"
-    /// `~/Library/Application Support/Omi/models/qwen3-asr-gguf/Qwen3-ASR-0.6B-Q8_0.gguf`
-    /// (from huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf, sha256 f081b2d5…acd8).
+    /// `~/Library/Application Support/Nument/models/qwen3-asr-gguf/Qwen3-ASR-0.6B-Q8_0.gguf`
+    /// (from huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf, sha256 f081b2d5…acd8). A copy already downloaded by
+    /// the pre-Nument Omi build is used in place (read-only) so a developer Mac doesn't download it twice.
     public static var defaultModelURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/Omi/models/qwen3-asr-gguf/\(modelFileName)")
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let current = home.appending(path: "Library/Application Support/Nument/models/qwen3-asr-gguf/\(modelFileName)")
+        let legacy = home.appending(path: "Library/Application Support/Omi/models/qwen3-asr-gguf/\(modelFileName)")
+        if !FileManager.default.fileExists(atPath: current.path), FileManager.default.fileExists(atPath: legacy.path) { return legacy }
+        return current
     }
     public static let sampleRate = 16_000
     /// Shorter clips are returned as empty text without running the model.
     public static let minSamples = sampleRate / 10
 
     public let configuration: Configuration
-    private let queue = DispatchSerialQueue(label: "com.voicely.omi.asr.qwen-gguf", qos: .userInitiated)
+    private let queue = DispatchSerialQueue(label: "com.nument.app.asr.qwen-gguf", qos: .userInitiated)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let abort: QwenAbortFlag

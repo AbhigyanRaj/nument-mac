@@ -40,7 +40,7 @@ import Testing
         #expect(agg[kAudioAggregateDeviceMainSubDeviceKey] as? String == "BuiltInSpeakerDevice")
         let taps = try #require(agg[kAudioAggregateDeviceTapListKey] as? [[String: Any]])
         #expect(taps.first?[kAudioSubTapUIDKey] as? String == "TAP-UUID")
-        #expect((agg[kAudioAggregateDeviceUIDKey] as? String)?.hasPrefix("com.voicely.omi.meeting-tap.") == true)
+        #expect((agg[kAudioAggregateDeviceUIDKey] as? String)?.hasPrefix("com.nument.app.meeting-tap.") == true)
 
         let noOutput = ProcessAudioTap.aggregateDescription(tapUUID: "T", outputDeviceUID: nil, name: "Omi")
         #expect(noOutput[kAudioAggregateDeviceSubDeviceListKey] == nil)

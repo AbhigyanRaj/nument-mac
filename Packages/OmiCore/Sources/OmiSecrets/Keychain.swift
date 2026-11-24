@@ -3,7 +3,7 @@ import OmiFoundation
 import Security
 import Synchronization
 
-/// Generic-password Keychain items: service `com.voicely.omi`, account = key name,
+/// Generic-password Keychain items: service `com.nument.app`, account = key name,
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synchronized to iCloud.
 ///
 /// The data-protection keychain is tried first; if the binary lacks the entitlement for it

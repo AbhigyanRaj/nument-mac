@@ -39,8 +39,8 @@ import Testing
             #expect(kind.errorCode.rawValue.hasPrefix("PERM-"))
             #expect(kind.settingsURL.hasPrefix("x-apple.systempreferences:"))
         }
-        #expect(OmiError.permission(.microphone).userMessage == "Turn on Microphone for Omi to hear you.")
-        #expect(OmiError.permission(.automation, app: "Spotify").userMessage == "Turn on Automation for Omi to control Spotify.")
+        #expect(OmiError.permission(.microphone).userMessage == "Turn on Microphone for Nument to hear you.")
+        #expect(OmiError.permission(.automation, app: "Spotify").userMessage == "Turn on Automation for Nument to control Spotify.")
     }
 
     @Test func placeholdersAreFilled() {

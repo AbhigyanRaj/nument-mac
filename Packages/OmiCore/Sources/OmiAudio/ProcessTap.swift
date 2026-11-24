@@ -365,7 +365,7 @@ public final class ProcessAudioTap: @unchecked Sendable {
     static func aggregateDescription(tapUUID: String, outputDeviceUID: String?, name: String) -> [String: Any] {
         var d: [String: Any] = [
             kAudioAggregateDeviceNameKey: name,
-            kAudioAggregateDeviceUIDKey: "com.voicely.omi.meeting-tap.\(UUID().uuidString)",
+            kAudioAggregateDeviceUIDKey: "com.nument.app.meeting-tap.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,

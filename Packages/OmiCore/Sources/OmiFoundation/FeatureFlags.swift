@@ -1,7 +1,7 @@
 import Foundation
 
 /// Feature flags (Step 3.5). Stored as `ff.<rawValue>` in the defaults suite, e.g.
-/// `defaults write com.voicely.omi ff.speculativeLLM -bool YES`.
+/// `defaults write com.nument.app ff.speculativeLLM -bool YES`.
 public enum FeatureFlag: String, CaseIterable, Sendable, Codable {
     case speculativeLLM
     case bargeIn
