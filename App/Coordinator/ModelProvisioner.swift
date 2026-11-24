@@ -17,7 +17,7 @@ enum ModelProvisioner {
     /// Copies the bundled Phonon voices into place if they're missing. Returns true when Phonon is usable.
     @discardableResult
     static func ensurePhonon() -> Bool {
-        if PhononSpeechEngine.isInstalled { return true }
+        if PhononSpeechEngine.isInstalled && phononComplete(PhononSpeechEngine.modelDirectory) { return true }
         guard let src = Bundle.main.resourceURL?.appendingPathComponent("Models/phonon-31m-en"),
               FileManager.default.fileExists(atPath: src.appendingPathComponent("bundle.json").path) else {
             Log.event(.tts, "phonon_bundle_missing")
@@ -34,6 +34,16 @@ enum ModelProvisioner {
         } catch {
             Log.error(.tts, OmiError.wrap(error), context: "phonon_install_failed")
             return false
+        }
+    }
+
+    /// A copy interrupted mid-way (or an old wipe) can leave a compiled model without its `coremldata.bin`;
+    /// Core ML then refuses to load it and Omi silently falls back to the Apple voice. Every `.mlmodelc` must be whole.
+    static func phononComplete(_ dir: URL) -> Bool {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { return false }
+        return items.filter { $0.hasSuffix(".mlmodelc") }.allSatisfy {
+            fm.fileExists(atPath: dir.appendingPathComponent($0).appendingPathComponent("coremldata.bin").path)
         }
     }
 
