@@ -20,3 +20,4 @@ Evals/fixtures/private/
 .worktrees/
 .worktrees.noindex/
 build.noindex/
+.env
