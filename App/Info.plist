@@ -30,7 +30,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>
@@ -49,19 +49,19 @@
 	<string>Nument listens when you call it, to understand what you say. Audio is processed on this Mac and never saved.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Nument creates reminders when you ask it to.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Nument shows your words live while you speak, using on-device speech recognition.</string>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 	<key>SUFeedURL</key>
 	<string>https://api.nument.in/v1/updates/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>TeFuK6VcxBFOVN4U5YXqeCeSXB4Dh5riyk//a9xGatg=</string>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
-	<key>SUAutomaticallyUpdate</key>
-	<false/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Nument shows your words live while you speak, using on-device speech recognition.</string>
 </dict>
 </plist>
