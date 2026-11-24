@@ -42,6 +42,8 @@ public enum SignInError: Error, Equatable, Sendable {
     case denied(String)
     /// The code exchange failed (network or server).
     case exchangeFailed(String)
+    /// The server refused the code (wrong, expired or already used), or what was pasted can't be a code.
+    case badCode
 
     public var userMessage: String {
         switch self {
@@ -52,6 +54,28 @@ public enum SignInError: Error, Equatable, Sendable {
                 : "Sign-in was cancelled. Try again when you're ready."
         case .exchangeFailed:
             return "Couldn't finish signing in. Check your internet and try again."
+        case .badCode:
+            return "That code didn't work. Get a new one by signing in again."
+        }
+    }
+
+    /// The same, for a code or link pasted into the app by hand.
+    public var pastedMessage: String {
+        switch self {
+        case .missingCode: "Paste the code from the sign-in page."
+        case .stateMismatch: "That link is from an older sign-in. Paste the newest one, or sign in again."
+        case .notAuthCallback, .badCode: SignInError.badCode.userMessage
+        default: userMessage
+        }
+    }
+
+    /// What a failed `POST /v1/auth/exchange` means for the person: the code was refused (4xx) or the server
+    /// couldn't be reached (offline, 5xx, garbled reply).
+    public static func exchange(_ error: any Error) -> SignInError {
+        switch error as? NumentAPIError {
+        case .unauthorized?, .revoked?, .notFound?: return .badCode
+        case .http(let status, _)? where (400..<500).contains(status): return .badCode
+        default: return .exchangeFailed(String(describing: error))
         }
     }
 }
@@ -107,4 +131,22 @@ public struct SignInRequest: Sendable, Equatable {
         guard let code = value("code"), !code.isEmpty else { throw .missingCode }
         return code
     }
+
+    /// A code typed or pasted by hand (the sign-in page shows it, for when the browser can't hand it to the app):
+    /// either the bare code, or the whole `nument://auth?code=…&state=…` link. A link must carry this attempt's
+    /// state; a bare code has none to check, and the PKCE verifier still ties it to this Mac.
+    public func code(fromPasted text: String) throws(SignInError) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>")))
+        guard !t.isEmpty else { throw .missingCode }
+        if t.contains("://") || t.lowercased().hasPrefix("nument:") {
+            guard let url = URL(string: t) else { throw .notAuthCallback }
+            return try code(from: url)
+        }
+        // Codes are URL-safe tokens; anything else (spaces inside, a stray sentence) can't be one.
+        guard t.count <= 512, t.unicodeScalars.allSatisfy(Self.codeCharacters.contains) else { throw .badCode }
+        return t
+    }
+
+    static let codeCharacters = CharacterSet(charactersIn:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 }

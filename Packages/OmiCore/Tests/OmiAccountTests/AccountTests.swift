@@ -107,6 +107,60 @@ let info = DeviceInfo(appVersion: "1.0.0", build: "7", os: "macOS 26.1.0", model
         #expect(SignInRequest.isCallback(URL(string: "nument://auth?code=1")!))
     }
 
+    @Test func pastedBareCode() throws {
+        let r = SignInRequest(deviceID: "d", deviceName: "n", appVersion: "1", state: "abc")
+        #expect(try r.code(fromPasted: "Xy-12_ab.Z~") == "Xy-12_ab.Z~")   // no state to check on a bare code
+        #expect(throws: SignInError.badCode) { try r.code(fromPasted: "two words") }
+        #expect(throws: SignInError.badCode) { try r.code(fromPasted: "code=xyz&state=abc") }
+        #expect(throws: SignInError.missingCode) { try r.code(fromPasted: "") }
+        #expect(throws: SignInError.missingCode) { try r.code(fromPasted: " \n\t ") }
+    }
+
+    @Test func pastedFullLinkChecksState() throws {
+        let r = SignInRequest(deviceID: "d", deviceName: "n", appVersion: "1", state: "abc")
+        #expect(try r.code(fromPasted: "nument://auth?code=xyz&state=abc") == "xyz")
+        #expect(try r.code(fromPasted: "NUMENT://auth?state=abc&code=xyz") == "xyz")
+        #expect(throws: SignInError.stateMismatch) { try r.code(fromPasted: "nument://auth?code=xyz&state=old") }
+        #expect(throws: SignInError.stateMismatch) { try r.code(fromPasted: "nument://auth?code=xyz") }
+        #expect(throws: SignInError.missingCode) { try r.code(fromPasted: "nument://auth?state=abc") }
+        #expect(throws: SignInError.notAuthCallback) { try r.code(fromPasted: "https://nument.in/login?code=xyz&state=abc") }
+        #expect(throws: SignInError.denied("access_denied")) { try r.code(fromPasted: "nument://auth?error=access_denied&state=abc") }
+    }
+
+    @Test func pastedTextIsTrimmed() throws {
+        let r = SignInRequest(deviceID: "d", deviceName: "n", appVersion: "1", state: "abc")
+        #expect(try r.code(fromPasted: "  xyz123\n") == "xyz123")
+        #expect(try r.code(fromPasted: "\t\"xyz123\" ") == "xyz123")
+        #expect(try r.code(fromPasted: "\n nument://auth?code=xyz&state=abc \n") == "xyz")
+        #expect(try r.code(fromPasted: "<nument://auth?code=xyz&state=abc>") == "xyz")
+    }
+
+    @Test func pasteMessagesAreInPlainWords() {
+        #expect(SignInError.badCode.pastedMessage == "That code didn't work. Get a new one by signing in again.")
+        #expect(SignInError.notAuthCallback.pastedMessage == SignInError.badCode.pastedMessage)
+        #expect(SignInError.missingCode.pastedMessage.hasPrefix("Paste the code"))
+        #expect(SignInError.exchangeFailed("x").pastedMessage.contains("internet"))
+    }
+
+    @Test func exchangeErrorsMapToBadCodeOrNetwork() {
+        #expect(SignInError.exchange(NumentAPIError.http(400, code: "invalid_grant")) == .badCode)
+        #expect(SignInError.exchange(NumentAPIError.http(410, code: nil)) == .badCode)
+        #expect(SignInError.exchange(NumentAPIError.unauthorized) == .badCode)
+        #expect(SignInError.exchange(NumentAPIError.unreachable) == .exchangeFailed("unreachable"))
+        if case .exchangeFailed = SignInError.exchange(NumentAPIError.http(502, code: nil)) {} else { Issue.record("5xx is a network failure") }
+    }
+
+    @Test func exchangeRejectsExpiredCode() async throws {
+        let (cfg, session, _) = StubProtocol.host { _ in (400, Data(#"{"error":"invalid_code"}"#.utf8)) }
+        let api = NumentAPI(config: cfg, session: session)
+        do {
+            _ = try await api.exchange(code: "old", verifier: "v", deviceID: "d")
+            Issue.record("expected the exchange to fail")
+        } catch {
+            #expect(SignInError.exchange(error) == .badCode)
+        }
+    }
+
     @Test func exchangePostsCodeVerifierAndDevice() async throws {
         let (cfg, session, host) = StubProtocol.host { req in
             #expect(req.url?.path == "/v1/auth/exchange")

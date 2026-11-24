@@ -113,7 +113,7 @@ public final class SettingsModel {
     public var ownerName = ""
     /// What the assistant is called ("Omi"); the wake word follows it.
     public var assistantName = "Omi"
-    // Nument account (read-only here; actions go through `onAction`: "account.signOut", "updates.check")
+    // Nument account (read-only here; actions go through `onAction`: "account.signIn", "account.signOut", "updates.check")
     public var accountEmail = ""
     public var accountStatus = ""
     /// "Today: 40% of your daily allowance, resets 12:00 AM" (empty until the first heartbeat).
@@ -345,6 +345,8 @@ public struct SettingsView: View {
                 row(model.accountEmail.isEmpty ? "Not signed in" : model.accountEmail, model.accountStatus.isEmpty ? nil : model.accountStatus) {
                     if !model.accountEmail.isEmpty {
                         Button("Sign out") { model.onAction("account.signOut") }.buttonStyle(SoftButtonStyle())
+                    } else {
+                        Button("Sign in\u{2026}") { model.onAction("account.signIn") }.buttonStyle(SoftButtonStyle())
                     }
                 }
                 row("Usage", model.usageLine.isEmpty ? "Shows after the first check with Nument." : model.usageLine) {

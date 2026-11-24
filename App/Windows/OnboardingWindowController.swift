@@ -162,6 +162,26 @@ final class OnboardingWindowController {
             later(2.0) { m.signIn = .signedIn(email: "tester@nument.in") }
         }
         m.cancelSignIn = { m.signIn = .idle }
+        // The paste fallback: "bad" (or anything with a space) is refused like an expired code; anything else signs in.
+        m.copySignInLink = {}
+        m.submitSignInCode = { code in
+            m.signInCodeBusy = true
+            later(1.0) {
+                m.signInCodeBusy = false
+                if code.lowercased() == "bad" || code.contains(" ") {
+                    m.signInCodeError = "That code didn\u{2019}t work. Get a new one by signing in again."
+                } else {
+                    m.signIn = .signedIn(email: "tester@nument.in")
+                }
+            }
+        }
+        // OMI_DEMO_SIGNIN=waiting: hold the Sign-in step on "waiting for the browser" (for screenshots of the fallback).
+        if ProcessInfo.processInfo.environment["OMI_DEMO_SIGNIN"] == "waiting" {
+            m.signIn = .waiting
+            m.startSignIn = { m.signIn = .idle; m.signIn = .waiting }
+            if let code = ProcessInfo.processInfo.environment["OMI_DEMO_SIGNIN_CODE"] { m.signInCode = code }
+            if let error = ProcessInfo.processInfo.environment["OMI_DEMO_SIGNIN_ERROR"] { m.signInCodeError = error }
+        }
         func later(_ s: Double, _ f: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } }
         }
@@ -438,6 +458,19 @@ final class SetupWindow: NSWindow {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
             close()
             return true
+        }
+        // A menu-bar app has no Edit menu to route ⌘X/C/V/A/Z, so the text fields (the name, a pasted sign-in code)
+        // get them from here.
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, let key = event.charactersIgnoringModifiers {
+            let action: Selector? = switch key {
+            case "x": #selector(NSText.cut(_:))
+            case "c": #selector(NSText.copy(_:))
+            case "v": #selector(NSText.paste(_:))
+            case "a": #selector(NSText.selectAll(_:))
+            case "z": Selector(("undo:"))
+            default: nil
+            }
+            if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
         }
         return super.performKeyEquivalent(with: event)
     }

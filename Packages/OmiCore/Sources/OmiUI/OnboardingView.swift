@@ -37,9 +37,19 @@ public final class OnboardingModel {
         case signedIn(email: String)
         case failed(String)
     }
-    public var signIn: SignInPhase = .idle
+    public var signIn: SignInPhase = .idle {
+        // A new attempt (or the end of one) starts the paste field over.
+        didSet { if signIn != oldValue { signInCode = ""; signInCodeError = nil; signInCodeBusy = false } }
+    }
     public var startSignIn: () -> Void = {}
     public var cancelSignIn: () -> Void = {}
+    /// Fallback for when the browser can't hand the sign-in back (wrong browser or profile): copy the login link to
+    /// open it elsewhere, or paste the code (or the whole `nument://auth` link) the page shows.
+    public var copySignInLink: () -> Void = {}
+    public var submitSignInCode: (String) -> Void = { _ in }
+    public var signInCode = ""
+    public var signInCodeError: String?
+    public var signInCodeBusy = false
     public var isSignedIn: Bool { if case .signedIn = signIn { return true } else { return false } }
     /// The tester agreed to share usage analytics (required for the tester build).
     public var consentAgreed = false
@@ -412,7 +422,8 @@ private struct StepColumn: View {
         case .signIn:
             switch model.signIn {
             case .idle: pill("Continue with email") { model.startSignIn() }
-            case .waiting: pill("Retry") { model.startSignIn() }
+            // No Return shortcut here: Return in the paste field submits the code, never a new attempt.
+            case .waiting: pill("Retry", shortcut: false) { model.startSignIn() }
             case .failed: pill("Try again") { model.startSignIn() }
             case .signedIn: pill("Continue") { model.next() }
             }
@@ -438,12 +449,12 @@ private struct StepColumn: View {
     }
 
     /// The step's primary action (Return). Acts once per step even if Return also reached a text field.
-    private func pill(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    private func pill(_ title: String, enabled: Bool = true, shortcut: Bool = true, action: @escaping () -> Void) -> some View {
         let from = model.step
         return Button { if model.step == from { action() } } label: { Text(title).contentTransition(.opacity) }
             .buttonStyle(PaperPrimaryStyle())
             .disabled(!enabled)
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(shortcut ? .defaultAction : nil)
     }
 
     private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
@@ -474,9 +485,12 @@ private struct SignInControls: View {
                 feature("globe", "Your browser opens nument.in to sign in")
                 feature("lock", "Then come right back here")
             case .waiting:
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Waiting for you to sign in in your browser\u{2026}").font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for you to sign in in your browser\u{2026}").font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
+                    }
+                    SignInFallback(model: model)
                 }
                 .transition(.opacity)
             case .signedIn(let email):
@@ -502,6 +516,88 @@ private struct SignInControls: View {
             KeyGlyphSmall(symbol)
             Text(text).font(Paper.ui(12.5)).foregroundStyle(Paper.ink2)
         }
+    }
+}
+
+/// While the browser is out signing in: copy the login link (to open it in another browser or profile), or paste the
+/// code / `nument://auth` link the sign-in page shows. Every way into sign-in (setup, the menu's "Sign in to Nument…",
+/// Settings, after a sign-out) lands on this step, so this is the one place it lives.
+struct SignInFallback: View {
+    @Bindable var model: OnboardingModel
+    @FocusState private var focused: Bool
+    @State private var copied = false
+    @State private var copyGeneration = 0
+
+    private var code: String { model.signInCode.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var busy: Bool { model.signInCodeBusy }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                hint("Opened the wrong browser or profile? Paste this link there.")
+                Button(action: copy) {
+                    HStack(spacing: 5) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10.5, weight: .medium))
+                            .contentTransition(.symbolEffect(.replace))
+                        Text(copied ? "Copied" : "Copy sign-in link").contentTransition(.opacity)
+                    }
+                }
+                    .buttonStyle(PaperTextStyle())
+                    .padding(.leading, -6)
+                    .help("Copies the nument.in sign-in link for this attempt")
+                    .accessibilityLabel(copied ? "Sign-in link copied" : "Copy sign-in link")
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                hint("Nument didn\u{2019}t open after you signed in? Paste the code here.")
+                HStack(spacing: 8) {
+                    TextField("", text: $model.signInCode, prompt: Text("Paste code").foregroundStyle(Paper.ink4))
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onSubmit(submit)
+                        .modifier(PaperFieldFrame(focused: focused))
+                        .frame(width: 220)
+                        .disabled(busy)
+                        .accessibilityLabel("Sign-in code")
+                    Button(action: submit) {
+                        ZStack {
+                            Text("Continue").opacity(busy ? 0 : 1)
+                            if busy { ProgressView().controlSize(.mini) }
+                        }
+                    }
+                    .buttonStyle(PaperSoftStyle(compact: false))
+                    .disabled(code.isEmpty || busy)
+                }
+                if let error = model.signInCodeError {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.circle").font(.system(size: 11)).foregroundStyle(Color(hex: 0xFF3B30))
+                        Text(error).font(Paper.ui(12)).foregroundStyle(Paper.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: 340, alignment: .leading)
+                    .transition(.opacity)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.signInCodeError)
+        .animation(.easeOut(duration: 0.15), value: copied)
+        .onChange(of: model.signInCode) { if model.signInCodeError != nil { model.signInCodeError = nil } }
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+            .frame(maxWidth: 340, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func copy() {
+        model.copySignInLink()
+        copied = true
+        copyGeneration += 1
+        let generation = copyGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { if copyGeneration == generation { copied = false } }
+    }
+
+    private func submit() {
+        guard !code.isEmpty, !busy else { return }
+        model.submitSignInCode(code)
     }
 }
 

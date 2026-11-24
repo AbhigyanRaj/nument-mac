@@ -352,6 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.model.onAction = { [weak self, previous = settingsWindow.model.onAction] action in
             switch action {
             case "account.signOut": self?.signOut()
+            case "account.signIn": self?.signInFromMenu()
             case "updates.check": self?.updater?.checkForUpdates()
             default: previous(action)
             }
@@ -800,6 +801,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = onboarding.model
         m.startSignIn = { [weak self] in self?.account.startSignIn() }
         m.cancelSignIn = { [weak self] in self?.account.cancelSignIn() }
+        m.copySignInLink = { [weak self] in self?.account.copyLoginLink() }
+        m.submitSignInCode = { [weak self, weak m] text in
+            guard let self, let m else { return }
+            m.signInCodeError = nil
+            m.signInCodeBusy = true
+            self.account.submitPastedCode(text) { [weak m] error in
+                m?.signInCodeBusy = false
+                m?.signInCodeError = error
+            }
+        }
         if account.isSignedIn { m.signIn = .signedIn(email: account.email) } else if case .signedIn = m.signIn { m.signIn = .idle }
         m.consentAgreed = settingsStore.snapshot.analyticsConsent
         if m.assistantName == "Omi" { m.assistantName = assistantName }
