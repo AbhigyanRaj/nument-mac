@@ -1,41 +1,59 @@
-# Omi beta: your testing week
+# Nument tester build: read me first
 
-## Setup (10 minutes)
-1. Open **Omi** from Applications (or Spotlight). It lives in the menu bar (▮▮▮), not the Dock.
-2. Follow onboarding: name, Microphone, Input Monitoring, Accessibility, pick a voice, teach your voice (3 lines), Chrome (optional).
-3. If macOS asks "Omi wants to use the login keychain", type your Mac password and click **Always Allow** (once per update).
-4. Optional: Settings → Google (Gmail + Calendar), Settings → Voice → Voice library (Kokoro, Pocket, Supertonic).
+Thanks for testing Nument. It's a Mac voice assistant: you talk, it does the task. The assistant inside is
+called **Omi** (you can rename it in setup). This build is invite-only.
+
+## Install (2 minutes)
+1. Drag **Nument** into **Applications** (the window you're looking at).
+2. **First time only:** open Applications, **right-click Nument → Open**, then click **Open** in the warning.
+   (This tester build isn't notarized by Apple yet, so a plain double-click is blocked the first time.)
+3. Nument lives in the menu bar (▮▮▮ icon, top right), not in the Dock.
+
+## First open (about 3 minutes)
+1. **Sign in to Nument.** Click **Continue with email**: your browser opens nument.in. Sign in with the email your
+   invite went to, then come back. If nothing happens, click **Retry**.
+2. **Tester analytics.** Using the tester build means sharing usage analytics with the Nument team: what you ask
+   Omi, Omi's replies, which tools ran, timings and errors. Passwords, OTPs, card numbers, emails and phone numbers
+   are masked first. **Dictated text and audio are never sent.**
+3. **Your name** and your assistant's name (Omi by default). "Hey Omi" works best; another name works through
+   speech recognition.
+4. **Voice**, **permissions** (Microphone, Accessibility, Input Monitoring; Screen Recording is optional),
+   **teach your voice** (read 3 lines), try your **two keys**, and Chrome (optional).
 
 ## How to use
 | Do | What happens |
 |---|---|
-| Say "Hey Omi" / "Omi", or tap **Option** | Ting, panel drops, Omi listens |
+| Say "Hey Omi" / "Omi", or tap **Option** | A soft ting, the panel drops, Omi listens |
 | Keep talking after it answers | Follow-up, no wake word needed |
-| "thanks" / "bye" / "bas", or **Esc** | Closes the conversation |
-| Tap **Option** while it talks | Stops it, listens to you (on headphones just talk) |
+| "thanks" / "bye", or **Esc** | Closes the conversation |
+| Tap **Option** while it talks | Stops it and listens to you |
 | Tap **Control**, talk, tap **Control** | Dictation typed into the app you're in |
-| Double-tap **Control**, or say "copy last dictation" | Pastes / copies your last dictation again |
-| "That was wrong" | Saves a report in Desktop → Omi reports |
-| Right-click the menu-bar icon | Status, What can I say?, Report a problem, Settings, Quit |
+| Right-click the menu-bar icon | Status, Report a problem, Check for Updates, Settings, Quit |
 
-## Try each day
-- Small talk, and ask "what did we talk about yesterday?"
-- Music: "play lo-fi", "next song", "pause".
-- WhatsApp: "any unread?", "message <name>: …" (it asks before sending).
-- Chrome: "summarize this page", "play <song> on YouTube".
-- Files/Mac: "find the PDF I downloaded yesterday", "set volume to 30".
-- Dictation in WhatsApp, Mail, Slack and Terminal (long and short, English and Hinglish).
-- Coding: "ask Claude Code to …" inside a project folder.
-- A Google Meet call (Omi offers to take notes).
+## What to try
+- Small talk, then later: "what did we talk about yesterday?"
+- Music: "play lo-fi on Spotify", "next song", "pause".
+- WhatsApp: "any unread on WhatsApp?", "message Rahul: running late" (it always asks before sending).
+- Chrome: "summarize this page", "play a song on YouTube" (after Settings → Chrome).
+- Your Mac: "find the PDF I downloaded yesterday", "set volume to 30", "clean up my Downloads".
+- Dictation in WhatsApp, Mail, Slack and Notes, short and long, English and Hinglish.
+- Reminders: "remind me at 6 to call Maa".
 
-## When something's off
-Say **"that was wrong"** right after, or menu → **Report a problem**. Each report is a folder in
-Desktop → Omi reports with what you said, what Omi did, timings and logs (no keys or passwords).
-Send me those folders.
+## Daily allowance
+Each tester gets a daily AI allowance. Settings → General shows how much you've used ("Today: 40% of your daily
+allowance"). When it runs out, Omi says so; it resets at 12:00 AM. Local things (apps, music, dictation) keep working.
 
-## Known limits in this beta
-- Hindi/Hinglish questions get Hindi replies (Devanagari) in the Supertonic voice.
-- Voice ID accuracy was tuned on synthetic voices; tell me if it ever ignores you (Settings → Voice → Teach again).
-- Downloaded voices take 1–2 minutes to prepare the first time.
-- Gmail/Calendar need your own Google Cloud OAuth client (Settings → Google explains).
-- Publishing items (notarized installer, auto-update) come after this week.
+## Updates
+Nument checks for updates once a day and asks before installing. You can also right-click the menu-bar icon →
+**Check for Updates…**. Your settings and memory are kept.
+
+## Reporting a problem
+Right after something goes wrong, say **"that was wrong"**, or right-click the menu-bar icon → **Report a problem**.
+Each report is a folder in **Desktop → Nument reports** (what you said, what Omi did, timings and logs; never keys or
+passwords). Send the folder to the Nument team with one line on what you expected.
+
+## Good to know
+- Nument needs the internet for anything the AI does. Offline, it keeps working for up to 3 days, then pauses until
+  it can check in again.
+- If you see "Your access to Nument has ended", contact the Nument team.
+- Quit from the menu-bar icon → Quit Nument. It starts at login (Settings → General → Open at login).

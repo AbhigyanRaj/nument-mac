@@ -1,4 +1,4 @@
-# dmgbuild settings: Paper-style install window (drag Omi into Applications). Values come in via -D defines.
+# dmgbuild settings: Paper-style install window (drag Nument into Applications). Values come in via -D defines.
 import os
 app = defines['app']
 readme = defines.get('readme')
@@ -7,7 +7,7 @@ format = 'UDZO'
 filesystem = 'HFS+'
 files = [app] + ([readme] if readme and os.path.exists(readme) else [])
 symlinks = {'Applications': '/Applications'}
-icon_locations = {'Omi.app': (170, 215), 'Applications': (490, 215)}
+icon_locations = {'Nument.app': (170, 215), 'Applications': (490, 215)}
 if readme and os.path.exists(readme):
     icon_locations[os.path.basename(readme)] = (330, 340)
 background = os.path.join(here, 'background.tiff')
