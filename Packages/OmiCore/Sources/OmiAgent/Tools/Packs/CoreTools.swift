@@ -96,7 +96,27 @@ enum CoreTools {
         + "shortcuts (run the owner's Apple Shortcuts), "
         + "computer (last resort, when no tool above fits: do anything on screen in any app: forms, buttons, settings; read the screen)."
 
-    static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools]
+    static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools, webSearch]
+
+    /// Fresh facts from the web (news, weather, prices, scores, anything after your training). Server-side: free
+    /// sources first, then Google; cached. Not for opening a site (web.open_or_search does that).
+    static let webSearch = ToolDefinition(
+        name: "web.search",
+        description: "Search the web for fresh facts: news, weather, prices, scores, rates, or anything recent or that you're unsure of. Returns the top results; answer from them in one short line and name the source.",
+        schema: .object([
+            .init("query", .string(description: "Search words, e.g. 'weather Delhi today'")),
+            .init("kind", .string(enumValues: ["auto", "news", "weather", "facts", "fx"]), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(12), pack: .core, outputClass: .c2, untrustedOutput: true
+    ) { args, ctx in
+        let query = try ToolKit.required(args, "query")
+        guard let search = ctx.services.webSearch else { return .fail("Web search isn't available right now.") }
+        do {
+            return .ok(try await search(query, args.string("kind")))
+        } catch {
+            return .fail("Web search didn't answer. Try again in a moment.")
+        }
+    }
 
     /// Chat turns (C1) see only these three, with short descriptions: the executors are the same tools by name.
     static let chatSpecs: [ToolSpec] = [
@@ -109,6 +129,9 @@ enum CoreTools {
                 .init("feature", .string(description: "Short noun phrase, e.g. 'setting alarms'")),
                 .init("message", .string(description: "One short line to say, in the reply language"), required: false),
             ])),
+        ToolSpec(
+            name: "web.search", description: "Fresh facts from the web.",
+            schema: .object([.init("query", .string())])),
         ToolSpec(
             name: ControlTool.loadTools, description: "Load tools to act for the owner.",
             schema: .object([.init("pack", .string(enumValues: loadablePacks))])),

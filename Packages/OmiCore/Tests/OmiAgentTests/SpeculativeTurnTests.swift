@@ -100,7 +100,7 @@ import Testing
         #expect(r.job == .chat)
         #expect(r.messages[0].text.contains("You are Omi"))
         #expect(!r.messages[0].text.contains("SAFETY"))   // the agent prompt's section header
-        #expect(r.tools.map(\.name) == ["memory.search", "report_unsupported", "tools.load"])
+        #expect(r.tools.map(\.name) == ["memory.search", "report_unsupported", "web.search", "tools.load"])
     }
 
     @Test func agentTurnKeepsFullPromptAndCoreTools() async throws {
@@ -132,7 +132,7 @@ import Testing
         let toolChars = ToolRegistry.standard().chatSpecs()
             .map { $0.name.count + $0.description.count + $0.schema.rendered(for: .gemini).serialized().count }.reduce(0, +)
         // ≈ 4 characters per token: prompt + tools well under the 900-token chat budget (Devanagari costs more per char).
-        #expect((chat.count + toolChars) / 4 < 650)
+        #expect((chat.count + toolChars) / 4 < 700)   // +web.search in 1.1
         #expect(chat.count * 2 < full.count)
         #expect(!chat.contains("\u{2014}") && !chat.contains("\u{2013}"))
     }

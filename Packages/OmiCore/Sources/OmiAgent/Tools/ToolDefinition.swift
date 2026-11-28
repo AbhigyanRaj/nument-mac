@@ -217,6 +217,8 @@ public struct ToolServices: Sendable {
     public var meetings: MeetingStore?
     /// Questions about a meeting (`meetings.ask`); set by the app (needs the LLM).
     public var meetingQA: MeetingQA?
+    /// Web search through the Nument server (`web.search`): query, kind → text block of results. nil → not available.
+    public var webSearch: (@Sendable (_ query: String, _ kind: String?) async throws -> String)?
     /// Watchers and reminders (`watch.*` tools; the app's ProactiveEngine polls them).
     public var watchers: ProactiveStore?
     /// Computer-use agent for `computer.do` / `screen.read` (nil → those tools say it isn't set up).

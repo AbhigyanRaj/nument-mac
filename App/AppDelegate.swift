@@ -9,6 +9,7 @@ import OmiAgent
 import OmiInput
 import OmiMemory
 import OmiStore
+import OmiTTS
 import OmiUI
 import OmiWake
 import OmiVoiceID
@@ -284,6 +285,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let ok = await ModelProvisioner.downloadQwen()
                         if ok { voice?.qwenModelInstalled(); voice?.showNotice("Speech model ready. I'll hear you much better now.") }
                         else { voice?.showNotice("I couldn't download my speech model. I'll try again next time you open me.") }
+                    }
+                }
+                // Hindi replies: Supertonic F1 (the owner's pick) downloads quietly in the background (162 MB) the first
+                // time; until it's ready Hindi uses Apple's voice. Applied as soon as it finishes.
+                if !VoiceLibrary.shared.isReady(VoiceCatalog.supertonic.id) {
+                    VoiceLibrary.shared.download(VoiceCatalog.supertonic.id)
+                    Task { @MainActor [weak voice] in
+                        for _ in 0..<360 {   // up to 30 min
+                            try? await Task.sleep(for: .seconds(5))
+                            if VoiceLibrary.shared.isReady(VoiceCatalog.supertonic.id) { voice?.applySettings(prefsStore.snapshot); return }
+                        }
                     }
                 }
                 let vid = VoiceIDService.live(secrets: env.secrets)

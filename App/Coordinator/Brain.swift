@@ -68,6 +68,22 @@ enum Brain {
                 ProviderEndpoint(baseURL: config.geminiBase, secrets: keys, secretKey: SecretKey.providerAPIKey("gemini"), managed: true))
     }
 
+    /// `web.search`: the Nument server searches (free sources first, then Google; cached), with this device's token.
+    nonisolated static let webSearch: @Sendable (String, String?) async throws -> String = { query, kind in
+        guard let token = NumentAccount.store.accessToken else { throw NumentAPIError.decoding }
+        let api = NumentAPI(config: NumentAccount.config)
+        let r = try await api.search(token: token, query: query, kind: kind == "auto" ? nil : kind)
+        var lines: [String] = []
+        if let a = r.answer, !a.isEmpty { lines.append("Answer: " + a) }
+        for (i, row) in r.results.enumerated() {
+            let host = URL(string: row.url)?.host?.replacingOccurrences(of: "www.", with: "") ?? ""
+            lines.append("\(i + 1). \(row.title) (\(host)): \(row.snippet)")
+        }
+        // A spend change: refresh Settings' usage.
+        await MainActor.run { NotificationCenter.default.post(name: .numentSpent, object: nil) }
+        return lines.isEmpty ? "No results." : lines.joined(separator: "\n")
+    }
+
     /// The device token as the providers' key (read per request, so a new sign-in works without a rebuild).
     nonisolated static func managedKeys(_ store: AccountStore) -> ManagedKeyStore {
         ManagedKeyStore { store.accessToken }
@@ -114,6 +130,7 @@ enum Brain {
                                     watchers: ProactiveStore(env.database),
                                     computer: ComputerSetup.makeAgent(llm: llm, secrets: env.secrets, bridge: bridge))
         services.meetingQA = meetings.map { MeetingQA(store: $0, llm: llm) }
+        services.webSearch = Brain.webSearch
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res, assistantName: assistantName),
             confirmations: confirmations, services: services, rules: rules,

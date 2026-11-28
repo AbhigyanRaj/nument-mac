@@ -121,6 +121,34 @@ public struct NumentAPI: Sendable {
         return Self.reply(try await send(req))
     }
 
+    // MARK: Web search
+
+    public struct SearchResult: Sendable, Equatable {
+        public var source: String
+        public var answer: String?
+        public var results: [(title: String, snippet: String, url: String)]
+        public static func == (a: SearchResult, b: SearchResult) -> Bool {
+            a.source == b.source && a.answer == b.answer && a.results.map(\.url) == b.results.map(\.url)
+        }
+    }
+
+    /// `POST /v1/search {q, kind?}` → top results (free sources first, then Google via Serper; cached server-side).
+    public func search(token: String, query: String, kind: String? = nil) async throws -> SearchResult {
+        var req = URLRequest(url: config.endpoint("/v1/search"))
+        req.httpMethod = "POST"
+        authorize(&req, token)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["q": String(query.prefix(300)), "locale": "en-IN"]
+        if let kind { body["kind"] = kind }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(req)
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw NumentAPIError.decoding }
+        let rows = (obj["results"] as? [[String: Any]] ?? []).prefix(5).map {
+            (title: $0["title"] as? String ?? "", snippet: $0["snippet"] as? String ?? "", url: $0["url"] as? String ?? "")
+        }
+        return SearchResult(source: obj["source"] as? String ?? "", answer: obj["answer"] as? String, results: Array(rows))
+    }
+
     // MARK: Analytics
 
     /// `POST /v1/events {device, appVersion, os, events: [...]}` (at most 200 events).
