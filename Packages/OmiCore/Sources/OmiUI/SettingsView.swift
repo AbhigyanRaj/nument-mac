@@ -8,7 +8,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case google = "Google", connectors = "Connectors", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify"
     case terminal = "Terminal & coding"
     case memory = "Memory", aboutYou = "About you"
-    case history = "History", speed = "Speed & cost"
+    case meetings = "Meetings", history = "History", speed = "Speed & cost"
     case skills = "Skills", labs = "Labs", about = "About"
     public var id: String { rawValue }
 
@@ -18,7 +18,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .privacy: "App"
         case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
-        case .history, .speed: "Activity"
+        case .meetings, .history, .speed: "Activity"
         case .skills, .labs, .about: "More"
         }
     }
@@ -28,7 +28,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .privacy: "lock.shield"
         case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
-        case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
+        case .meetings: "person.2.wave.2"; case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
         case .skills: "sparkles"; case .labs: "flask"; case .about: "info.circle"
         }
     }
@@ -51,6 +51,7 @@ extension SettingsPage {
         case .terminal: ("chevron.left.forwardslash.chevron.right", 0x5856D6, nil)
         case .memory: ("brain", 0x34C759, nil)
         case .aboutYou: ("person.fill", 0xA2845E, nil)
+        case .meetings: ("person.2.wave.2.fill", 0xFF3B30, nil)
         case .history: ("clock.fill", 0x8E8E93, nil)
         case .speed: ("gauge.with.dots.needle.67percent", 0xFF9F0A, nil)
         case .skills: ("sparkles", 0xAF52DE, nil)
@@ -331,6 +332,7 @@ public struct SettingsView: View {
         case .terminal: "Commands, dev servers and Claude Code."
         case .memory: "What Omi remembers about you. Stored only on this Mac."
         case .aboutYou: "The short notes Omi always keeps in mind."
+        case .meetings: "Live transcripts, notes and chat for your calls."
         case .history: "Every task, with steps, timings and what was sent."
         case .speed: "How fast Omi is, and what it costs."
         case .skills: "Things Omi can do instantly."
@@ -495,6 +497,15 @@ public struct SettingsView: View {
             }
             examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
             Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
+        case .meetings:
+            card {
+                row("Your meetings", "Transcripts, notes and Ask live in the Nument window") {
+                    Button("Open meetings") { model.onAction("meetings.open") }.buttonStyle(SoftButtonStyle())
+                }
+                row("Start notes now", "For an in-person meeting or a call Nument didn't notice") {
+                    Button("Start notes") { model.onAction("meetings.start") }.buttonStyle(SoftButtonStyle())
+                }
+            }
         case .labs:
             groupHeader("Voice")
             card {

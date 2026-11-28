@@ -49,6 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var assistantName: String { settingsStore.snapshot.assistantDisplayName }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // Design check: render the meeting pill to a PNG and quit (no windows shown).
+        if let out = ProcessInfo.processInfo.environment["OMI_RENDER_PILL"] {
+            MeetingPillController.renderPreview(to: URL(fileURLWithPath: out)); exit(0)
+        }
+        #endif
         // Crash and hang reports (MetricKit) once analytics are set up.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { CrashReporter.shared.start() }
         // One Omi at a time (e.g. the installed app and a dev build): hand over to the running one.
@@ -239,6 +245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     }
                     mc.onChange = { [weak self] in self?.meetingsChanged() }
+                    // Like Wispr Flow: the transcript window comes up when notes start (without taking focus from the call),
+                    // and again with the notes when they're written.
+                    mc.onStarted = { [weak self] id in self?.numentWindow.showMeeting(id, activate: false) }
+                    mc.onNotesReady = { [weak self] id in self?.numentWindow.showMeeting(id, activate: false) }
+                    settingsWindow.onOpenMeetings = { [weak self] in self?.numentWindow.show(page: .meetings) }
+                    settingsWindow.onStartMeetingNotes = { [weak self] in self?.meetings?.startManual(); self?.numentWindow.show(page: .meetings) }
                     self.meetings = mc
                     numentWindow.meetings = mc
                     numentWindow.voice = voice

@@ -12,6 +12,8 @@ final class SettingsWindowController {
     private let store: SettingsStore
     private var window: NSWindow?
     var onSettingsChanged: (SettingsSnapshot) -> Void = { _ in }
+    var onOpenMeetings: () -> Void = {}
+    var onStartMeetingNotes: () -> Void = {}
     var onShow: (SettingsModel) -> Void = { _ in }
     /// Connected Chrome profiles (emails) from the bridge. Shared with onboarding through `ChromeSetup`.
     var chromeProfiles: () -> [String] = { [] } {
@@ -49,6 +51,8 @@ final class SettingsWindowController {
             case "chrome.connect":
                 ChromeSetup.openExtensionsPage()
                 ChromeSetup.copyExtensionPath()
+            case "meetings.open": self?.onOpenMeetings()
+            case "meetings.start": self?.onStartMeetingNotes()
             case "report": self?.onReport()
             case "voiceid.reteach": self?.onReteachVoice()
             case "errorReports.export": self?.onExportErrorReports()

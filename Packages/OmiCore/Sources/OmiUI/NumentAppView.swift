@@ -250,6 +250,9 @@ struct MeetingDetailView: View {
             }
             askBar
         }
+        .onAppear { tab = defaultTab() }
+        .onChange(of: detail.id) { tab = defaultTab() }
+        .onChange(of: detail.isLive) { tab = defaultTab() }
     }
 
     @ViewBuilder private var notes: some View {
@@ -314,6 +317,9 @@ struct MeetingDetailView: View {
             }
         }
     }
+
+    /// A live meeting opens on its transcript; a finished one on its notes.
+    func defaultTab() -> Int { detail.isLive ? 1 : 0 }
 
     private var askBar: some View {
         HStack(spacing: 8) {

@@ -108,6 +108,9 @@ final class MeetingCoordinator {
     var offerReminders: (_ items: [String]) -> Void = { _ in }
     /// Something the app window shows changed (live segment, notes, finished meeting).
     var onChange: () -> Void = {}
+    /// Notes started (open the live transcript) / notes are written (open them).
+    var onStarted: (_ meetingID: String) -> Void = { _ in }
+    var onNotesReady: (_ meetingID: String) -> Void = { _ in }
 
     init(database: OmiDatabase, memory: MemoryStore, bridge: BridgeServer?, timeline: ActivityRecorder, micRing: AudioRingBuffer,
          llm: LLMClient?, transcriber: any MeetingTranscriber = AppleChunkTranscriber()) {
@@ -279,7 +282,8 @@ final class MeetingCoordinator {
             await recorder.attach(mic: await mic.chunks(), others: others)
             startRolling()
             onChange()
-            notify("Taking notes for \(title ?? "this meeting"). Open Nument to watch the transcript.")
+            notify("Taking notes for \(title ?? "this meeting"). The live transcript is in the Nument window.")
+            onStarted(id)
         } catch {
             Log.app.error("meeting: recorder failed to start")
             liveMeetingID = nil
@@ -306,7 +310,8 @@ final class MeetingCoordinator {
         summarizing.remove(id)
         onChange()
         guard done else { notify("Saved the transcript; the notes failed, I'll retry later."); return }
-        notify("Meeting notes are ready. Open Nument to read them or ask about the meeting.")
+        notify("Meeting notes are ready. Ask me about it, or chat with it in the Nument window.")
+        onNotesReady(id)
         if let json = try? await store.meeting(id)?.summaryJSON,
            let notes = try? JSONDecoder().decode(MeetingNotes.self, from: Data(json.utf8)) {
             let mine = notes.yourActionItems.map { item in item.due.map { "\(item.text) (by \($0))" } ?? item.text }

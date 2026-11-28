@@ -30,7 +30,8 @@ final class NumentWindowController: NSObject, NSWindowDelegate {
         model.onRemoveWord = { [weak self] o in self?.learnedWords?.remove(original: o); self?.refreshWords() }
     }
 
-    func show(page: NumentAppModel.Page? = nil) {
+    /// `activate: false` brings the window up without taking focus (a call is on: never steal the meeting's window).
+    func show(page: NumentAppModel.Page? = nil, activate: Bool = true) {
         if let page { model.page = page }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 700),
@@ -48,13 +49,17 @@ final class NumentWindowController: NSObject, NSWindowDelegate {
         }
         NSApp.setActivationPolicy(.regular)
         refreshAll()
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+        if activate {
+            NSApp.activate()
+            window?.makeKeyAndOrderFront(nil)
+        } else {
+            window?.orderFrontRegardless()
+        }
         startPolling()
     }
 
-    func showMeeting(_ id: String?) {
-        show(page: .meetings)
+    func showMeeting(_ id: String?, activate: Bool = true) {
+        show(page: .meetings, activate: activate)
         if let id { select(id) }
     }
 
