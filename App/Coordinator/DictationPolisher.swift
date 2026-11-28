@@ -19,18 +19,19 @@ struct DictationPolisher: Sendable {
         template = t.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("<!--") }.joined(separator: "\n")
     }
 
-    /// Short or code text isn't worth a round trip.
+    /// Code isn't polished; a single word has nothing to fix.
     static func worthPolishing(_ text: String, style: DictationStyle) -> Bool {
-        style != .code && text.split(separator: " ").count >= 6
+        style != .code && text.split(separator: " ").count >= 2
     }
 
-    func polish(_ text: String, style: DictationStyle, appName: String, script: HindiScript) async -> String? {
+    func polish(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String] = []) async -> String? {
         let masker = Masker(entities: [])
         let masked = masker.mask(text, dataClass: .c2).text
         let prompt = template
             .replacingOccurrences(of: "{{app_name}}", with: appName)
             .replacingOccurrences(of: "{{style}}", with: style.promptStyle)
             .replacingOccurrences(of: "{{hindi_script}}", with: script == .devanagari ? "Devanagari" : "Roman letters (Hinglish)")
+            .replacingOccurrences(of: "{{vocabulary}}", with: Self.vocabularyLine(vocabulary))
             .replacingOccurrences(of: "{{text}}", with: masked)
         let request = LLMRequest(job: .polish, messages: [.user(prompt)], maxOutputTokens: 600, maskedExcerpt: String(masked.prefix(2_000)))
         // Race the call against the deadline without waiting for the loser (a buffered stream ignores cancel).
@@ -47,6 +48,20 @@ struct DictationPolisher: Sendable {
         guard ratio > 0.4, ratio < 1.6 else { return nil }
         if style == .searchBox, out.hasSuffix(".") { out.removeLast() }
         return out
+    }
+}
+
+extension DictationPolisher {
+    /// Up to 40 known words (learned corrections first), comma-separated; "none" when empty.
+    static func vocabularyLine(_ words: [String]) -> String {
+        var seen = Set<String>(), out: [String] = []
+        for w in words {
+            let t = w.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard t.count >= 2, t.count <= 40, seen.insert(t.lowercased()).inserted else { continue }
+            out.append(t)
+            if out.count == 40 { break }
+        }
+        return out.isEmpty ? "none" : out.joined(separator: ", ")
     }
 }
 

@@ -1,5 +1,34 @@
 import Foundation
 import OmiLLM
+import Synchronization
+
+/// Tools behind Settings → Labs. The app sets which are off; a turned-off tool is neither shown to the model nor
+/// runnable. Defaults to nothing hidden, so tests and evals see the full catalog.
+public enum LabsTools {
+    /// Labs switch → the tools it unlocks.
+    public static let groups: [String: [String]] = [
+        "computerControl": ["computer.do"],
+        "shellAndCode": ["shell.run", "dev.code"],
+        "whatsappSend": ["whatsapp.send_message", "whatsapp.reply", "whatsapp.call"],
+        "gmail": ["gmail.send", "gmail.inbox_summary"],
+        "fileDelete": ["files.trash"],
+        "proactive": ["watch.add", "watch.cancel", "watch.list"],
+    ]
+    private static let hiddenNames = Mutex<Set<String>>([])
+
+    /// `enabled` holds the Labs switches that are on (keys of `groups`).
+    public static func apply(enabled: Set<String>) {
+        let hidden = hidden(enabled: enabled)
+        hiddenNames.withLock { $0 = hidden }
+    }
+
+    /// Tools hidden when only `enabled` Labs switches are on.
+    public static func hidden(enabled: Set<String>) -> Set<String> {
+        Set(groups.filter { !enabled.contains($0.key) }.flatMap(\.value))
+    }
+
+    public static func isHidden(_ name: String) -> Bool { hiddenNames.withLock { $0.contains(name) } }
+}
 
 /// All tools the agent knows, grouped in packs (Step 13.4).
 public struct ToolRegistry: Sendable {
@@ -26,7 +55,7 @@ public struct ToolRegistry: Sendable {
         tools[name] = nil
     }
 
-    public func definition(_ name: String) -> ToolDefinition? { tools[name] }
+    public func definition(_ name: String) -> ToolDefinition? { LabsTools.isHidden(name) ? nil : tools[name] }
 
     public var all: [ToolDefinition] { tools.values.sorted { $0.name < $1.name } }
 
@@ -36,7 +65,7 @@ public struct ToolRegistry: Sendable {
     public func specs(for packs: Set<ToolPack>) -> [ToolSpec] {
         let wanted = packs.union([.core])
         return tools.values
-            .filter { $0.exposedToModel && wanted.contains($0.pack) }
+            .filter { $0.exposedToModel && wanted.contains($0.pack) && !LabsTools.isHidden($0.name) }
             .sorted { ($0.pack == .core ? "" : $0.pack.rawValue, $0.name) < ($1.pack == .core ? "" : $1.pack.rawValue, $1.name) }
             .map(\.spec)
     }

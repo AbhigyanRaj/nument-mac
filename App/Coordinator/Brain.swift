@@ -135,7 +135,14 @@ struct StoreLLMCallRecorder: LLMCallRecorder {
             job: c.job, inputTokens: c.inputTokens, cachedTokens: c.cachedTokens, outputTokens: c.outputTokens,
             ttftMs: c.ttftMs, totalMs: c.totalMs, costINR: c.costINR, status: c.status,
             maskedExcerpt: c.maskedExcerpt, createdAt: c.createdAt))
+        // Settings shows today's spend from the server; nudge a refresh after anything that cost money.
+        if (c.costINR ?? 0) > 0 { await MainActor.run { NotificationCenter.default.post(name: .numentSpent, object: nil) } }
     }
+}
+
+extension Notification.Name {
+    /// An AI call through the Nument proxy finished (spend changed).
+    static let numentSpent = Notification.Name("com.nument.spent")
 }
 
 /// WhatsAppService backed by the MainActor driver (one shared driver). `vision` adds the screenshot fallback for

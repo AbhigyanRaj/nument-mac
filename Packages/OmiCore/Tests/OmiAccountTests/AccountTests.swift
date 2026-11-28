@@ -209,7 +209,11 @@ let info = DeviceInfo(appVersion: "1.0.0", build: "7", os: "macOS 26.1.0", model
         cal.timeZone = TimeZone(identifier: "Asia/Kolkata")!
         let midnight = cal.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 0))!
         let l = UsageLimits(usedFraction: 0.4, resetsAt: midnight)
-        #expect(l.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: 40% of your daily allowance, resets 12:00 AM")
+        #expect(l.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: 40% of your daily allowance · resets 12:00 AM")
+        let r = UsageLimits(usedFraction: 0.028, resetsAt: midnight, usedInr: 0.42, capInr: 15)
+        #expect(r.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: ₹0.42 of ₹15 · resets 12:00 AM")
+        #expect(UsageLimits.rupees(0.004) == "under ₹0.01")
+        #expect(UsageLimits.rupees(0) == "₹0")
         #expect(UsageLimits(usedFraction: 1.7).usedFraction == 1)
     }
 
@@ -220,6 +224,12 @@ let info = DeviceInfo(appVersion: "1.0.0", build: "7", os: "macOS 26.1.0", model
         #expect(NumentAPI.reply(Data(#"{"limits":{"percentUsed":25}}"#.utf8)).limits?.usedFraction == 0.25)
         #expect(NumentAPI.reply(Data(#"{"usedFraction":0.5}"#.utf8)).limits?.usedFraction == 0.5)
         #expect(NumentAPI.reply(Data(#"{"ok":true}"#.utf8)).limits == nil)
+        // The live server's shape.
+        let live = NumentAPI.reply(Data(#"{"user":{"id":"u1"},"status":"active","limits":{"dailyCapInr":15,"usedTodayInr":0.3,"resetsAt":"2026-11-28T18:30:00.000Z"}}"#.utf8))
+        #expect(live.limits?.usedInr == 0.3)
+        #expect(live.limits?.capInr == 15)
+        #expect(abs((live.limits?.usedFraction ?? 0) - 0.02) < 0.0001)
+        #expect(live.limits?.resetsAt != nil)
     }
 }
 

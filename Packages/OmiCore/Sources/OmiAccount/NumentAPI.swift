@@ -173,7 +173,7 @@ public struct NumentAPI: Sendable {
         return NumentUser(id: id, email: u["email"] as? String, name: u["name"] as? String)
     }
 
-    /// Tolerant reply parsing: `{user, limits: {usedFraction | percentUsed | used+limit, resetsAt}}` (limits may also
+    /// Tolerant reply parsing: `{user, limits: {usedTodayInr+dailyCapInr | usedFraction | percentUsed | used+limit, resetsAt}}` (limits may also
     /// sit at the top level).
     static func reply(_ data: Data) -> HeartbeatReply {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return HeartbeatReply() }
@@ -181,7 +181,9 @@ public struct NumentAPI: Sendable {
         let l = (obj["limits"] as? [String: Any]) ?? (obj["usage"] as? [String: Any]) ?? obj
         func num(_ k: String) -> Double? { (l[k] as? NSNumber)?.doubleValue }
         var fraction: Double?
-        if let f = num("usedFraction") ?? num("fraction") { fraction = f }
+        let usedInr = num("usedTodayInr"), capInr = num("dailyCapInr")
+        if let usedInr, let capInr, capInr > 0 { fraction = usedInr / capInr }
+        else if let f = num("usedFraction") ?? num("fraction") { fraction = f }
         else if let p = num("percentUsed") ?? num("percent") ?? num("usedPercent") { fraction = p / 100 }
         else if let used = num("used") ?? num("usedToday"), let limit = num("limit") ?? num("dailyLimit") ?? num("allowance"), limit > 0 {
             fraction = used / limit
@@ -192,6 +194,8 @@ public struct NumentAPI: Sendable {
             f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             resets = f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
         }
-        return HeartbeatReply(user: user, limits: fraction.map { UsageLimits(usedFraction: $0, resetsAt: resets) })
+        return HeartbeatReply(user: user, limits: fraction.map {
+            UsageLimits(usedFraction: $0, resetsAt: resets, usedInr: usedInr, capInr: capInr.flatMap { $0 > 0 ? $0 : nil })
+        })
     }
 }

@@ -79,7 +79,7 @@ final class ProactiveCoordinator {
         p.briefEnabled = s.proactiveBriefEnabled
         p.briefMinutes = s.proactiveBriefMinutes
         p.speak = s.proactiveSpeak
-        p.nudgesEnabled = s.proactiveNudges
+        p.nudgesEnabled = s.proactiveNudges && s.labsProactive   // suggestions are a Labs feature in 1.1
         p.maxNudgesPerHour = s.proactiveMaxNudgesPerHour
         p.quietStartMinutes = s.proactiveQuietStart
         p.quietEndMinutes = s.proactiveQuietEnd

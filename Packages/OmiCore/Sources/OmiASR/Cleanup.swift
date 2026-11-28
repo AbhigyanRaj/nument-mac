@@ -62,23 +62,49 @@ public enum DictationCleanup {
 
 /// App-aware dictation style (Step 23.4).
 public enum DictationStyle: String, Sendable {
-    case casualChat, document, searchBox, code
+    case casualChat, email, document, searchBox, code
 
-    public static func forApp(bundleID: String?) -> DictationStyle {
-        switch bundleID ?? "" {
-        case "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap", "com.apple.MobileSMS", "ru.keepcoder.Telegram", "com.hnc.Discord": .casualChat
-        case "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
-             "com.exafunction.windsurf", "com.cognition.devin", "dev.zed.Zed", "com.apple.dt.Xcode": .code
-        default: .document
+    static let chatApps: Set<String> = [
+        "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap", "com.apple.MobileSMS", "ru.keepcoder.Telegram", "com.hnc.Discord",
+        "com.microsoft.teams2", "com.microsoft.teams", "com.facebook.archon", "org.whispersystems.signal-desktop",
+    ]
+    static let mailApps: Set<String> = [
+        "com.apple.mail", "com.microsoft.Outlook", "com.readdle.SparkDesktop", "com.readdle.smartemail-Mac",
+        "com.superhuman.electron", "com.mimestream.Mimestream", "it.bloop.airmail2",
+    ]
+    static let codeApps: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
+        "com.exafunction.windsurf", "com.cognition.devin", "dev.zed.Zed", "com.apple.dt.Xcode", "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty", "io.alacritty",
+    ]
+    static let browsers: Set<String> = [
+        "com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser", "com.microsoft.edgemac", "com.brave.Browser",
+        "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+    ]
+
+    /// `windowTitle` refines browsers: Gmail/Outlook web → email, Slack/WhatsApp/Teams web → chat, Google search → search box.
+    public static func forApp(bundleID: String?, windowTitle: String? = nil) -> DictationStyle {
+        let id = bundleID ?? ""
+        if chatApps.contains(id) { return .casualChat }
+        if mailApps.contains(id) { return .email }
+        if codeApps.contains(id) || id.hasPrefix("com.jetbrains.") { return .code }
+        if browsers.contains(id), let t = windowTitle?.lowercased() {
+            if t.contains("gmail") || t.contains("inbox") || t.contains("outlook") || t.contains("compose") { return .email }
+            if t.contains("slack") || t.contains("whatsapp") || t.contains("microsoft teams") || t.contains("discord")
+                || t.contains("messenger") || t.contains("telegram") { return .casualChat }
+            if t.hasSuffix("- google search") || t == "google" { return .searchBox }
+            if t.contains("github") || t.contains("colab") || t.contains("codesandbox") || t.contains("replit") { return .code }
         }
+        return .document
     }
 
     /// Description passed to the polish prompt ("" for code = no polish).
     public var promptStyle: String {
         switch self {
-        case .casualChat: "casual chat message; keep Hinglish; no extra formality"
-        case .document: "email or document; proper sentences and paragraphs"
-        case .searchBox: "search query; minimal; no trailing period"
+        case .casualChat: "casual chat message: relaxed, short, keep Hinglish, no greeting or sign-off added"
+        case .email: "email: proper sentences and paragraphs; if the speaker dictated a greeting or sign-off, put each on its own line"
+        case .document: "note or document: proper sentences, paragraphs, lists where spoken"
+        case .searchBox: "search query: minimal, no trailing period"
         case .code: ""
         }
     }

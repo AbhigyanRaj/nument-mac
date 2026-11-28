@@ -139,6 +139,11 @@ public actor QwenGGUF: FinalTranscriber, ModelLoading {
     public nonisolated func cancel() { abort.set(true) }
 
     public func transcribe(_ samples: [Float], hints: VocabularyHints = .none) async throws -> Transcript {
+        try await transcribe(samples, hints: hints, language: nil)
+    }
+
+    /// `language` forces a language ("hi" for Hindi/Hinglish the model heard as English); nil auto-detects.
+    public func transcribe(_ samples: [Float], hints: VocabularyHints, language: String?) async throws -> Transcript {
         let durationMs = samples.count * 1_000 / Self.sampleRate
         guard samples.count >= Self.minSamples else { return makeTranscript("", detected: "", durationMs: durationMs) }
         try Task.checkCancellation()
@@ -146,13 +151,13 @@ public actor QwenGGUF: FinalTranscriber, ModelLoading {
         guard let engine else { throw OmiError(.asrModelLoadFailed) }
         let pcm = samples.contains(where: { !$0.isFinite }) ? samples.map { $0.isFinite ? $0 : 0 } : samples
         var request = QwenRunRequest(
-            language: nil, vocabulary: hints.cleanedTerms(), prompt: hints.context?.isEmpty == false ? hints.context : nil)
+            language: language, vocabulary: hints.cleanedTerms(), prompt: hints.context?.isEmpty == false ? hints.context : nil)
         let start = ContinuousClock.now
         let abort = self.abort
         let result: QwenRunResult = try await withTaskCancellationHandler {
             abort.set(false)
             var result = try run(engine, pcm, request)
-            if let hint = Self.languageHint(for: result, allowed: configuration.allowedLanguages) {
+            if language == nil, let hint = Self.languageHint(for: result, allowed: configuration.allowedLanguages) {
                 request.language = hint
                 result = try run(engine, pcm, request)
                 stats.languageReruns += 1

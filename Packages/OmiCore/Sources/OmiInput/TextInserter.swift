@@ -34,6 +34,11 @@ public final class TextInserter {
         }
     }
 
+    /// ⌘Z to the frontmost app (undo the last dictation).
+    public static func sendUndo() {
+        TextInserter().postKey(UInt16(kVK_ANSI_Z), flags: .maskCommand)
+    }
+
     // MARK: strategies
 
     func axInsert(_ text: String) throws -> Bool {

@@ -26,6 +26,13 @@ import Testing
         #expect(DictationStyle.forApp(bundleID: "com.apple.Terminal") == .code)
         #expect(DictationStyle.forApp(bundleID: "com.google.Chrome") == .document)
         #expect(DictationStyle.code.promptStyle.isEmpty)
+        #expect(DictationStyle.forApp(bundleID: "com.apple.mail") == .email)
+        #expect(DictationStyle.forApp(bundleID: "com.tinyspeck.slackmacgap") == .casualChat)
+        #expect(DictationStyle.forApp(bundleID: "com.jetbrains.intellij") == .code)
+        #expect(DictationStyle.forApp(bundleID: "com.google.Chrome", windowTitle: "Inbox (3) - me@x.com - Gmail") == .email)
+        #expect(DictationStyle.forApp(bundleID: "com.google.Chrome", windowTitle: "general - Acme - Slack") == .casualChat)
+        #expect(DictationStyle.forApp(bundleID: "com.google.Chrome", windowTitle: "pricing ideas - Google Search") == .searchBox)
+        #expect(DictationStyle.forApp(bundleID: "com.apple.Notes", windowTitle: "Gmail notes") == .document)
     }
 
     @Test(arguments: [

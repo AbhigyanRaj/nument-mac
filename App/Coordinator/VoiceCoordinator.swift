@@ -37,6 +37,9 @@ final class VoiceCoordinator {
     private var finalText = ""
     private var interimText = ""
     private var dictationTarget: String?
+    private var dictationWindowTitle: String?
+    /// Learns words the owner fixes after a dictation (and applies them to the next ones).
+    var wordLearner: WordLearner?
     private var sessionOpen = false
     var wakeEnabled = true
     /// Nument access: false while access has ended or Nument is unreachable past the grace period. Listening,
@@ -157,7 +160,8 @@ final class VoiceCoordinator {
     /// Base words plus the owner's own vocabulary (first 100 = Apple's limit; Qwen keeps the first 50).
     private var allHints: [String] {
         var seen = Set<String>(), out: [String] = []
-        for h in hints + sessionHints where !h.isEmpty && seen.insert(h.lowercased()).inserted { out.append(h) }
+        let learned = Array((wordLearner?.store.vocabulary ?? []).prefix(30))
+        for h in hints + learned + sessionHints where !h.isEmpty && seen.insert(h.lowercased()).inserted { out.append(h) }
         return Array(out.prefix(100))
     }
 
@@ -423,6 +427,18 @@ final class VoiceCoordinator {
     var onActivity: (() -> Void)?
     private var activeAudio = false
 
+    /// Labs switches that are on (keys of `LabsTools.groups`).
+    static func enabledLabs(_ s: SettingsSnapshot) -> Set<String> {
+        var on: Set<String> = []
+        if s.labsComputerControl { on.insert("computerControl") }
+        if s.labsShellAndCode { on.insert("shellAndCode") }
+        if s.labsWhatsAppSend { on.insert("whatsappSend") }
+        if s.labsGmail { on.insert("gmail") }
+        if s.labsFileDelete { on.insert("fileDelete") }
+        if s.labsProactive { on.insert("proactive") }
+        return on
+    }
+
     /// Echo cancellation follows the output (speakers on, headphones off), decided by the engine at each build;
     /// never switched during a conversation (that rebuild used to cut off the owner's first words).
     func applyEchoCancellation(_ auto: Bool) {
@@ -441,7 +457,10 @@ final class VoiceCoordinator {
     private func startDuplex() {
         duplexTask?.cancel()
         if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" { print("DUPLEX start bargeIn=\(settingsSnapshot().bargeIn)"); fflush(stdout) }
-        guard settingsSnapshot().bargeIn else { return }
+        // Talking over Omi works with headphones. On speakers Omi can hear itself, so voice interrupting is a Labs
+        // switch there (Option always interrupts).
+        let snap = settingsSnapshot()
+        guard snap.bargeIn, OutputRoute.current() == .headphones || snap.labsSpeakerBargeIn else { return }
         let processor = self.processor, listener = self.bargeListener, spotter = self.spotter, live = self.live
         let headphones = OutputRoute.current() == .headphones
         let route = OutputRoute.current()
@@ -624,7 +643,7 @@ final class VoiceCoordinator {
         return text.isEmpty ? nil : text
     }
 
-    private func qwenTranscript(deadline: Duration, until end: Int64? = nil) async -> Transcript? {
+    private func qwenTranscript(deadline: Duration, until end: Int64? = nil, language: String? = nil) async -> Transcript? {
         guard let qwen else { return nil }
         let ring = engine.ring
         // Longer than the ring holds (very long dictation): Apple's live text is complete, Qwen's would be cut.
@@ -636,7 +655,7 @@ final class VoiceCoordinator {
         let hints = VocabularyHints(terms: noContext ? Array(terms.prefix(20)) : terms,
                                     context: noContext ? nil : "Names you may hear: " + terms.prefix(40).joined(separator: ", ") + ".")
         let t0 = Date()
-        let t = await withDeadline(deadline) { try? await qwen.transcribe(samples, hints: hints) }
+        let t = await withDeadline(deadline) { try? await qwen.transcribe(samples, hints: hints, language: language) }
         if ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" {
             print("QWEN \(samples.count / 16)ms audio in \(Int(Date().timeIntervalSince(t0) * 1000))ms terms=\(terms.count) ok=\(t != nil)"); fflush(stdout)
         }
@@ -940,6 +959,8 @@ final class VoiceCoordinator {
     /// Settings changed: voices, speed, wake word apply right away.
     func applySettings(_ snapshot: SettingsSnapshot) {
         defer { applyListeningPolicy() }
+        LabsTools.apply(enabled: Self.enabledLabs(snapshot))
+        inserter.pasteDelayMs = max(30, min(snapshot.pasteDelayMs, 500))
         applyEchoCancellation(snapshot.echoCancellation)
         if let voiceID { let strict = VoiceIDStrictness(onlyMyVoice: snapshot.voiceIDEnabled); Task { await voiceID.setStrictness(strict) } }
         EarconPlayerShared.volume = Float(snapshot.earconVolume)
@@ -1385,20 +1406,47 @@ final class VoiceCoordinator {
     // MARK: Last dictation (paste / copy again)
 
     private static var historyFile: URL { AppPaths.standard.root.appendingPathComponent("dictations.json") }
-    /// Most recent first, at most 20. Stored only on this Mac (owner-only file).
-    private(set) lazy var dictationHistory: [String] = {
-        (try? JSONDecoder().decode([String].self, from: Data(contentsOf: Self.historyFile))) ?? []
+    /// Most recent first, at most 200. Stored only on this Mac (owner-only file). Older builds stored plain strings.
+    private(set) lazy var dictationEntries: [DictationEntry] = {
+        guard let data = try? Data(contentsOf: Self.historyFile) else { return [] }
+        if let entries = try? JSONDecoder.iso8601.decode([DictationEntry].self, from: data) { return entries }
+        let old = (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        return old.map { DictationEntry(text: $0, raw: $0, app: "", at: .distantPast) }
     }()
+    var dictationHistory: [String] { dictationEntries.map(\.text) }
     private var dictationStartedAt = Date.distantPast
+    /// When and where the last dictation was typed (for "undo last dictation").
+    private(set) var lastInsert: (at: Date, bundleID: String?)?
 
-    private func remember(dictation text: String) {
-        dictationHistory.removeAll { $0 == text }
-        dictationHistory.insert(text, at: 0)
-        if dictationHistory.count > 20 { dictationHistory.removeLast(dictationHistory.count - 20) }
-        if let data = try? JSONEncoder().encode(dictationHistory) {
+    private func remember(dictation text: String, raw: String = "", app: String = "") {
+        dictationEntries.removeAll { $0.text == text }
+        dictationEntries.insert(DictationEntry(text: text, raw: raw.isEmpty ? text : raw, app: app, at: Date()), at: 0)
+        if dictationEntries.count > 200 { dictationEntries.removeLast(dictationEntries.count - 200) }
+        lastInsert = (Date(), dictationTarget)
+        if let data = try? JSONEncoder.iso8601.encode(dictationEntries) {
             try? data.write(to: Self.historyFile, options: [.atomic])
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.historyFile.path)
         }
+        onDictationsChanged?()
+    }
+
+    /// The app window's Dictations page refreshes on this.
+    var onDictationsChanged: (() -> Void)?
+
+    func deleteDictation(at date: Date) {
+        dictationEntries.removeAll { $0.at == date }
+        if let data = try? JSONEncoder.iso8601.encode(dictationEntries) { try? data.write(to: Self.historyFile, options: [.atomic]) }
+        onDictationsChanged?()
+    }
+
+    /// Undo the last dictation: ⌘Z in the same app, within 2 minutes. Returns false when it can't safely undo.
+    @discardableResult
+    func undoLastDictation() -> Bool {
+        guard let last = lastInsert, Date().timeIntervalSince(last.at) < 120,
+              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == last.bundleID else { return false }
+        lastInsert = nil
+        TextInserter.sendUndo()
+        return true
     }
 
     var lastDictation: String? { dictationHistory.first }
@@ -1441,6 +1489,7 @@ final class VoiceCoordinator {
         mode = .dictating
         finalText = ""; interimText = ""
         dictationTarget = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        dictationWindowTitle = WordLearner.frontWindowTitle()
         capsule.model.phase = .listening
         capsule.model.preview = ""
         capsule.show()
@@ -1457,35 +1506,52 @@ final class VoiceCoordinator {
             self.levelTask?.cancel()
             let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
             let prefs = self.polishSettings()
-            let style = DictationStyle.forApp(bundleID: self.dictationTarget)
+            let style = DictationStyle.forApp(bundleID: self.dictationTarget, windowTitle: self.dictationWindowTitle)
             let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
+            let learned = self.wordLearner?.store
+            let vocabulary = Array((learned?.vocabulary ?? []).prefix(25)) + self.allHints
             // Qwen takes ~0.1 s per second of audio on M1: allow for long dictations (cap 8 s), else Apple's text.
             let seconds = Double(self.engine.ring.endIndex - self.captureStart) / 16_000
             let budget = min(8.0, max(2.5, seconds * 0.11))
-            let q = apple.isEmpty ? nil : await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)))
+            var q = apple.isEmpty ? nil : await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)))
+            // Hinglish heard as English: Apple's live text has clear Hindi words but Qwen wrote English. Re-run in Hindi.
+            if let first = q, first.language == .english,
+               [.hinglish, .hindi].contains(SpokenLanguage.classify(text: apple, detected: "")),
+               let hi = await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)), language: "hi") {
+                q = hi
+            }
+            let fix: (String) -> String = { t in
+                let snapped = VocabularySnapper(terms: vocabulary).snap(t)
+                return learned?.apply(snapped) ?? snapped
+            }
             var text: String
             if let q, q.language == .english || prefs.script != .roman {
                 // Qwen's words; Devanagari kept when the owner wants it.
-                text = DictationCleanup.clean(q.text, codeMode: style == .code)
+                text = fix(DictationCleanup.clean(q.text, codeMode: style == .code))
                 if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style),
-                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script) { text = polished }
+                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = polished }
             } else if let q, let polisher = self.polisher,
-                      let roman = await polisher.polish(q.text, style: style == .code ? .casualChat : style, appName: appName, script: .roman),
+                      let roman = await polisher.polish(fix(q.text), style: style == .code ? .casualChat : style, appName: appName,
+                                                        script: .roman, vocabulary: vocabulary),
                       !roman.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) {
                 // Hindi/Hinglish wanted in Roman: the polish step transliterates Qwen's Devanagari properly.
                 text = roman
             } else {
                 // Apple's live text is already Roman Hinglish.
-                text = DictationCleanup.clean(apple, codeMode: style == .code)
+                text = fix(DictationCleanup.clean(apple, codeMode: style == .code))
                 if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style),
-                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script) { text = polished }
+                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = polished }
             }
+            // Learned fixes win over anything the polish step re-spelled.
+            if let learned { text = learned.apply(text) }
+            let raw = q?.text ?? apple
             self.mode = .idle
             guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }
             do {
                 try await self.inserter.insert(text, bundleID: self.dictationTarget)
                 self.capsule.model.phase = .inserted; self.capsule.relayout()
-                self.remember(dictation: text)
+                self.remember(dictation: text, raw: raw, app: appName)
+                self.wordLearner?.watch(inserted: text, bundleID: self.dictationTarget)
                 // Analytics: counts and the app only, never the dictated text.
                 Telemetry.record("dictation", ["words": .int(text.split(whereSeparator: \.isWhitespace).count),
                                                "app": .string(self.dictationTarget ?? "-"),
@@ -1934,4 +2000,20 @@ final class VoiceClock: @unchecked Sendable {
     func voiceEnd() -> Int64 { lock.lock(); defer { lock.unlock() }; return end }
     /// Seconds since the voice stopped; nil if no voice yet.
     func silenceSeconds() -> Double? { lock.lock(); defer { lock.unlock() }; return last.map { Date().timeIntervalSince($0) } }
+}
+
+/// One dictation in `dictations.json`.
+struct DictationEntry: Codable, Sendable, Equatable {
+    var text: String
+    var raw: String
+    var app: String
+    var at: Date
+}
+
+extension JSONDecoder {
+    static var iso8601: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
+}
+
+extension JSONEncoder {
+    static var iso8601: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
 }

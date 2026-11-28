@@ -193,3 +193,15 @@ import Testing
         #expect(a == b && a != c)
     }
 }
+
+
+@Suite struct LabsToolsTests {
+    @Test func everyLabsToolExistsAndIsHiddenByDefault() {
+        let names = Set(ToolRegistry.standard().all.map(\.name))
+        for tool in LabsTools.groups.values.flatMap({ $0 }) { #expect(names.contains(tool), "\(tool) missing from the catalog") }
+        let off = LabsTools.hidden(enabled: [])
+        #expect(off.contains("computer.do") && off.contains("whatsapp.send_message") && off.contains("files.trash"))
+        #expect(!off.contains("whatsapp.unread_summary") && !off.contains("spotify.play"))
+        #expect(!LabsTools.hidden(enabled: ["gmail"]).contains("gmail.send"))
+    }
+}

@@ -180,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return await Vocabulary.build(database: env.database, connectorNames: connectorNames)
                 }
                 voice.voiceLabEnabled = { prefsStore.snapshot.voiceLabEnabled }
+                let learner = WordLearner.live()
+                learner.enabled = { prefsStore.snapshot.dictationLearnFromDictation }
+                voice.wordLearner = learner
                 voice.listening.mode = { prefsStore.snapshot.listeningMode }
                 voice.onReport = { [weak self] said in self?.reportProblem(note: said) }
                 settingsWindow.onSettingsChanged = { [weak self, weak voice] snap in
@@ -349,6 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         account.access.onChange = { [weak self] new, old in self?.accessChanged(new, from: old) }
         account.access.onLimits = { [weak self] _ in self?.refreshAccountRows() }
+        NotificationCenter.default.addObserver(forName: .numentSpent, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.account.access.refreshUsageSoon() }
+        }
         settingsWindow.model.onAction = { [weak self, previous = settingsWindow.model.onAction] action in
             switch action {
             case "account.signOut": self?.signOut()
@@ -523,6 +529,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let last = voice?.lastDictation {
                 let preview = last.count > 40 ? String(last.prefix(40)) + "…" : last
                 menu.addItem(withTitle: "Copy last dictation: \u{201C}\(preview)\u{201D}", action: #selector(copyLastDictation), keyEquivalent: "").target = self
+                menu.addItem(withTitle: "Undo last dictation", action: #selector(undoLastDictation), keyEquivalent: "").target = self
             }
             if let until = voice?.listening.pausedUntil, until > Date() {
                 menu.addItem(withTitle: "Resume listening for \u{201C}Hey \(assistantName)\u{201D}", action: #selector(resumeListening), keyEquivalent: "").target = self
@@ -602,6 +609,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openSkills() { settingsWindow.show(page: .skills) }
+    @objc private func undoLastDictation() {
+        // The menu took focus; give it back to the app the text went into, then ⌘Z.
+        NSApp.hide(nil)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            if self?.voice?.undoLastDictation() != true { self?.voice?.showNotice("Nothing to undo. Click into the app and press ⌘Z.") }
+        }
+    }
+
     @objc private func copyLastDictation() {
         if voice?.copyLastDictation() == true { voice?.showNotice("Last dictation copied. Press ⌘V to paste.") }
     }
@@ -884,8 +900,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let cal = voice.calibrateWake(with: enrollClips), let data = try? JSONEncoder().encode(cal) {
                     try? env?.secrets.set("wake.calibration", String(decoding: data, as: UTF8.self))
                 }
-                m.enrollMessage = "Done. Only you can wake \(self.assistantName) now."
-                settingsStore.update { $0.voiceIDEnabled = true }
+                // "Only my voice" is a Labs switch in 1.1; enrolling still helps barge-in and the wake word when on.
+                m.enrollMessage = "Done. \(self.assistantName) knows your voice."
                 voice.applySettings(settingsStore.snapshot)
             } catch let e as VoiceIDError {
                 m.enrolled = [false, false, false]

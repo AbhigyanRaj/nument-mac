@@ -16,15 +16,19 @@ public struct UsageLimits: Codable, Sendable, Equatable {
     /// 0…1 of today's allowance used.
     public var usedFraction: Double
     public var resetsAt: Date?
+    /// Rupees spent today and the daily cap, when the server sends them (`usedTodayInr`, `dailyCapInr`).
+    public var usedInr: Double?
+    public var capInr: Double?
 
-    public init(usedFraction: Double, resetsAt: Date? = nil) {
+    public init(usedFraction: Double, resetsAt: Date? = nil, usedInr: Double? = nil, capInr: Double? = nil) {
         self.usedFraction = min(max(usedFraction, 0), 1)
         self.resetsAt = resetsAt
+        self.usedInr = usedInr
+        self.capInr = capInr
     }
 
-    /// "Today: 40% of your daily allowance, resets 12:00 AM"
+    /// "Today: ₹0.42 of ₹15 · resets 12:00 AM" (or "Today: 40% of your daily allowance · resets 12:00 AM").
     public func summary(timeZone: TimeZone = .current, locale: Locale = Locale(identifier: "en_US_POSIX")) -> String {
-        let pct = Int((usedFraction * 100).rounded())
         var reset = "12:00 AM"
         if let resetsAt {
             let f = DateFormatter()
@@ -33,7 +37,19 @@ public struct UsageLimits: Codable, Sendable, Equatable {
             f.dateFormat = "h:mm a"
             reset = f.string(from: resetsAt)
         }
-        return "Today: \(pct)% of your daily allowance, resets \(reset)"
+        if let usedInr, let capInr, capInr > 0 {
+            return "Today: \(Self.rupees(usedInr)) of \(Self.rupees(capInr)) · resets \(reset)"
+        }
+        let pct = Int((usedFraction * 100).rounded())
+        return "Today: \(pct)% of your daily allowance · resets \(reset)"
+    }
+
+    /// ₹0, ₹0.004 → "under ₹0.01", ₹0.42, ₹15.
+    static func rupees(_ v: Double) -> String {
+        if v <= 0 { return "₹0" }
+        if v < 0.01 { return "under ₹0.01" }
+        if v == v.rounded() { return "₹\(Int(v))" }
+        return "₹" + String(format: "%.2f", v)
     }
 }
 

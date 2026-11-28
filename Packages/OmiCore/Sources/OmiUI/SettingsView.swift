@@ -9,7 +9,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case terminal = "Terminal & coding"
     case memory = "Memory", aboutYou = "About you"
     case history = "History", speed = "Speed & cost"
-    case skills = "Skills", about = "About"
+    case skills = "Skills", labs = "Labs", about = "About"
     public var id: String { rawValue }
 
     var group: String {
@@ -19,7 +19,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
         case .history, .speed: "Activity"
-        case .skills, .about: "More"
+        case .skills, .labs, .about: "More"
         }
     }
     var symbol: String {
@@ -29,7 +29,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
         case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
-        case .skills: "sparkles"; case .about: "info.circle"
+        case .skills: "sparkles"; case .labs: "flask"; case .about: "info.circle"
         }
     }
 }
@@ -54,6 +54,7 @@ extension SettingsPage {
         case .history: ("clock.fill", 0x8E8E93, nil)
         case .speed: ("gauge.with.dots.needle.67percent", 0xFF9F0A, nil)
         case .skills: ("sparkles", 0xAF52DE, nil)
+        case .labs: ("flask.fill", 0x30B0C7, nil)
         case .about: ("info", 0x8E8E93, nil)
         }
     }
@@ -116,7 +117,7 @@ public final class SettingsModel {
     // Nument account (read-only here; actions go through `onAction`: "account.signIn", "account.signOut", "updates.check")
     public var accountEmail = ""
     public var accountStatus = ""
-    /// "Today: 40% of your daily allowance, resets 12:00 AM" (empty until the first heartbeat).
+    /// "Today: ₹0.42 of ₹15 · resets 12:00 AM" (empty until the first heartbeat).
     public var usageLine = ""
     public var usageFraction: Double?
     public var quietMode = false
@@ -124,10 +125,10 @@ public final class SettingsModel {
     public var followUpSeconds = 8.0
     public var launchAtLogin = true
     // Voice
-    public var heyOmi = true
-    public var plainOmi = true
+    public var heyOmi = false
+    public var plainOmi = false
     public var sensitivity = 0.5
-    public var voiceID = true
+    public var voiceID = false
     public var bargeIn = true
     public var earconVolume = 0.6
     // How Omi sounds ("" = automatic: best installed voice)
@@ -177,7 +178,15 @@ public final class SettingsModel {
     public var pageStatus: [String: [ConnectionRow]] = [:]
     public var cloudSpeechFallback = true
     public var listeningMode = "Smart"
-    public var echoCancellation = true
+    public var echoCancellation = false
+    // Labs
+    public var labsComputerControl = false
+    public var labsShellAndCode = false
+    public var labsWhatsAppSend = false
+    public var labsGmail = false
+    public var labsFileDelete = false
+    public var labsProactive = false
+    public var labsSpeakerBargeIn = false
     public var voiceLab = true
     // Status rows
     public var chromeProfiles: [ConnectionRow] = []
@@ -281,7 +290,11 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey
+        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey + labsKey
+    }
+
+    private var labsKey: String {
+        "|\(model.labsComputerControl)|\(model.labsShellAndCode)|\(model.labsWhatsAppSend)|\(model.labsGmail)|\(model.labsFileDelete)|\(model.labsProactive)|\(model.labsSpeakerBargeIn)"
     }
 
     private var proactiveKey: String {
@@ -321,6 +334,7 @@ public struct SettingsView: View {
         case .history: "Every task, with steps, timings and what was sent."
         case .speed: "How fast Omi is, and what it costs."
         case .skills: "Things Omi can do instantly."
+        case .labs: "Features still in development. Off by default; turn one on to try it."
         case .about: "Nument, with \(assistant) as your assistant."
         }
     }
@@ -360,23 +374,11 @@ public struct SettingsView: View {
             }
         case .voice:
             card {
-                row("\u{201C}Hey \(assistant)\u{201D}", "Wake phrase") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
                 row("Listening", "Smart: the mic (orange icon) is on only while you're at the Mac; off when locked, idle 5 min or in a call. The ⌥ key always works.") {
                     Picker("", selection: $model.listeningMode) { ForEach(["Smart", "Always", "Key only"], id: \.self) { Text($0) } }
                         .labelsHidden().frame(width: 130)
                 }
-                row("Echo cancellation", "On speakers, Omi never hears its own voice. Off only if your mic sounds muffled.") {
-                    Toggle("", isOn: $model.echoCancellation).toggleStyle(.switch)
-                }
-                row("\u{201C}\(assistant)\u{201D}", "Short wake word; may trigger by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
-                row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }
-                row("Only my voice", "Others can't wake Omi or hear personal things") {
-                    HStack(spacing: 10) {
-                        Button("Teach again") { model.onAction("voiceid.reteach") }.buttonStyle(SoftButtonStyle())
-                        Toggle("", isOn: $model.voiceID).toggleStyle(.switch)
-                    }
-                }
-                row("Interrupt by talking", "Omi stops when you start speaking") { Toggle("", isOn: $model.bargeIn).toggleStyle(.switch) }
+                row("Interrupt by talking", "With headphones, Omi stops when you start speaking. On speakers, tap ⌥.") { Toggle("", isOn: $model.bargeIn).toggleStyle(.switch) }
                 row("Sound volume", nil) { Slider(value: $model.earconVolume, in: 0...1).frame(width: 200) }
             }
             groupHeader("How Omi sounds")
@@ -493,6 +495,48 @@ public struct SettingsView: View {
             }
             examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
             Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
+        case .labs:
+            groupHeader("Voice")
+            card {
+                row("\u{201C}Hey \(assistant)\u{201D}", "Wake phrase. Still learning accents, so it can miss you or wake by mistake.") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
+                row("\u{201C}\(assistant)\u{201D}", "Short wake word; wakes by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
+                if model.heyOmi || model.plainOmi {
+                    row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }
+                }
+                row("Echo cancellation", "On speakers, Omi tries not to hear its own voice. Can make your mic sound muffled.") {
+                    Toggle("", isOn: $model.echoCancellation).toggleStyle(.switch)
+                }
+                row("Interrupt on speakers", "Talk over Omi without headphones. Needs echo cancellation.") {
+                    Toggle("", isOn: $model.labsSpeakerBargeIn).toggleStyle(.switch)
+                }
+                row("Only my voice", "Others can't wake Omi or hear personal things") {
+                    HStack(spacing: 10) {
+                        Button("Teach again") { model.onAction("voiceid.reteach") }.buttonStyle(SoftButtonStyle())
+                        Toggle("", isOn: $model.voiceID).toggleStyle(.switch)
+                    }
+                }
+            }
+            groupHeader("Actions")
+            card {
+                row("Control any app", "Omi clicks and types in apps it has no direct tool for. Slow, and can get it wrong.") {
+                    Toggle("", isOn: $model.labsComputerControl).toggleStyle(.switch)
+                }
+                row("Terminal and coding", "Run commands and hand work to Claude Code, Codex or OpenCode") {
+                    Toggle("", isOn: $model.labsShellAndCode).toggleStyle(.switch)
+                }
+                row("Send on WhatsApp", "Send, reply and call. Reading unread messages works without this.") {
+                    Toggle("", isOn: $model.labsWhatsAppSend).toggleStyle(.switch)
+                }
+                row("Gmail", "Inbox summary and sending from Gmail. Apple Mail works without this.") {
+                    Toggle("", isOn: $model.labsGmail).toggleStyle(.switch)
+                }
+                row("Move files to Trash", "Lets Omi delete files (it always asks first)") {
+                    Toggle("", isOn: $model.labsFileDelete).toggleStyle(.switch)
+                }
+                row("Suggestions and watchers", "Nudges before meetings, and \u{201C}tell me when Rahul replies\u{201D}") {
+                    Toggle("", isOn: $model.labsProactive).toggleStyle(.switch)
+                }
+            }
         case .skills:
             examplesCard(["What's my battery at?", "Set volume to 30", "Open Slack", "Find the PDF I downloaded yesterday", "Clean up my Downloads"], title: "Your Mac")
             examplesCard(["Remember that my sister's birthday is 12 March", "What did I promise Rahul?", "Make a note: call the bank"], title: "Memory and notes")

@@ -144,6 +144,13 @@ final class SettingsWindowController {
         model.listeningMode = Self.listeningNames.first { $0.0 == s.listeningMode }?.1 ?? "Smart"
         model.voiceLab = s.voiceLabEnabled
         model.echoCancellation = s.echoCancellation
+        model.labsComputerControl = s.labsComputerControl
+        model.labsShellAndCode = s.labsShellAndCode
+        model.labsWhatsAppSend = s.labsWhatsAppSend
+        model.labsGmail = s.labsGmail
+        model.labsFileDelete = s.labsFileDelete
+        model.labsProactive = s.labsProactive
+        model.labsSpeakerBargeIn = s.labsSpeakerBargeIn
         model.codingEngine = s.devCodingEngine.displayName
         model.errorReports = s.privacyErrorReports
         loadProactive(s)
@@ -312,6 +319,13 @@ final class SettingsWindowController {
             if s.voiceLabEnabled && !m.voiceLab { VoiceLab.deleteAll() }
             s.voiceLabEnabled = m.voiceLab
             s.echoCancellation = m.echoCancellation
+            s.labsComputerControl = m.labsComputerControl
+            s.labsShellAndCode = m.labsShellAndCode
+            s.labsWhatsAppSend = m.labsWhatsAppSend
+            s.labsGmail = m.labsGmail
+            s.labsFileDelete = m.labsFileDelete
+            s.labsProactive = m.labsProactive
+            s.labsSpeakerBargeIn = m.labsSpeakerBargeIn
             s.devCodingEngine = CodingEngine.allCases.first { $0.displayName == m.codingEngine } ?? .claude
             s.privacyErrorReports = m.errorReports
             Self.saveProactive(m, into: &s)

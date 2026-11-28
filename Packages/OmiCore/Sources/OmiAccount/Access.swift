@@ -137,6 +137,19 @@ public final class AccessController {
         set(.active)
     }
 
+    private var usageRefresh: Task<Void, Never>?
+
+    /// Something just spent money (an AI call): re-check in 10 s so Settings shows fresh spend. Calls in the window share one check.
+    public func refreshUsageSoon(after delay: Duration = .seconds(10)) {
+        guard usageRefresh == nil, store.accessToken != nil else { return }
+        usageRefresh = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self else { return }
+            self.usageRefresh = nil
+            await self.check()
+        }
+    }
+
     public func signOut() {
         store.update {
             $0.accessToken = nil

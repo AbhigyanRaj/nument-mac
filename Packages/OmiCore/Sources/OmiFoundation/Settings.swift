@@ -72,6 +72,14 @@ public enum SettingsKeys {
     public static let proactiveQuietStart = "proactive.quiet.start"
     public static let proactiveQuietEnd = "proactive.quiet.end"
     public static let proactiveMemoryReview = "proactive.memoryReview"
+    /// Labs (Settings → Labs): unfinished features, off by default.
+    public static let labsComputerControl = "labs.computerControl"
+    public static let labsShellAndCode = "labs.shellAndCode"
+    public static let labsWhatsAppSend = "labs.whatsappSend"
+    public static let labsGmail = "labs.gmail"
+    public static let labsFileDelete = "labs.fileDelete"
+    public static let labsProactive = "labs.proactive"
+    public static let labsSpeakerBargeIn = "labs.speakerBargeIn"
     public static let featureFlagPrefix = "ff."
 
     /// Every key the app owns (excluding `settings.schemaVersion`), including `ff.*`.
@@ -242,7 +250,7 @@ extension CodingEngine: SettingValueConvertible {}
 
 /// Immutable copy of every setting, safe to hand to actors (they never touch `UserDefaults`).
 public struct SettingsSnapshot: Sendable, Equatable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
     public static let defaultAssistantName = "Omi"
     public static let defaultBackupFolder = "~/Library/Mobile Documents/com~apple~CloudDocs/Nument Backups"
 
@@ -270,15 +278,15 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var wakeMic = "builtIn"
     public var listeningMode = ListeningMode.smart
     /// Echo cancellation when Omi speaks through speakers (so it never hears itself). Off = raw mic always.
-    public var echoCancellation = true
+    public var echoCancellation = false
     /// Keep the last 100 voice requests on this Mac for 7 days to measure accuracy (owner opt-in).
     public var voiceLabEnabled = true
     public var useAirPodsMicWhileActive = true
-    public var wakeHeyEnabled = true
-    public var wakePlainEnabled = true
+    public var wakeHeyEnabled = false
+    public var wakePlainEnabled = false
     public var wakeHeySensitivity = 0.5
     public var wakePlainSensitivity = 0.5
-    public var voiceIDEnabled = true
+    public var voiceIDEnabled = false
     public var gestureKey = GestureKey.control
     public var doubleTapWindowMs = 250
     public var fasterSingleTap = false
@@ -286,7 +294,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var asrCloudFallback = true
     public var dictationPolish = true
     public var dictationHindiScript = HindiScript.roman
-    public var dictationLearnFromDictation = false
+    public var dictationLearnFromDictation = true
     public var llmDailyCapINR = 50.0
     public var llmTaskCapINR = 5.0
     public var llmFxINRperUSD = 88.0
@@ -319,6 +327,15 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var proactiveQuietStart = 22 * 60
     public var proactiveQuietEnd = 7 * 60
     public var proactiveMemoryReview = true
+    /// Labs: still in development, off until the owner turns them on.
+    public var labsComputerControl = false
+    public var labsShellAndCode = false
+    public var labsWhatsAppSend = false
+    public var labsGmail = false
+    public var labsFileDelete = false
+    public var labsProactive = false
+    /// Talking over Omi while it plays through the laptop speakers (needs echo cancellation). Headphones always work.
+    public var labsSpeakerBargeIn = false
     public var featureFlags = FeatureFlags()
 
     public init() {}
@@ -446,6 +463,13 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.proactiveQuietStart, \.proactiveQuietStart),
             field(K.proactiveQuietEnd, \.proactiveQuietEnd),
             field(K.proactiveMemoryReview, \.proactiveMemoryReview),
+            field(K.labsComputerControl, \.labsComputerControl),
+            field(K.labsShellAndCode, \.labsShellAndCode),
+            field(K.labsWhatsAppSend, \.labsWhatsAppSend),
+            field(K.labsGmail, \.labsGmail),
+            field(K.labsFileDelete, \.labsFileDelete),
+            field(K.labsProactive, \.labsProactive),
+            field(K.labsSpeakerBargeIn, \.labsSpeakerBargeIn),
         ]
         return base + FeatureFlag.allCases.map(flagField)
     }()
@@ -519,6 +543,13 @@ public struct SettingsKeyRename: Sendable, Equatable {
 public enum SettingsMigrations {
     /// Append-only list of key renames. Empty at schema version 1.
     public static let renames: [SettingsKeyRename] = []
+    /// Keys whose stored value is cleared once when upgrading past `version`, so a changed default applies to
+    /// existing installs too. v2 (Nument 1.1): wake word, echo cancellation and voice ID moved to Labs (off);
+    /// learning words from dictation turned on.
+    public static let resets: [(version: Int, keys: [String])] = [
+        (2, [SettingsKeys.wakeHeyEnabled, SettingsKeys.wakePlainEnabled, SettingsKeys.echoCancellation,
+             SettingsKeys.voiceIDEnabled, SettingsKeys.dictationLearn]),
+    ]
 }
 
 // MARK: - Store
@@ -610,6 +641,12 @@ public final class SettingsStore {
                     defaults.set(value, forKey: rename.to)
                 }
                 defaults.removeObject(forKey: rename.from)
+            }
+        }
+        // Fresh installs (no stored version) have nothing to reset.
+        if stored > 0 {
+            for reset in SettingsMigrations.resets where reset.version > stored && reset.version <= version {
+                for key in reset.keys { defaults.removeObject(forKey: key) }
             }
         }
         defaults.set(version, forKey: SettingsKeys.schemaVersion)

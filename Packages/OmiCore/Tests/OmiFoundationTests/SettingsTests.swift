@@ -39,7 +39,7 @@ final class TestDefaults {
         #expect(Set(keys).count == keys.count)
         #expect(keys.contains("ff.speculativeLLM"))
         #expect(keys.contains("wake.plain.sensitivity"))
-        #expect(keys.count == 64 + FeatureFlag.allCases.count)   // +assistantName, +analyticsConsent, +omiKey, +3 per-voice options, +8 proactive, +listening mode, +voice lab, +codingEngine, +2 error reports
+        #expect(keys.count == 71 + FeatureFlag.allCases.count)   // +assistantName, +analyticsConsent, +omiKey, +3 per-voice options, +8 proactive, +listening mode, +voice lab, +codingEngine, +2 error reports
         #expect(keys.contains("privacy.errorReports") && SettingsSnapshot().privacyErrorReports == false)
         #expect(SettingsSnapshot().privacyErrorReportsEndpoint.isEmpty)
         #expect(keys.contains("proactive.brief.minutes"))
@@ -131,6 +131,23 @@ final class TestDefaults {
         #expect(store.snapshot.ownerName == "Old Name")
         #expect(td.defaults.object(forKey: "owner.displayName") == nil)
         #expect(td.defaults.integer(forKey: SettingsKeys.schemaVersion) == 2)
+    }
+
+    @Test func v2MovesUnfinishedVoiceFeaturesToLabs() throws {
+        let td = try TestDefaults()
+        td.defaults.set(1, forKey: SettingsKeys.schemaVersion)
+        td.defaults.set(true, forKey: SettingsKeys.wakeHeyEnabled)
+        td.defaults.set(true, forKey: SettingsKeys.echoCancellation)
+        td.defaults.set(true, forKey: SettingsKeys.quietMode)
+        let store = SettingsStore(defaults: td.defaults)
+        #expect(!store.snapshot.wakeHeyEnabled)
+        #expect(!store.snapshot.echoCancellation)
+        #expect(store.snapshot.quietMode)          // untouched keys keep the owner's choice
+        #expect(store.snapshot.dictationLearnFromDictation)
+        #expect(!store.snapshot.labsComputerControl)
+        // Choices made after the upgrade stick.
+        store.update { $0.wakeHeyEnabled = true }
+        #expect(SettingsStore(defaults: td.defaults).snapshot.wakeHeyEnabled)
     }
 
     @Test func resetAllRestoresDefaults() throws {
