@@ -5,12 +5,47 @@
   "source": "ET gateway guide, Nov 2026 (cachedInput null = no cached discount)",
   "fxINRperUSD": 88,
   "models": {
-    "gpt-6-luna": { "input": 0.10, "cachedInput": 0.01, "output": 0.50 },
-    "gpt-6.1-terra": { "input": 1.00, "cachedInput": 0.05, "output": 5.00 },
-    "gpt-6.1-sol": { "input": 2.00, "cachedInput": 0.10, "output": 10.00 },
-    "gemini-3.8-flash": { "input": 0.75, "cachedInput": null, "output": 3.75 },
-    "gemini-3.5-flash-lite": { "input": 0.30, "cachedInput": null, "output": 2.50 },
-    "gemini-3.5-flash": { "input": 0.50, "cachedInput": null, "output": 3.00, "note": "Google list price for 3.x Flash; not in the gateway guide" },
-    "gemini-2.5-computer-use-preview-10-2025": { "input": 1.25, "cachedInput": null, "output": 10.00, "note": "Google list price (<=200k prompt)" }
+    "gpt-6-luna": {
+      "input": 0.1,
+      "cachedInput": 0.01,
+      "output": 0.5
+    },
+    "gpt-6.1-terra": {
+      "input": 1.0,
+      "cachedInput": 0.05,
+      "output": 5.0
+    },
+    "gpt-6.1-sol": {
+      "input": 2.0,
+      "cachedInput": 0.1,
+      "output": 10.0
+    },
+    "gemini-3.8-flash": {
+      "input": 0.75,
+      "cachedInput": null,
+      "output": 3.75
+    },
+    "gemini-3.5-flash-lite": {
+      "input": 0.3,
+      "cachedInput": null,
+      "output": 2.5
+    },
+    "gemini-3.5-flash": {
+      "input": 0.5,
+      "cachedInput": null,
+      "output": 3.0,
+      "note": "Google list price for 3.x Flash; not in the gateway guide"
+    },
+    "gemini-2.5-computer-use-preview-10-2025": {
+      "input": 1.25,
+      "cachedInput": null,
+      "output": 10.0,
+      "note": "Google list price (<=200k prompt)"
+    },
+    "gemini-2.5-flash-lite": {
+      "input": 0.1,
+      "cachedInput": null,
+      "output": 0.4
+    }
   }
 }

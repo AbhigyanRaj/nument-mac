@@ -11,7 +11,7 @@ import Testing
         let expected: [Job: (String, String?)] = [
             .agent: ("gpt-6-luna", "gemini-3.8-flash"), .chat: ("gemini-3.5-flash-lite", "gpt-6-luna"),
             .vision: ("gemini-3.8-flash", "gpt-6.1-sol"), .hard: ("gpt-6.1-sol", "gemini-4-argon"),
-            .polish: ("gpt-6-luna", nil), .summarize: ("gpt-6-luna", "gemini-3.8-flash"),
+            .polish: ("gemini-2.5-flash-lite", "gpt-6-luna"), .summarize: ("gpt-6-luna", "gemini-3.8-flash"),
             .extractMemory: ("gpt-6-luna", "gemini-3.8-flash"), .classify: ("gpt-6-luna", nil),
             .computer: ("gemini-3.5-flash-lite", "gpt-6-luna"), .computerVision: ("gemini-3.5-flash-lite", "gemini-3.8-flash"),
         ]
@@ -45,8 +45,8 @@ import Testing
         let targets = try await router.targets(for: .agent)
         #expect(targets.map(\.model.rawValue) == ["gemini-3.8-flash"])
         #expect(targets[0].isFallback)
-        // No fallback for polish → nothing available.
-        await #expect(throws: LLMError.allProvidersUnavailable) { _ = try await router.targets(for: .polish) }
+        // No fallback for classify → nothing available.
+        await #expect(throws: LLMError.allProvidersUnavailable) { _ = try await router.targets(for: .classify) }
         clock.advance(by: .seconds(121))
         #expect(try await router.targets(for: .agent).count == 2)
     }
