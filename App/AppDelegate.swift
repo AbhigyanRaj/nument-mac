@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var assistantName: String { settingsStore.snapshot.assistantDisplayName }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Crash and hang reports (MetricKit) once analytics are set up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { CrashReporter.shared.start() }
         // One Omi at a time (e.g. the installed app and a dev build): hand over to the running one.
         let me = ProcessInfo.processInfo.processIdentifier
         if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? OmiIdentifiers.bundleID)

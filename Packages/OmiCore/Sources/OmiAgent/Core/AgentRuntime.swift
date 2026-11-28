@@ -976,9 +976,23 @@ public actor AgentRuntime {
                 let pack = ToolPack(rawValue: ((try? JSONValue.parse(call.argumentsJSON))?["pack"]?.stringValue ?? ""))
                 if dynamicPacks.contains(pack), !tools.packs.contains(pack) { await addConnectorPack(pack) }
                 if tools.packs.contains(pack) {
+                    let names = tools.all.filter { $0.pack == pack && $0.exposedToModel && !LabsTools.isHidden($0.name) }.map(\.name).joined(separator: ", ")
+                    // Asking for the same pack again: the model is stuck. Tell it once what's there, then stop the loop.
+                    let repeatKey = "tools.load|" + pack.rawValue
+                    if seen.contains(repeatKey + "|2") {
+                        if let stop = try await flushBatch(&batch, into: &parts, run, masker: masker) { return .stop(stop) }
+                        run.say(AgentCopy.loop(run.language))
+                        return .stop(run.outcome(.needsInput, usedLLM: true))
+                    }
+                    if seen.contains(repeatKey) {
+                        seen.insert(repeatKey + "|2")
+                        parts.append((index, Self.errorPart(call, "already_loaded",
+                            "The \(pack.rawValue) tools are already loaded: \(names). Call one of them now, load a different pack, or call report_unsupported.")))
+                        continue
+                    }
+                    seen.insert(repeatKey)
                     packs.insert(pack)
                     loadedPacks.insert(pack)
-                    let names = tools.all.filter { $0.pack == pack }.map(\.name).joined(separator: ", ")
                     parts.append((index, Self.payloadPart(call, ["ok": true, "summary": .string("Loaded: \(names)")])))
                 } else {
                     parts.append((index, Self.errorPart(call, "unknown_pack", "No pack named \(pack.rawValue).")))

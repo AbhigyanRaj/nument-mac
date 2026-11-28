@@ -227,6 +227,10 @@ final class VoiceCoordinator {
     /// Smart listening: when the owner isn't at the Mac the mic is fully closed (no orange icon).
     let listening = ListeningPolicy()
     private(set) var micClosed = false
+    /// What Omi last said (for "say that again").
+    private var lastSpokenReply = ""
+    /// "Speak slower/faster" for this session, on top of Settings' speed.
+    private var speechRateOffset = 0.0
     /// Meeting notes are recording: keep the mic running (and let meeting chunks know when a dictation needs Qwen).
     var holdMicForMeeting = false {
         didSet {
@@ -988,7 +992,7 @@ final class VoiceCoordinator {
         }
         if let runtime { let quiet = snapshot.quietMode; Task { await runtime.setQuietMode(quiet) } }
         if let speech { let c = Self.speechConfiguration(snapshot); Task { await speech.update(configuration: c) } }
-        let rate = Float(snapshot.voiceRate)
+        let rate = Float(snapshot.voiceRate + speechRateOffset)
         Task { @AudioActor [engine] in engine.speechRate = rate }
         let wake = snapshot.wakeHeyEnabled || snapshot.wakePlainEnabled
         if wake != wakeEnabled {
@@ -1146,8 +1150,41 @@ final class VoiceCoordinator {
             && ["copy", "paste", "give", "again"].contains { t.contains($0) }
     }
 
+    /// Instant commands answered without the AI: repeat the last reply, speak slower/faster, undo the last dictation.
+    enum InstantCommand: Equatable { case repeatLast, slower, faster, undoDictation }
+
+    static func instantCommand(_ said: String) -> InstantCommand? {
+        let t = said.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+        let words = t.split(separator: " ").count
+        guard words <= 6 else { return nil }
+        if ["say that again", "say it again", "repeat that", "repeat", "come again", "what did you say", "phir se bolo",
+            "dobara bolo", "fir se bolo", "ek baar aur bolo", "sorry what"].contains(where: { t == $0 || t.hasSuffix($0) }) { return .repeatLast }
+        if ["speak slower", "talk slower", "slower please", "slow down", "dheere bolo", "aaram se bolo"].contains(where: { t.contains($0) }) { return .slower }
+        if ["speak faster", "talk faster", "faster please", "jaldi bolo", "speed up"].contains(where: { t.contains($0) }) { return .faster }
+        if ["undo that dictation", "undo the dictation", "undo last dictation", "undo dictation", "delete what i dictated"].contains(where: { t.contains($0) }) {
+            return .undoDictation
+        }
+        return nil
+    }
+
+    private func runInstant(_ cmd: InstantCommand) {
+        mode = .idle
+        switch cmd {
+        case .repeatLast:
+            endConversation(say: lastSpokenReply.isEmpty ? "I haven't said anything yet." : lastSpokenReply)
+        case .slower, .faster:
+            speechRateOffset = max(-0.3, min(0.3, speechRateOffset + (cmd == .slower ? -0.12 : 0.12)))
+            let rate = Float(settingsSnapshot().voiceRate + speechRateOffset)
+            Task { @AudioActor [engine] in engine.speechRate = rate }
+            endConversation(say: cmd == .slower ? "Okay, I'll speak slower." : "Okay, a bit faster.")
+        case .undoDictation:
+            endConversation(say: undoLastDictation() ? "Undone." : "I can only undo the last dictation in the same app, right after it.")
+        }
+    }
+
     private func run(_ said: String, source: InputSource) {
         if let reply = interceptUtterance?(said) { mode = .idle; endConversation(say: reply); return }   // "done" after a nudge
+        if let cmd = Self.instantCommand(said) { runInstant(cmd); return }
         if Self.isCopyLastDictation(said) {
             mode = .idle
             let ok = copyLastDictation()
@@ -1277,6 +1314,8 @@ final class VoiceCoordinator {
                         }
                     } else if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(outSpoken) }
                     voiceOut?.finish()
+                    let full = outSpoken.isEmpty ? spoken : outSpoken
+                    if !full.isEmpty { self.lastSpokenReply = full }
                     if !steps.isEmpty, outcome.status != .failed {
                         self.panel.model.state = .done(summary: outSpoken.isEmpty ? "Done." : outSpoken, steps: steps, undoLabel: nil, cost: nil)
                     } else if !outSpoken.isEmpty {

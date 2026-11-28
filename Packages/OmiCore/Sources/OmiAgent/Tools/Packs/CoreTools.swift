@@ -102,7 +102,7 @@ enum CoreTools {
     /// sources first, then Google; cached. Not for opening a site (web.open_or_search does that).
     static let webSearch = ToolDefinition(
         name: "web.search",
-        description: "Search the web for fresh facts: news, weather, prices, scores, rates, or anything recent or that you're unsure of. Returns the top results; answer from them in one short line and name the source.",
+        description: "Look up fresh facts to answer a question yourself: news, weather, prices, scores, rates, recent events. Answer from the results in one short line and name the source. When the owner says \"search for…\", \"google…\" or \"look up… in Chrome\", they want to see results: use web.open_or_search instead.",
         schema: .object([
             .init("query", .string(description: "Search words, e.g. 'weather Delhi today'")),
             .init("kind", .string(enumValues: ["auto", "news", "weather", "facts", "fx"]), required: false),

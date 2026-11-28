@@ -106,4 +106,5 @@
   expect:
     tools_any:
       - web.open_or_search: { query: "makemytrip" }
+      - chrome.open: { url: "makemytrip" }
     max_words: 20
