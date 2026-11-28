@@ -94,10 +94,10 @@ public actor MeetingRecorder {
 
     /// Creates the meeting row and temp folder. Returns the meeting id (the current one if already recording).
     @discardableResult
-    public func start(title: String? = nil, calendarEventID: String? = nil) async throws -> String {
+    public func start(title: String? = nil, calendarEventID: String? = nil, platform: String = "meet") async throws -> String {
         if let meetingID { return meetingID }
         let now = clock.now
-        let id = try await store.createMeeting(title: title, calendarEventID: calendarEventID, startedAt: now)
+        let id = try await store.createMeeting(title: title, calendarEventID: calendarEventID, platform: platform, startedAt: now)
         directory = try configuration.tempFiles.directory(for: id)
         meetingID = id
         startedAt = now

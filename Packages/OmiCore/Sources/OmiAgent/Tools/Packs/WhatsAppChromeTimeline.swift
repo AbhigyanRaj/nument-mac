@@ -331,7 +331,25 @@ enum TimelinePack {
 
 /// Google Meet notes (Step 25.4): search transcripts and read the latest meeting's notes.
 enum MeetingsPack {
-    static let all: [ToolDefinition] = [search, recent]
+    static let all: [ToolDefinition] = [search, recent, ask]
+
+    static let ask = ToolDefinition(
+        name: "meetings.ask",
+        description: "Answer a question about one recorded meeting (the latest by default, or one matching `meeting` by title or app), from its notes and transcript. e.g. 'what did Rahul say about pricing in the last meeting?'",
+        schema: .object([.init("question", .string()),
+                         .init("meeting", .string(description: "title words or app (zoom, meet); empty = latest"), required: false)]),
+        risk: .safe, timeout: .seconds(20), pack: .meetings, outputClass: .c2, untrustedOutput: true
+    ) { args, ctx in
+        guard let store = ctx.services.meetings, let qa = ctx.services.meetingQA else { return .fail("Meeting notes are off.") }
+        let rows = try await store.recentMeetings(limit: 20)
+        guard !rows.isEmpty else { return .ok("No recorded meetings yet.") }
+        let want = (args.string("meeting") ?? "").lowercased().trimmingCharacters(in: .whitespaces)
+        let match = want.isEmpty || ["last", "latest", "recent"].contains(want) ? rows.first
+            : rows.first { ($0.title ?? "").lowercased().contains(want) || $0.platform.lowercased().contains(want) } ?? rows.first
+        guard let m = match else { return .ok("No recorded meetings yet.") }
+        let answer = try await qa.answer(try ToolKit.required(args, "question"), meetingID: m.id)
+        return .ok("\(m.title ?? "Meeting"): \(answer)")
+    }
 
     static let search = ToolDefinition(
         name: MeetingsSearch.name, description: MeetingsSearch.description + " e.g. 'what did Priya say about the launch?'",

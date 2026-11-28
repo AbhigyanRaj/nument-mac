@@ -23,12 +23,15 @@ public struct AudioProcessInfo: Sendable, Hashable {
     public let bundleID: String?
     /// The process is currently playing audio.
     public let isRunningOutput: Bool
+    /// The process is currently recording from a microphone (a call is on).
+    public let isRunningInput: Bool
 
-    public init(objectID: AudioObjectID, pid: pid_t, bundleID: String?, isRunningOutput: Bool) {
+    public init(objectID: AudioObjectID, pid: pid_t, bundleID: String?, isRunningOutput: Bool, isRunningInput: Bool = false) {
         self.objectID = objectID
         self.pid = pid
         self.bundleID = bundleID
         self.isRunningOutput = isRunningOutput
+        self.isRunningInput = isRunningInput
     }
 }
 
@@ -44,7 +47,8 @@ public enum AudioProcesses {
             AudioProcessInfo(
                 objectID: id, pid: pid_t(bitPattern: uint32(id, kAudioProcessPropertyPID) ?? 0),
                 bundleID: string(id, kAudioProcessPropertyBundleID),
-                isRunningOutput: (uint32(id, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0)
+                isRunningOutput: (uint32(id, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0,
+                isRunningInput: (uint32(id, kAudioProcessPropertyIsRunningInput) ?? 0) != 0)
         }
     }
 

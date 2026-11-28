@@ -107,12 +107,13 @@ enum Brain {
             gmail = { @Sendable in await MainActor.run { google.mail() } }
             calendar = { @Sendable in await MainActor.run { google.calendar() } }
         }
-        let services = ToolServices(apps: { appResolver }, gmail: gmail, calendar: calendar,
+        var services = ToolServices(apps: { appResolver }, gmail: gmail, calendar: calendar,
                                     memory: env.memory, recall: recall, secrets: env.secrets,
                                     whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
                                     timeline: env.timeline, lexicon: lexicon, meetings: meetings,
                                     watchers: ProactiveStore(env.database),
                                     computer: ComputerSetup.makeAgent(llm: llm, secrets: env.secrets, bridge: bridge))
+        services.meetingQA = meetings.map { MeetingQA(store: $0, llm: llm) }
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res, assistantName: assistantName),
             confirmations: confirmations, services: services, rules: rules,

@@ -227,6 +227,16 @@ final class VoiceCoordinator {
     /// Smart listening: when the owner isn't at the Mac the mic is fully closed (no orange icon).
     let listening = ListeningPolicy()
     private(set) var micClosed = false
+    /// Meeting notes are recording: keep the mic running (and let meeting chunks know when a dictation needs Qwen).
+    var holdMicForMeeting = false {
+        didSet {
+            guard holdMicForMeeting != oldValue else { return }
+            if holdMicForMeeting { openMic {} } else { applyListeningPolicy() }
+        }
+    }
+    let meetingASRGate = MeetingASRGate()
+    /// The hearing model, shared with meeting notes.
+    var qwenEngine: QwenGGUF? { qwen }
     private var policyTimer: Timer?
 
     private func startListeningPolicy() {
@@ -241,6 +251,8 @@ final class VoiceCoordinator {
     /// Opens or closes the mic for the wake word; only while nothing else is happening.
     func applyListeningPolicy() {
         guard audioStarted, mode == .idle, !isSpeaking, !panel.isVisible else { return }
+        // Meeting notes need the mic whatever the wake-word policy says.
+        if holdMicForMeeting { if micClosed { openMic {} }; return }
         let reason = listening.decide()
         if reason == .listening {
             if micClosed { openMic { [weak self] in self?.startWakeListening() } }
@@ -1377,6 +1389,7 @@ final class VoiceCoordinator {
     }
 
     func cancelAll() {
+        meetingASRGate.set(false)
         Task { await runtime?.cancelSpeculation() }
         speculatedText = ""
         unduck()
@@ -1489,6 +1502,7 @@ final class VoiceCoordinator {
         mode = .dictating
         finalText = ""; interimText = ""
         dictationTarget = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        meetingASRGate.set(true)
         dictationWindowTitle = WordLearner.frontWindowTitle()
         capsule.model.phase = .listening
         capsule.model.preview = ""
@@ -1546,6 +1560,7 @@ final class VoiceCoordinator {
             if let learned { text = learned.apply(text) }
             let raw = q?.text ?? apple
             self.mode = .idle
+            self.meetingASRGate.set(false)
             guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }
             do {
                 try await self.inserter.insert(text, bundleID: self.dictationTarget)

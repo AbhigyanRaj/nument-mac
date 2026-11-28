@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gestures = GestureTap()
     private lazy var settingsStore = SettingsStore()
     private lazy var settingsWindow = SettingsWindowController(store: settingsStore)
+    private lazy var numentWindow = NumentWindowController()
+    private let meetingPill = MeetingPillController()
     private lazy var onboarding = OnboardingWindowController()
     private var gesturesRunning = false
     private var env: AppEnvironment?
@@ -199,26 +201,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
                 voice.polishSettings = { (prefsStore.snapshot.dictationPolish, prefsStore.snapshot.dictationHindiScript) }
                 do {
+                    // Meeting notes: any call app (no extension needed); the Chrome extension adds Meet speaker names.
+                    let qwenForMeetings = voice.qwenEngine, gate = voice.meetingASRGate
+                    let hintsForMeetings = learner.store
+                    let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: self.bridge, timeline: env.recorder,
+                                                micRing: voice.micRing, llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database),
+                                                transcriber: HybridChunkTranscriber(qwen: qwenForMeetings, dictating: gate,
+                                                                                    hints: { hintsForMeetings.vocabulary }))
+                    let store = settingsStore
+                    // No meeting notes while Nument access is paused (they use the AI).
+                    mc.mode = { [weak self] in (self?.featuresAllowed ?? true) ? store.snapshot.meetingsMode : .never }
+                    let alwaysKey = "meetings.alwaysApps"
+                    mc.alwaysApps = { Set(OmiIdentifiers.defaults.stringArray(forKey: alwaysKey) ?? []) }
+                    mc.rememberAlways = { platform in
+                        var list = Set(OmiIdentifiers.defaults.stringArray(forKey: alwaysKey) ?? [])
+                        list.insert(platform)
+                        OmiIdentifiers.defaults.set(Array(list).sorted(), forKey: alwaysKey)
+                    }
+                    mc.ask = { [weak voice] app in
+                        let yes = await voice?.askYesNo(badge: app, question: "Take notes for this \(app) call?",
+                                                        body: "Nument transcribes on this Mac, shows the transcript live, and writes a summary with your tasks. Audio is deleted after the call.",
+                                                        primary: "Take notes") ?? false
+                        return yes ? .yes : .no
+                    }
+                    mc.notify = { [weak voice] text in voice?.showNotice(text) }
+                    mc.holdMic = { [weak voice] on in voice?.holdMicForMeeting = on }
+                    mc.offerReminders = { [weak voice] items in
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(5))
+                            let list = items.prefix(6).map { "• " + $0 }.joined(separator: "\n")
+                            let ok = await voice?.askYesNo(badge: "Meeting notes", question: "Add your \(items.count == 1 ? "task" : "\(items.count) tasks") as reminders?",
+                                                           body: list, primary: "Add reminders") ?? false
+                            if ok { voice?.submitTyped("Add these as reminders: " + items.prefix(6).joined(separator: "; ")) }
+                        }
+                    }
+                    mc.onChange = { [weak self] in self?.meetingsChanged() }
+                    self.meetings = mc
+                    numentWindow.meetings = mc
+                    numentWindow.voice = voice
+                    numentWindow.learnedWords = learner.store
+                    voice.onDictationsChanged = { [weak self] in self?.numentWindow.refreshDictations() }
+                    meetingPill.model.onOpen = { [weak self] in self?.numentWindow.showMeeting(self?.meetings?.liveMeetingID) }
+                    meetingPill.model.onStop = { [weak self] in self?.meetings?.stopNow() }
+                    voice.inCall = { [weak mc] in mc?.callActive == true }
                     if let bridge = self.bridge {
-                        let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: bridge, timeline: env.recorder,
-                                                    micRing: voice.micRing, llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database))
-                        let store = settingsStore
-                        // No meeting notes while Nument access is paused (they use the AI).
-                        mc.mode = { [weak self] in (self?.featuresAllowed ?? true) ? store.snapshot.meetingsMode : .never }
-                        mc.ask = { [weak voice] title in
-                            await voice?.askYesNo(badge: "Google Meet", question: "Take notes for \(title)?",
-                                                  body: "Nument transcribes on this Mac and writes a summary with your action items. Audio is deleted after the call.",
-                                                  primary: "Take notes") ?? false
-                        }
-                        mc.notify = { [weak voice] text in voice?.showNotice(text) }
-                        self.meetings = mc
-                        voice.inCall = { [weak mc] in
-                            mc?.callActive == true || NSWorkspace.shared.runningApplications.contains {
-                                $0.bundleIdentifier == "us.zoom.CptHost" || $0.localizedName == "CptHost"   // Zoom meeting window
-                            }
-                        }
                         for session in bridge.sessions { mc.handle(.connected(session)) }  // profiles that connected before us
                     }
+                    mc.startDetecting()
                     let runtime = try Brain.makeRuntime(env: env, ownerName: settingsStore.snapshot.ownerName,
                                                         assistantName: assistantName, confirmations: voice.confirmationsHandler,
                                                         bridge: self.bridge, meetings: self.meetings?.store, google: env.google)
@@ -524,6 +553,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else if !featuresAllowed {
                 menu.addItem(withTitle: "Nument is paused…", action: #selector(showAccessFromMenu), keyEquivalent: "").target = self
             }
+            menu.addItem(withTitle: "Open Nument…", action: #selector(openNument), keyEquivalent: "").target = self
+            if meetings?.isRecording == true {
+                menu.addItem(withTitle: "Stop meeting notes", action: #selector(stopMeetingNotes), keyEquivalent: "").target = self
+            } else if meetings != nil {
+                menu.addItem(withTitle: "Start meeting notes", action: #selector(startMeetingNotes), keyEquivalent: "").target = self
+            }
             menu.addItem(withTitle: "Talk to \(assistantName)  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
             menu.addItem(withTitle: "What can I say?", action: #selector(openSkills), keyEquivalent: "").target = self
             if let last = voice?.lastDictation {
@@ -531,7 +566,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menu.addItem(withTitle: "Copy last dictation: \u{201C}\(preview)\u{201D}", action: #selector(copyLastDictation), keyEquivalent: "").target = self
                 menu.addItem(withTitle: "Undo last dictation", action: #selector(undoLastDictation), keyEquivalent: "").target = self
             }
-            if let until = voice?.listening.pausedUntil, until > Date() {
+            let wakeOn = settingsStore.snapshot.wakeHeyEnabled || settingsStore.snapshot.wakePlainEnabled
+            if !wakeOn {
+                // Wake word is a Labs feature: nothing to pause.
+            } else if let until = voice?.listening.pausedUntil, until > Date() {
                 menu.addItem(withTitle: "Resume listening for \u{201C}Hey \(assistantName)\u{201D}", action: #selector(resumeListening), keyEquivalent: "").target = self
             } else {
                 menu.addItem(withTitle: "Pause listening for 1 hour", action: #selector(pauseListeningHour), keyEquivalent: "").target = self
@@ -609,6 +647,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openSkills() { settingsWindow.show(page: .skills) }
+    @objc private func openNument() { numentWindow.show() }
+    @objc private func startMeetingNotes() { meetings?.startManual() }
+    @objc private func stopMeetingNotes() { meetings?.stopNow() }
+
+    /// Live meeting state → the pill and the app window.
+    private func meetingsChanged() {
+        guard let mc = meetings else { return }
+        if let id = mc.liveMeetingID {
+            meetingPill.show(title: mc.liveTitle ?? "Meeting", startedAt: mc.liveStartedAt ?? Date())
+            Task { @MainActor [weak self] in
+                let last = (try? await mc.store.segments(id))?.last { !($0.text ?? "").isEmpty }
+                if let t = last?.text { self?.meetingPill.update(lastLine: t) }
+            }
+        } else {
+            meetingPill.hide()
+        }
+        if numentWindow.isVisible { numentWindow.refreshMeetings() }
+    }
+
     @objc private func undoLastDictation() {
         // The menu took focus; give it back to the app the text went into, then ⌘Z.
         NSApp.hide(nil)
