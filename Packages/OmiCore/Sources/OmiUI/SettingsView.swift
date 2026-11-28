@@ -3,22 +3,27 @@ import SwiftUI
 /// Settings window (implementation.md Step 4.6 / 29.2). Pages are filled in as features land;
 /// each page reads/writes through `SettingsBindings` supplied by the app so OmiUI stays dependency-free.
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
+    case meetings = "Meetings", dictations = "Dictations", dictionary = "Dictionary"
     case general = "General", voice = "Voice", shortcuts = "Shortcuts", proactive = "Proactive"
     case privacy = "Privacy"
     case google = "Google", connectors = "Connectors", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify"
     case terminal = "Terminal & coding"
     case memory = "Memory", aboutYou = "About you"
-    case meetings = "Meetings", history = "History", speed = "Speed & cost"
+    case history = "History", speed = "Speed & cost"
     case skills = "Skills", labs = "Labs", about = "About"
     public var id: String { rawValue }
 
+    /// Pages that fill the pane themselves (lists, transcripts), without the settings title and scroll.
+    public var isWorkspace: Bool { self == .meetings || self == .dictations || self == .dictionary }
+
     var group: String {
         switch self {
+        case .meetings, .dictations, .dictionary: "Nument"
         case .general, .voice, .shortcuts, .proactive: "App"
         case .privacy: "App"
         case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
-        case .meetings, .history, .speed: "Activity"
+        case .history, .speed: "Activity"
         case .skills, .labs, .about: "More"
         }
     }
@@ -28,7 +33,8 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .privacy: "lock.shield"
         case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
-        case .meetings: "person.2.wave.2"; case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
+        case .meetings: "person.2.wave.2"; case .dictations: "text.bubble"; case .dictionary: "character.book.closed"
+        case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
         case .skills: "sparkles"; case .labs: "flask"; case .about: "info.circle"
         }
     }
@@ -52,6 +58,8 @@ extension SettingsPage {
         case .memory: ("brain", 0x34C759, nil)
         case .aboutYou: ("person.fill", 0xA2845E, nil)
         case .meetings: ("person.2.wave.2.fill", 0xFF3B30, nil)
+        case .dictations: ("text.bubble.fill", 0x5856D6, nil)
+        case .dictionary: ("character.book.closed.fill", 0x34C759, nil)
         case .history: ("clock.fill", 0x8E8E93, nil)
         case .speed: ("gauge.with.dots.needle.67percent", 0xFF9F0A, nil)
         case .skills: ("sparkles", 0xAF52DE, nil)
@@ -198,6 +206,8 @@ public final class SettingsModel {
     public var onChange: (SettingsModel) -> Void = { _ in }
     public var onAction: (String) -> Void = { _ in }
     public static let keyChoices = ["Option", "Right Option", "Control", "Right Command", "fn"]
+    /// Meetings, dictations and learned words (the Nument pages).
+    public var app: NumentAppModel?
     public init() {}
 }
 
@@ -208,6 +218,19 @@ public struct SettingsView: View {
     public var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 220)
+            if model.page.isWorkspace, let app = model.app {
+                Group {
+                    switch model.page {
+                    case .meetings: MeetingsPage(model: app)
+                    case .dictations: DictationsPage(model: app)
+                    default: DictionaryPage(model: app)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Paper.surface)
+                .id(model.page)
+                .transition(.opacity)
+            } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -228,6 +251,7 @@ public struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Paper.surface)
+            }
         }
         .font(Paper.ui(13))
         .foregroundStyle(Paper.ink)
@@ -333,6 +357,7 @@ public struct SettingsView: View {
         case .memory: "What Omi remembers about you. Stored only on this Mac."
         case .aboutYou: "The short notes Omi always keeps in mind."
         case .meetings: "Live transcripts, notes and chat for your calls."
+        case .dictations, .dictionary: ""
         case .history: "Every task, with steps, timings and what was sent."
         case .speed: "How fast Omi is, and what it costs."
         case .skills: "Things Omi can do instantly."
@@ -497,15 +522,8 @@ public struct SettingsView: View {
             }
             examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
             Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
-        case .meetings:
-            card {
-                row("Your meetings", "Transcripts, notes and Ask live in the Nument window") {
-                    Button("Open meetings") { model.onAction("meetings.open") }.buttonStyle(SoftButtonStyle())
-                }
-                row("Start notes now", "For an in-person meeting or a call Nument didn't notice") {
-                    Button("Start notes") { model.onAction("meetings.start") }.buttonStyle(SoftButtonStyle())
-                }
-            }
+        case .meetings, .dictations, .dictionary:
+            EmptyView()
         case .labs:
             groupHeader("Voice")
             card {

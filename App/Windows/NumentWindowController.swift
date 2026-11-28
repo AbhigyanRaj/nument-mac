@@ -4,12 +4,11 @@ import OmiTools
 import OmiUI
 import SwiftUI
 
-/// The Nument app window: Meetings (live transcript, notes, ask), Dictations and Dictionary. The app shows in the
-/// Dock while it's open and goes back to menu-bar only when it closes.
+/// Data for the Nument pages (Meetings with live transcript, notes and Ask; Dictations; Dictionary), shown inside
+/// the one Nument window. `activate: false` brings the window up without taking focus during a call.
 @MainActor
-final class NumentWindowController: NSObject, NSWindowDelegate {
+final class NumentWindowController: NSObject {
     let model = NumentAppModel()
-    private var window: NSWindow?
     private var poll: Timer?
     weak var meetings: MeetingCoordinator?
     weak var voice: VoiceCoordinator?
@@ -30,31 +29,15 @@ final class NumentWindowController: NSObject, NSWindowDelegate {
         model.onRemoveWord = { [weak self] o in self?.learnedWords?.remove(original: o); self?.refreshWords() }
     }
 
-    /// `activate: false` brings the window up without taking focus (a call is on: never steal the meeting's window).
+    /// Shows a Nument page in the one app window (Settings hosts Meetings, Dictations and Dictionary).
+    var present: (_ page: NumentAppModel.Page, _ activate: Bool) -> Void = { _, _ in }
+    var windowVisible: () -> Bool = { false }
+    var currentPage: () -> NumentAppModel.Page? = { nil }
+
     func show(page: NumentAppModel.Page? = nil, activate: Bool = true) {
         if let page { model.page = page }
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 700),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                             backing: .buffered, defer: false)
-            w.title = "Nument"
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.minSize = NSSize(width: 860, height: 560)
-            w.isReleasedWhenClosed = false
-            w.delegate = self
-            w.contentView = NSHostingView(rootView: NumentAppView(model: model))
-            w.center()
-            window = w
-        }
-        NSApp.setActivationPolicy(.regular)
         refreshAll()
-        if activate {
-            NSApp.activate()
-            window?.makeKeyAndOrderFront(nil)
-        } else {
-            window?.orderFrontRegardless()
-        }
+        present(page ?? model.page, activate)
         startPolling()
     }
 
@@ -63,22 +46,21 @@ final class NumentWindowController: NSObject, NSWindowDelegate {
         if let id { select(id) }
     }
 
-    func windowWillClose(_ notification: Notification) {
-        poll?.invalidate(); poll = nil
-        NSApp.setActivationPolicy(.accessory)
-    }
-
-    var isVisible: Bool { window?.isVisible == true }
+    var isVisible: Bool { windowVisible() }
 
     // MARK: Refresh
 
-    private func startPolling() {
+    func startPolling() {
         poll?.invalidate()
         // Live transcript: re-read every 2 s while the window is open.
         poll = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isVisible else { return }
-                if self.model.page == .meetings { self.refreshMeetings() }
+                guard let self, self.isVisible, let page = self.currentPage() else { return }
+                switch page {
+                case .meetings: self.refreshMeetings()
+                case .dictations: self.refreshDictations()
+                case .dictionary: self.refreshWords()
+                }
             }
         }
     }

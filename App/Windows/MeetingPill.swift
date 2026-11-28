@@ -36,6 +36,25 @@ final class MeetingPillController {
     }
 
     #if DEBUG
+    static func renderWindowPreview(to url: URL) {
+        let app = NumentAppModel()
+        app.meetings = [MeetingRow(id: "1", title: "Zoom", subtitle: "", isLive: true),
+                        MeetingRow(id: "2", title: "Weekly sync", subtitle: "Today at 11:00 AM · 32 min · Google Meet")]
+        app.selectedMeetingID = "1"
+        app.isRecording = true
+        app.detail = MeetingDetail(id: "1", title: "Zoom", subtitle: "Today at 12:10 AM · Zoom", isLive: true, isWriting: false,
+                                   summary: [], decisions: [], yourTasks: [], othersTasks: [], openQuestions: [],
+                                   transcript: [TranscriptLine(id: 0, time: "0:06", speaker: "You", text: "Okay, so the plan is we launch on Monday."),
+                                                TranscriptLine(id: 1, time: "0:11", speaker: "Others", text: "Priya will own the pricing page.")])
+        let m = SettingsModel()
+        m.app = app
+        m.page = .meetings
+        let r = ImageRenderer(content: SettingsView(model: m).frame(width: 1100, height: 680))
+        r.scale = 1.5
+        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: url) }
+    }
+
     static func renderPreview(to url: URL) {
         let m = MeetingPillModel()
         m.title = "Zoom"; m.startedAt = Date().addingTimeInterval(-754)

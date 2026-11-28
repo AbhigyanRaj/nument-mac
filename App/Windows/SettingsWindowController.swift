@@ -64,7 +64,10 @@ final class SettingsWindowController {
         }
     }
 
-    func show(page: SettingsPage? = nil) {
+    /// `activate: false` brings the window up without taking focus (during a call).
+    var isVisible: Bool { window?.isVisible == true }
+
+    func show(page: SettingsPage? = nil, activate: Bool = true) {
         if let page { model.page = page }
         // Values can change while the window is closed (setup, voice commands): always open on the current settings.
         if window?.isVisible != true { load() }
@@ -72,7 +75,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            w.title = "Nument Settings"
+            w.title = "Nument"
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.minSize = NSSize(width: 880, height: 600)
@@ -84,8 +87,8 @@ final class SettingsWindowController {
         refreshStatus()
         refreshVoices()
         onShow(model)
-        if ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] != nil {
-            window?.orderFrontRegardless()      // mock / check runs never take focus
+        if ProcessInfo.processInfo.environment["OMI_DEMO_STATE"] != nil || !activate {
+            window?.orderFrontRegardless()      // mock / check runs and calls never take focus
         } else {
             NSApp.activate()
             window?.makeKeyAndOrderFront(nil)

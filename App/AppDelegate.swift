@@ -54,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let out = ProcessInfo.processInfo.environment["OMI_RENDER_PILL"] {
             MeetingPillController.renderPreview(to: URL(fileURLWithPath: out)); exit(0)
         }
+        if let out = ProcessInfo.processInfo.environment["OMI_RENDER_WINDOW"] {
+            MeetingPillController.renderWindowPreview(to: URL(fileURLWithPath: out)); exit(0)
+        }
         #endif
         // Crash and hang reports (MetricKit) once analytics are set up.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { CrashReporter.shared.start() }
@@ -249,6 +252,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // and again with the notes when they're written.
                     mc.onStarted = { [weak self] id in self?.numentWindow.showMeeting(id, activate: false) }
                     mc.onNotesReady = { [weak self] id in self?.numentWindow.showMeeting(id, activate: false) }
+                    // One window: the Nument pages live in the Settings window's sidebar.
+                    settingsWindow.model.app = numentWindow.model
+                    numentWindow.present = { [weak self] page, activate in
+                        let p: SettingsPage = switch page { case .meetings: .meetings; case .dictations: .dictations; case .dictionary: .dictionary }
+                        self?.settingsWindow.show(page: p, activate: activate)
+                    }
+                    numentWindow.windowVisible = { [weak self] in self?.settingsWindow.isVisible ?? false }
+                    numentWindow.currentPage = { [weak self] in
+                        switch self?.settingsWindow.model.page {
+                        case .meetings: .meetings
+                        case .dictations: .dictations
+                        case .dictionary: .dictionary
+                        default: nil
+                        }
+                    }
+                    numentWindow.startPolling()
                     settingsWindow.onOpenMeetings = { [weak self] in self?.numentWindow.show(page: .meetings) }
                     settingsWindow.onStartMeetingNotes = { [weak self] in self?.meetings?.startManual(); self?.numentWindow.show(page: .meetings) }
                     self.meetings = mc
