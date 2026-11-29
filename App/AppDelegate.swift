@@ -182,7 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let p = polisher
                         _ = await p.polish("warm up the connection please now okay", style: .casualChat, appName: "WhatsApp", script: .roman)
                         let t0b = Date()
-                        let out = await p.polish(DictationCleanup.clean(sample), style: .casualChat, appName: "WhatsApp", script: .roman)
+                        let probeStyle = DictationStyle(rawValue: ProcessInfo.processInfo.environment["OMI_POLISH_STYLE"] ?? "") ?? .casualChat
+                        let out = await p.polish(DictationCleanup.clean(sample), style: probeStyle, appName: probeStyle == .code ? "Terminal" : "WhatsApp", script: .roman)
                         print("POLISH cold+warm \(Int(Date().timeIntervalSince(t0) * 1000)) ms, warm \(Int(Date().timeIntervalSince(t0b) * 1000)) ms")
                         print("POLISH \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(out ?? "(fallback)")"); fflush(stdout)
                     }

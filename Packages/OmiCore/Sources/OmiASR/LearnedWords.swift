@@ -191,3 +191,55 @@ extension JSONDecoder {
 extension JSONEncoder {
     static var iso: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.sortedKeys]; return e }
 }
+
+/// Words Nument learns without being told: names and terms that keep showing up in the owner's own window and page
+/// titles, file names and clipboard ("IIIT Delhi", "Supabase", "OmiCore") but that a dictionary doesn't know, so the
+/// recognisers would otherwise mishear them. Pure function; the app feeds it text from the on-device timeline.
+public enum AutoVocabulary {
+    static let stop: Set<String> = ["the", "and", "for", "with", "from", "new", "tab", "untitled", "home", "inbox", "page",
+                                    "google", "chrome", "safari", "search", "settings", "window", "file", "edit", "view"]
+
+    /// Terms seen at least `minCount` times, most frequent first (single terms and two-word names).
+    public static func mine(_ texts: [String], isDictionaryWord: (String) -> Bool, minCount: Int = 2, limit: Int = 80) -> [String] {
+        var counts: [String: Int] = [:], display: [String: String] = [:]
+        func add(_ term: String) {
+            let k = term.lowercased()
+            counts[k, default: 0] += 1
+            if display[k] == nil { display[k] = term }
+        }
+        for text in texts {
+            let tokens = text.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "+") })
+                .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ".-")) }
+                .filter { !$0.isEmpty }
+            var seenInText = Set<String>()
+            for (i, t) in tokens.enumerated() {
+                guard isCandidate(t, isDictionaryWord: isDictionaryWord), seenInText.insert(t.lowercased()).inserted else { continue }
+                add(t)
+                // A name of two words: an unusual word next to a capitalised one ("IIIT Delhi", "Times Internet").
+                if i + 1 < tokens.count, let f = tokens[i + 1].first, f.isUppercase, tokens[i + 1].count >= 3,
+                   !stop.contains(tokens[i + 1].lowercased()) {
+                    add(t + " " + tokens[i + 1])
+                }
+            }
+        }
+        return counts.filter { $0.value >= minCount }
+            .sorted { ($0.value, $0.key.count) > ($1.value, $1.key.count) }
+            .prefix(limit).compactMap { display[$0.key] }
+    }
+
+    /// Acronyms (IIIT, GCC), mixed case (GitHub, iPhone, OmiCore), letters with digits (gpt-6, M1), or a capitalised
+    /// word the dictionary doesn't know (Supabase, Nument, Rohtak).
+    static func isCandidate(_ t: String, isDictionaryWord: (String) -> Bool) -> Bool {
+        guard t.count >= 2, t.count <= 24, t.contains(where: \.isLetter), !stop.contains(t.lowercased()) else { return false }
+        if t.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" }) { return false }
+        // File names and units are not words people say ("notes.pdf", "MB").
+        if let dot = t.lastIndex(of: "."), t[t.index(after: dot)...].count <= 4 { return false }
+        if ["MB", "GB", "KB", "TB", "PDF", "PNG", "JPG", "URL", "HTTP", "HTTPS", "WWW"].contains(t.uppercased()) { return false }
+        let uppers = t.filter(\.isUppercase).count
+        if uppers >= 2 && t.count <= 12 { return true }                                  // IIIT, GCC, OmiCore, GitHub
+        if t.contains(where: \.isNumber) && t.contains(where: \.isLetter) && t.count <= 12 { return true }   // gpt-6, M1
+        if let f = t.first, f.isLowercase, uppers >= 1 { return true }                     // iPhone, macOS
+        if let f = t.first, f.isUppercase, t.count >= 4, !isDictionaryWord(t.lowercased()) { return true }   // Supabase
+        return false
+    }
+}

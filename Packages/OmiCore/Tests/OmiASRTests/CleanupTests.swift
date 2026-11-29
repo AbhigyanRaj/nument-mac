@@ -25,7 +25,10 @@ import Testing
         #expect(DictationStyle.forApp(bundleID: "net.whatsapp.WhatsApp") == .casualChat)
         #expect(DictationStyle.forApp(bundleID: "com.apple.Terminal") == .code)
         #expect(DictationStyle.forApp(bundleID: "com.google.Chrome") == .document)
-        #expect(DictationStyle.code.promptStyle.isEmpty)
+        #expect(!DictationStyle.code.promptStyle.isEmpty)   // prose to coding agents is polished; commands are not
+        #expect(DictationCleanup.looksLikeCommand("git push origin main"))
+        #expect(DictationCleanup.looksLikeCommand("npm run build -- --watch"))
+        #expect(!DictationCleanup.looksLikeCommand("Just tell me how many files you will create"))
         #expect(DictationStyle.forApp(bundleID: "com.apple.mail") == .email)
         #expect(DictationStyle.forApp(bundleID: "com.tinyspeck.slackmacgap") == .casualChat)
         #expect(DictationStyle.forApp(bundleID: "com.jetbrains.intellij") == .code)

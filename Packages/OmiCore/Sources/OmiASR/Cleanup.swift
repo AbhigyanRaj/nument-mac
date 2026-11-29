@@ -105,8 +105,25 @@ public enum DictationStyle: String, Sendable {
         case .email: "email: proper sentences and paragraphs; if the speaker dictated a greeting or sign-off, put each on its own line"
         case .document: "note or document: proper sentences, paragraphs, lists where spoken"
         case .searchBox: "search query: minimal, no trailing period"
-        case .code: ""
+        case .code: "message to an AI coding assistant or terminal: fix grammar, spelling and punctuation; keep commands, file names, code, function names and technical terms exactly as said; no greeting; lists only if spoken"
         }
+    }
+}
+
+extension DictationCleanup {
+    static let commandWords: Set<String> = [
+        "git", "npm", "npx", "yarn", "pnpm", "bun", "cd", "ls", "cat", "rm", "mkdir", "mv", "cp", "sudo", "brew", "pip",
+        "pip3", "python", "python3", "node", "docker", "kubectl", "make", "swift", "cargo", "go", "curl", "ssh", "grep",
+        "echo", "export", "chmod", "touch", "vim", "nano", "code", "open", "kill", "pkill", "ps", "tail", "head", "find",
+    ]
+
+    /// A shell command (sent as typed, no AI polish) rather than prose to an AI agent typed into a terminal or IDE.
+    public static func looksLikeCommand(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.contains(" --") || t.contains("&&") || t.contains(" | ") || t.hasPrefix("./") || t.hasPrefix("/") { return true }
+        let words = t.split(whereSeparator: { $0.isWhitespace })
+        guard let first = words.first?.lowercased().trimmingCharacters(in: .punctuationCharacters) else { return false }
+        return words.count <= 8 && commandWords.contains(first)
     }
 }
 

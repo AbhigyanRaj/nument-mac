@@ -10,7 +10,7 @@ struct DictationPolisher: Sendable {
     let llm: LLMClient
     let template: String
     /// Past this, the local cleanup is inserted instead.
-    var deadline: Duration = .milliseconds(1_800)
+    var deadline: Duration = .milliseconds(2_500)
 
     init?(llm: LLMClient?, resources: URL) {
         guard let llm, let t = try? String(contentsOf: resources.appendingPathComponent("Prompts/polish.md"), encoding: .utf8) else { return nil }
@@ -20,11 +20,58 @@ struct DictationPolisher: Sendable {
     }
 
     /// Code isn't polished; a single word has nothing to fix.
+    /// Everything with 2+ words, except a shell command in a terminal or IDE (prose to a coding agent is polished).
     static func worthPolishing(_ text: String, style: DictationStyle) -> Bool {
-        style != .code && text.split(separator: " ").count >= 2
+        guard text.split(separator: " ").count >= 2 else { return false }
+        return style != .code || !DictationCleanup.looksLikeCommand(text)
     }
 
+    /// Opens the connection to the AI proxy while the owner is still talking (saves the TLS setup on stop).
+    func prewarm() async { await llm.prewarm(for: .polish) }
+
+    /// Long text is split at sentence ends into ~40-word chunks polished in parallel, so a 150-word dictation takes about
+    /// as long as a short one. A chunk that fails keeps its local text; nil only when every chunk failed.
     func polish(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String] = []) async -> String? {
+        let chunks = Self.chunks(text)
+        if chunks.count <= 1 { return await polishOne(text, style: style, appName: appName, script: script, vocabulary: vocabulary) }
+        let results = await withTaskGroup(of: (Int, String?).self) { group -> [Int: String?] in
+            for (i, c) in chunks.enumerated() {
+                group.addTask { (i, await self.polishOne(c, style: style, appName: appName, script: script, vocabulary: vocabulary)) }
+            }
+            var out: [Int: String?] = [:]
+            for await (i, r) in group { out[i] = r }
+            return out
+        }
+        guard results.values.contains(where: { $0 != nil }) else { return nil }
+        // Lists and paragraphs inside a chunk keep their line breaks; chunks join as one flowing text.
+        return chunks.indices.map { (results[$0] ?? nil) ?? chunks[$0] }.joined(separator: " ")
+    }
+
+    /// Sentence-aligned chunks of about 40 words (one chunk up to 60 words).
+    static func chunks(_ text: String, target: Int = 40, single: Int = 60) -> [String] {
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        guard words.count > single else { return [text] }
+        var sentences: [String] = [], cur: [Substring] = []
+        for w in words {
+            cur.append(w)
+            if let last = w.last, ".?!।".contains(last) { sentences.append(cur.joined(separator: " ")); cur = [] }
+        }
+        if !cur.isEmpty { sentences.append(cur.joined(separator: " ")) }
+        // Only split between sentences: a cut mid-sentence breaks capitals and self-corrections.
+        guard sentences.count >= 3 else { return [text] }
+        var out: [String] = [], acc = ""
+        for sentence in sentences {
+            let n = acc.split(separator: " ").count
+            if n > 0 && n + sentence.split(separator: " ").count > target + 10 { out.append(acc); acc = sentence }
+            else { acc = acc.isEmpty ? sentence : acc + " " + sentence }
+        }
+        if !acc.isEmpty {
+            if let last = out.last, acc.split(separator: " ").count < 12 { out[out.count - 1] = last + " " + acc } else { out.append(acc) }
+        }
+        return out
+    }
+
+    func polishOne(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String]) async -> String? {
         let masker = Masker(entities: [])
         let masked = masker.mask(text, dataClass: .c2).text
         let prompt = template

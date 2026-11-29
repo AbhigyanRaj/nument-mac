@@ -659,13 +659,80 @@ final class VoiceCoordinator {
         return text.isEmpty ? nil : text
     }
 
-    private func qwenTranscript(deadline: Duration, until end: Int64? = nil, language: String? = nil) async -> Transcript? {
+    // MARK: Transcribe in pieces while the owner talks
+
+    private var pieceTask: Task<Void, Never>?
+    private var pieceTexts: [String] = []
+    private var pieceCut: Int64 = 0
+    private var piecesStop = false
+    private var pieceFailed = false
+
+    /// Every ~0.7 s: once 8+ s of new speech are buffered and there is a short pause, transcribe up to that pause in the
+    /// background. On stop only the tail is left, so a long dictation is final almost as fast as a short one.
+    private func startPieces() {
+        pieceTask?.cancel()
+        pieceTexts = []; piecesStop = false; pieceFailed = false
+        pieceCut = captureStart
+        guard let qwen else { return }
+        pieceTask = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self, !self.piecesStop, !Task.isCancelled else { return }
+                let ring = self.engine.ring, end = ring.endIndex
+                guard self.pieceCut >= ring.startIndex, end - self.pieceCut >= 16_000 * 8 else { continue }
+                let cut = Self.quietPoint(ring.copy(from: end - 16_000, to: end), base: end - 16_000)
+                    ?? (end - self.pieceCut >= 16_000 * 20 ? end - 4_800 : nil)   // no pause in 20 s: cut anyway
+                guard let cut, cut > self.pieceCut + 16_000 * 4 else { continue }
+                let samples = ring.copy(from: self.pieceCut, to: cut).samples
+                let hints = VocabularyHints(terms: self.allHints, context: "Names you may hear: " + self.allHints.prefix(40).joined(separator: ", ") + ".")
+                let context = self.pieceTexts.last.map { String($0.suffix(200)) }
+                let terms = VocabularyHints(terms: hints.terms, context: [hints.context, context.map { "Previous words: " + $0 }].compactMap { $0 }.joined(separator: " "))
+                do {
+                    let t = try await qwen.transcribe(samples, hints: terms)
+                    self.pieceTexts.append(t.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    self.pieceCut = cut
+                } catch {
+                    self.pieceFailed = true
+                    return
+                }
+            }
+        }
+    }
+
+    /// Stops piecewise transcription (waits for a piece in progress). Nil = no pieces: transcribe the whole capture.
+    private func finishPieces() async -> (texts: [String], cut: Int64)? {
+        piecesStop = true
+        await pieceTask?.value
+        pieceTask = nil
+        guard !pieceFailed, !pieceTexts.isEmpty else { return nil }
+        return (pieceTexts, pieceCut)
+    }
+
+    /// The quietest 250 ms in the window (a pause between words), if it is clearly quieter than speech.
+    nonisolated static func quietPoint(_ window: (startIndex: Int64, samples: [Float]), base: Int64) -> Int64? {
+        let s = window.samples, frame = 4_000
+        guard s.count >= frame * 2 else { return nil }
+        var rms: [(Int, Float)] = []
+        var i = 0
+        while i + frame <= s.count {
+            var sum: Float = 0
+            for j in i..<(i + frame) { sum += s[j] * s[j] }
+            rms.append((i, (sum / Float(frame)).squareRoot()))
+            i += frame / 2
+        }
+        guard let quiet = rms.min(by: { $0.1 < $1.1 }), let loud = rms.map(\.1).max(), loud > 0 else { return nil }
+        guard quiet.1 < max(0.004, loud * 0.15) else { return nil }
+        return window.startIndex + Int64(quiet.0 + frame / 2)
+    }
+
+    private func qwenTranscript(deadline: Duration, until end: Int64? = nil, language: String? = nil, from start: Int64? = nil) async -> Transcript? {
         guard let qwen else { return nil }
         let ring = engine.ring
+        let begin = start ?? captureStart
         // Longer than the ring holds (very long dictation): Apple's live text is complete, Qwen's would be cut.
-        guard captureStart >= ring.startIndex else { return nil }
-        let samples = ring.copy(from: captureStart, to: min(end ?? ring.endIndex, ring.endIndex)).samples
-        guard samples.count > 8_000 else { return nil }   // < 0.5 s: keep Apple's text
+        guard begin >= ring.startIndex else { return nil }
+        let samples = ring.copy(from: begin, to: min(end ?? ring.endIndex, ring.endIndex)).samples
+        guard samples.count > (start == nil ? 8_000 : 3_200) else { return nil }   // too short: keep Apple's text
         let terms = allHints
         let noContext = ProcessInfo.processInfo.environment["OMI_QWEN_NOCONTEXT"] == "1"
         let hints = VocabularyHints(terms: noContext ? Array(terms.prefix(20)) : terms,
@@ -1429,6 +1496,7 @@ final class VoiceCoordinator {
 
     func cancelAll() {
         meetingASRGate.set(false)
+        piecesStop = true; pieceTask?.cancel(); pieceTask = nil
         Task { await runtime?.cancelSpeculation() }
         speculatedText = ""
         unduck()
@@ -1542,6 +1610,8 @@ final class VoiceCoordinator {
         finalText = ""; interimText = ""
         dictationTarget = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         meetingASRGate.set(true)
+        if let polisher { Task { await polisher.prewarm() } }
+        startPieces()
         dictationWindowTitle = WordLearner.frontWindowTitle()
         capsule.model.phase = .listening
         capsule.model.preview = ""
@@ -1554,11 +1624,13 @@ final class VoiceCoordinator {
         capsule.model.phase = .finishing; capsule.relayout()
         Task { [weak self] in
             guard let self else { return }
+            let stoppedAt = Date()
             await self.live.finish()
             self.feedTask?.cancel()
             self.levelTask?.cancel()
             let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
             let prefs = self.polishSettings()
+            var polishMs = 0, polished = false
             let style = DictationStyle.forApp(bundleID: self.dictationTarget, windowTitle: self.dictationWindowTitle)
             let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
             let learned = self.wordLearner?.store
@@ -1566,13 +1638,29 @@ final class VoiceCoordinator {
             // Qwen takes ~0.1 s per second of audio on M1: allow for long dictations (cap 8 s), else Apple's text.
             let seconds = Double(self.engine.ring.endIndex - self.captureStart) / 16_000
             let budget = min(8.0, max(2.5, seconds * 0.11))
-            var q = apple.isEmpty ? nil : await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)))
+            let asrStart = Date()
+            let usedPieces = await self.finishPieces()
+            var q: Transcript?
+            if !apple.isEmpty {
+                if let done = usedPieces {
+                    // Most of it was transcribed while the owner talked: only the tail is left.
+                    let tail = await self.qwenTranscript(deadline: .milliseconds(Int(max(2.5, budget * 0.4) * 1000)), from: done.cut)
+                    let joined = (done.texts + [tail?.text ?? ""]).filter { !$0.isEmpty }.joined(separator: " ")
+                    q = joined.isEmpty ? nil : Transcript(text: joined, romanized: Hinglish.romanize(joined),
+                                                          language: SpokenLanguage.classify(text: joined, detected: ""),
+                                                          durationMs: Int(seconds * 1000), engine: "qwen-pieces")
+                } else {
+                    q = await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)))
+                }
+            }
             // Hinglish heard as English: Apple's live text has clear Hindi words but Qwen wrote English. Re-run in Hindi.
-            if let first = q, first.language == .english,
+            if usedPieces == nil, let first = q, first.language == .english,
                [.hinglish, .hindi].contains(SpokenLanguage.classify(text: apple, detected: "")),
                let hi = await self.qwenTranscript(deadline: .milliseconds(Int(budget * 1000)), language: "hi") {
                 q = hi
             }
+            let asrMs = Int(Date().timeIntervalSince(asrStart) * 1000)
+            let codeMode = style == .code && DictationCleanup.looksLikeCommand(q?.text ?? apple)
             let fix: (String) -> String = { t in
                 let snapped = VocabularySnapper(terms: vocabulary).snap(t)
                 return learned?.apply(snapped) ?? snapped
@@ -1580,24 +1668,35 @@ final class VoiceCoordinator {
             var text: String
             if let q, q.language == .english || prefs.script != .roman {
                 // Qwen's words; Devanagari kept when the owner wants it.
-                text = fix(DictationCleanup.clean(q.text, codeMode: style == .code))
-                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style),
-                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = polished }
+                text = fix(DictationCleanup.clean(q.text, codeMode: codeMode))
+                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
+                    let t0 = Date()
+                    if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = out; polished = true }
+                    polishMs = Int(Date().timeIntervalSince(t0) * 1000)
+                }
             } else if let q, let polisher = self.polisher,
-                      let roman = await polisher.polish(fix(q.text), style: style == .code ? .casualChat : style, appName: appName,
+                      let roman = await polisher.polish(fix(q.text), style: style, appName: appName,
                                                         script: .roman, vocabulary: vocabulary),
                       !roman.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) {
                 // Hindi/Hinglish wanted in Roman: the polish step transliterates Qwen's Devanagari properly.
                 text = roman
             } else {
                 // Apple's live text is already Roman Hinglish.
-                text = fix(DictationCleanup.clean(apple, codeMode: style == .code))
-                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style),
-                   let polished = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = polished }
+                text = fix(DictationCleanup.clean(apple, codeMode: codeMode))
+                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
+                    let t0 = Date()
+                    if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = out; polished = true }
+                    polishMs = Int(Date().timeIntervalSince(t0) * 1000)
+                }
             }
             // Learned fixes win over anything the polish step re-spelled.
             if let learned { text = learned.apply(text) }
             let raw = q?.text ?? apple
+            // Latency after the owner stopped talking: speech to text, AI polish, total (p50/p90 come from these lines).
+            Log.event(.perf, "dictation_timing", ["asr_ms": .int(Int64(asrMs)), "polish_ms": .int(Int64(polishMs)),
+                                                  "total_ms": .int(Int64(Date().timeIntervalSince(stoppedAt) * 1000)),
+                                                  "polished": .bool(polished), "style": .identifier(style.rawValue),
+                                                  "words": .int(Int64(text.split(whereSeparator: \.isWhitespace).count))])
             self.mode = .idle
             self.meetingASRGate.set(false)
             guard !text.isEmpty else { self.capsule.hide(); self.startWakeListening(); return }

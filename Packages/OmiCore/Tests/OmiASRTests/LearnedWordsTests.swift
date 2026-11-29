@@ -45,3 +45,23 @@ import Testing
         #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     }
 }
+
+@Suite struct AutoVocabularyTests {
+    let dict: Set<String> = ["delhi", "admissions", "portal", "results", "notes", "lecture", "meeting", "times", "internet", "plan", "pricing"]
+
+    @Test func learnsNamesFromTitles() {
+        let titles = ["IIIT Delhi admissions portal", "Results · IIIT Delhi", "Supabase dashboard", "Supabase SQL editor",
+                      "Lecture notes", "OmiCore Package.swift", "OmiCore tests", "pricing plan", "gpt-6 gateway", "gpt-6 docs"]
+        let terms = AutoVocabulary.mine(titles, isDictionaryWord: { dict.contains($0) })
+        #expect(terms.contains("IIIT"))
+        #expect(terms.contains("IIIT Delhi"))
+        #expect(terms.contains("Supabase"))
+        #expect(terms.contains("OmiCore"))
+        #expect(terms.contains("gpt-6"))
+        #expect(!terms.contains("Lecture") && !terms.contains("Results"))
+    }
+
+    @Test func needsToSeeATermTwice() {
+        #expect(AutoVocabulary.mine(["Zorblax once"], isDictionaryWord: { _ in false }).isEmpty)
+    }
+}
