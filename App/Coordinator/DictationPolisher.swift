@@ -9,6 +9,8 @@ import OmiPrivacy
 struct DictationPolisher: Sendable {
     let llm: LLMClient
     let template: String
+    /// Polished level: a full rewrite in a chosen tone (Prompts/polish-pro.md).
+    let proTemplate: String
     /// Past this, the local cleanup is inserted instead.
     var deadline: Duration = .milliseconds(2_500)
 
@@ -16,7 +18,9 @@ struct DictationPolisher: Sendable {
         guard let llm, let t = try? String(contentsOf: resources.appendingPathComponent("Prompts/polish.md"), encoding: .utf8) else { return nil }
         self.llm = llm
         // Drop the version comment line.
-        template = t.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("<!--") }.joined(separator: "\n")
+        let strip = { (x: String) in x.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("<!--") }.joined(separator: "\n") }
+        template = strip(t)
+        proTemplate = (try? String(contentsOf: resources.appendingPathComponent("Prompts/polish-pro.md"), encoding: .utf8)).map(strip) ?? strip(t)
     }
 
     /// Code isn't polished; a single word has nothing to fix.
@@ -31,7 +35,10 @@ struct DictationPolisher: Sendable {
 
     /// Long text is split at sentence ends into ~40-word chunks polished in parallel, so a 150-word dictation takes about
     /// as long as a short one. A chunk that fails keeps its local text; nil only when every chunk failed.
-    func polish(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String] = []) async -> String? {
+    func polish(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String] = [],
+                level: DictationLevel = .balanced, tone: DictationTone = .auto) async -> String? {
+        // Polished rewrites the whole text at once (restructuring needs all of it); balanced splits long text.
+        if level == .polished { return await polishOne(text, style: style, appName: appName, script: script, vocabulary: vocabulary, level: .polished, tone: tone) }
         let chunks = Self.chunks(text)
         if chunks.count <= 1 { return await polishOne(text, style: style, appName: appName, script: script, vocabulary: vocabulary) }
         let results = await withTaskGroup(of: (Int, String?).self) { group -> [Int: String?] in
@@ -71,18 +78,32 @@ struct DictationPolisher: Sendable {
         return out
     }
 
-    func polishOne(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String]) async -> String? {
+    static func toneLine(_ tone: DictationTone, style: DictationStyle) -> String {
+        switch tone {
+        case .auto: style.promptStyle.isEmpty ? "clear and natural" : style.promptStyle
+        case .casual: "casual and friendly, like a message to a colleague"
+        case .professional: "clear, confident, professional business writing"
+        case .formal: "formal and polished, complete sentences, no contractions"
+        case .concise: "as short as possible while keeping every point"
+        }
+    }
+
+    func polishOne(_ text: String, style: DictationStyle, appName: String, script: HindiScript, vocabulary: [String],
+                   level: DictationLevel = .balanced, tone: DictationTone = .auto) async -> String? {
         let masker = Masker(entities: [])
         let masked = masker.mask(text, dataClass: .c2).text
-        let prompt = template
+        let polished = level == .polished
+        let prompt = (polished ? proTemplate : template)
+            .replacingOccurrences(of: "{{tone}}", with: Self.toneLine(tone, style: style))
             .replacingOccurrences(of: "{{app_name}}", with: appName)
             .replacingOccurrences(of: "{{style}}", with: style.promptStyle)
             .replacingOccurrences(of: "{{hindi_script}}", with: script == .devanagari ? "Devanagari" : "Roman letters (Hinglish)")
             .replacingOccurrences(of: "{{vocabulary}}", with: Self.vocabularyLine(vocabulary))
             .replacingOccurrences(of: "{{text}}", with: masked)
-        let request = LLMRequest(job: .polish, messages: [.user(prompt)], maxOutputTokens: 600, maskedExcerpt: String(masked.prefix(2_000)))
+        if ProcessInfo.processInfo.environment["OMI_POLISH_DEBUG"] == "1" { print("POLISH-PROMPT level=\(level) \(prompt.prefix(90).replacingOccurrences(of: "\n", with: " "))"); fflush(stdout) }
+        let request = LLMRequest(job: .polish, messages: [.user(prompt)], maxOutputTokens: polished ? 1_000 : 600, maskedExcerpt: String(masked.prefix(2_000)))
         // Race the call against the deadline without waiting for the loser (a buffered stream ignores cancel).
-        let llm = self.llm, deadline = self.deadline
+        let llm = self.llm, deadline = polished ? .milliseconds(4_500) : self.deadline
         let result: String? = await withCheckedContinuation { cont in
             let once = Once()
             let call = Task { let r = try? await llm.complete(request).text; if once.claim() { cont.resume(returning: r) } }
@@ -92,7 +113,7 @@ struct DictationPolisher: Sendable {
         out = masker.session.unmask(out)
         // Guard against the model answering instead of cleaning: reject big length swings.
         let ratio = Double(out.count) / Double(max(text.count, 1))
-        guard ratio > 0.4, ratio < 1.6 else { return nil }
+        guard ratio > (polished ? 0.25 : 0.4), ratio < (polished ? 1.9 : 1.6) else { return nil }
         if style == .searchBox, out.hasSuffix(".") { out.removeLast() }
         return out
     }

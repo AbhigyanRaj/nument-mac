@@ -43,6 +43,8 @@ public enum SettingsKeys {
     public static let dictationPolish = "dictation.polish"
     public static let dictationHindiScript = "dictation.hindiScript"
     public static let dictationLearn = "dictation.learnFromDictation"
+    public static let dictationLevel = "dictation.level"
+    public static let dictationTone = "dictation.tone"
     public static let llmDailyCapINR = "llm.dailyCapINR"
     public static let llmTaskCapINR = "llm.taskCapINR"
     public static let llmFxINRperUSD = "llm.fxINRperUSD"
@@ -100,6 +102,10 @@ public enum ReplyStyle: String, CaseIterable, Sendable, Codable { case speakAndS
 public enum GestureKey: String, CaseIterable, Sendable, Codable { case control, option, rightOption, rightCommand, fn }
 public enum HindiScript: String, CaseIterable, Sendable, Codable { case roman, devanagari, asTranscribed }
 public enum MeetingsMode: String, CaseIterable, Sendable, Codable { case ask, always, never }
+/// Dictation quality: fast = no AI call (on-device only), balanced = grammar clean-up (default), polished = full rewrite.
+public enum DictationLevel: String, CaseIterable, Sendable, Codable { case fast, balanced, polished }
+/// Tone for polished dictation; auto follows the app (casual in chat apps, formal in mail).
+public enum DictationTone: String, CaseIterable, Sendable, Codable { case auto, casual, professional, formal, concise }
 /// When the mic stays open for the wake word. Smart: only while the owner is at the Mac (not locked, idle or in a call).
 public enum ListeningMode: String, CaseIterable, Sendable, Codable { case always, smart, keyOnly }
 public enum RemindersBackend: String, CaseIterable, Sendable, Codable { case googleCalendar, appleReminders }
@@ -242,6 +248,8 @@ extension ReplyStyle: SettingValueConvertible {}
 extension GestureKey: SettingValueConvertible {}
 extension HindiScript: SettingValueConvertible {}
 extension MeetingsMode: SettingValueConvertible {}
+extension DictationLevel: SettingValueConvertible {}
+extension DictationTone: SettingValueConvertible {}
 extension ListeningMode: SettingValueConvertible {}
 extension RemindersBackend: SettingValueConvertible {}
 extension CodingEngine: SettingValueConvertible {}
@@ -295,6 +303,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var dictationPolish = true
     public var dictationHindiScript = HindiScript.roman
     public var dictationLearnFromDictation = true
+    public var dictationLevel = DictationLevel.balanced
+    public var dictationTone = DictationTone.auto
     public var llmDailyCapINR = 50.0
     public var llmTaskCapINR = 5.0
     public var llmFxINRperUSD = 88.0
@@ -343,6 +353,9 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public static let defaults = SettingsSnapshot()
 
     /// The assistant's name, trimmed; "Omi" when empty.
+    /// The level dictation actually uses (the older on/off polish switch off means fast).
+    public var effectiveDictationLevel: DictationLevel { dictationPolish ? dictationLevel : .fast }
+
     public var assistantDisplayName: String {
         let t = assistantName.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? Self.defaultAssistantName : t
@@ -434,6 +447,8 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.dictationPolish, \.dictationPolish),
             field(K.dictationHindiScript, \.dictationHindiScript),
             field(K.dictationLearn, \.dictationLearnFromDictation),
+            field(K.dictationLevel, \.dictationLevel),
+            field(K.dictationTone, \.dictationTone),
             field(K.llmDailyCapINR, \.llmDailyCapINR),
             field(K.llmTaskCapINR, \.llmTaskCapINR),
             field(K.llmFxINRperUSD, \.llmFxINRperUSD),

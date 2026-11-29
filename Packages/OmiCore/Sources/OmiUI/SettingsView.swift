@@ -188,6 +188,10 @@ public final class SettingsModel {
     public var cloudSpeechFallback = true
     public var listeningMode = "Smart"
     public var echoCancellation = false
+    public var dictationLevel = "Balanced"
+    public var dictationTone = "Auto"
+    public static let dictationLevels = ["Fast", "Balanced", "Polished"]
+    public static let dictationTones = ["Auto", "Casual", "Professional", "Formal", "Concise"]
     // Labs
     public var labsComputerControl = false
     public var labsShellAndCode = false
@@ -315,7 +319,7 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)" + proactiveKey + labsKey
+        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)|\(model.dictationLevel)|\(model.dictationTone)" + proactiveKey + labsKey
     }
 
     private var labsKey: String {
@@ -333,6 +337,14 @@ public struct SettingsView: View {
             set: { let c = Calendar.current.dateComponents([.hour, .minute], from: $0); minutes.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0) }),
             displayedComponents: .hourAndMinute)
             .labelsHidden().frame(width: 110)
+    }
+
+    private var dictationLevelHelp: String {
+        switch model.dictationLevel {
+        case "Fast": "Instant and free: no AI call. Slightly higher chance of mistakes."
+        case "Polished": "A full rewrite into clean writing in your chosen tone. About 1.5 to 2 seconds."
+        default: "Grammar, spelling and formatting fixed in about a second. Recommended."
+        }
     }
 
     /// The assistant's name for copy ("Omi" unless renamed).
@@ -433,6 +445,13 @@ public struct SettingsView: View {
                 }
                 row("Dictation", "Tap once to start, again to insert") {
                     Picker("", selection: $model.gestureKey) { ForEach(SettingsModel.keyChoices, id: \.self) { Text($0) } }.labelsHidden().frame(width: 200)
+                }
+                row("Dictation quality", dictationLevelHelp) {
+                    Picker("", selection: $model.dictationLevel) { ForEach(SettingsModel.dictationLevels, id: \.self) { Text($0) } }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                }
+                row("Polished tone", "Auto follows the app: casual in chat apps, formal in mail. Tap Shift while dictating to polish just that one.") {
+                    Picker("", selection: $model.dictationTone) { ForEach(SettingsModel.dictationTones, id: \.self) { Text($0) } }.labelsHidden().frame(width: 200)
                 }
                 row("Stop the current task", nil) { KeyCap("⌘ .") }
                 row("Cancel / close", nil) { KeyCap("esc") }

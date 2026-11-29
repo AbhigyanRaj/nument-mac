@@ -151,6 +151,8 @@ final class SettingsWindowController {
         model.listeningMode = Self.listeningNames.first { $0.0 == s.listeningMode }?.1 ?? "Smart"
         model.voiceLab = s.voiceLabEnabled
         model.echoCancellation = s.echoCancellation
+        model.dictationLevel = s.effectiveDictationLevel.rawValue.capitalized
+        model.dictationTone = s.dictationTone.rawValue.capitalized
         model.labsComputerControl = s.labsComputerControl
         model.labsShellAndCode = s.labsShellAndCode
         model.labsWhatsAppSend = s.labsWhatsAppSend
@@ -326,6 +328,10 @@ final class SettingsWindowController {
             if s.voiceLabEnabled && !m.voiceLab { VoiceLab.deleteAll() }
             s.voiceLabEnabled = m.voiceLab
             s.echoCancellation = m.echoCancellation
+            let level = DictationLevel(rawValue: m.dictationLevel.lowercased()) ?? .balanced
+            s.dictationLevel = level
+            s.dictationPolish = level != .fast
+            s.dictationTone = DictationTone(rawValue: m.dictationTone.lowercased()) ?? .auto
             s.labsComputerControl = m.labsComputerControl
             s.labsShellAndCode = m.labsShellAndCode
             s.labsWhatsAppSend = m.labsWhatsAppSend

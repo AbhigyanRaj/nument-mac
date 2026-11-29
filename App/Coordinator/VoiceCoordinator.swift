@@ -150,7 +150,10 @@ final class VoiceCoordinator {
     }
     var settingsSnapshot: () -> SettingsSnapshot = { SettingsSnapshot() }
     var replyStyle: () -> OmiFoundation.ReplyStyle { { [weak self] in self?.settingsSnapshot().replyStyle ?? .speakAndShow } }
-    var polishSettings: () -> (enabled: Bool, script: HindiScript) = { (true, .roman) }
+    var polishSettings: () -> (level: DictationLevel, tone: DictationTone, script: HindiScript) = { (.balanced, .auto, .roman) }
+    /// Shift tapped during this dictation: polish just this one.
+    private var polishThisOne = false
+    private var shiftMonitor: Any?
     /// Feature use while access is off (key taps): the app shows why.
     var onBlocked: (() -> Void)?
     /// A turn failed with this `OmiError` code (the app re-checks Nument access on NUM-003).
@@ -1496,6 +1499,7 @@ final class VoiceCoordinator {
     }
 
     func cancelAll() {
+        stopShiftMonitor()
         meetingASRGate.set(false)
         piecesStop = true; pieceTask?.cancel(); pieceTask = nil
         Task { await runtime?.cancelSpeculation() }
@@ -1617,13 +1621,36 @@ final class VoiceCoordinator {
         capsule.model.preview = ""
         capsule.show()
         duck()
+        polishThisOne = false
+        capsule.model.badge = nil
+        startShiftMonitor()
         startFeeding { [weak self] p in self?.onPartial(p, dictation: true) }
         // After startFeeding: it sets this dictation's captureStart. Started before, pieces began at the previous
         // dictation's start and glued its words onto this one.
         startPieces()
     }
 
+    /// Tap Shift while dictating: this dictation comes out Polished (shown on the capsule).
+    private func startShiftMonitor() {
+        stopShiftMonitor()
+        shiftMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
+            guard e.keyCode == 56 || e.keyCode == 60, e.modifierFlags.contains(.shift) else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.mode == .dictating else { return }
+                self.polishThisOne.toggle()
+                self.capsule.model.badge = self.polishThisOne ? "Polished" : nil
+                self.capsule.relayout()
+            }
+        }
+    }
+
+    private func stopShiftMonitor() {
+        if let m = shiftMonitor { NSEvent.removeMonitor(m) }
+        shiftMonitor = nil
+    }
+
     private func finishDictation() {
+        stopShiftMonitor()
         capsule.model.phase = .finishing; capsule.relayout()
         Task { [weak self] in
             guard let self else { return }
@@ -1632,7 +1659,9 @@ final class VoiceCoordinator {
             self.feedTask?.cancel()
             self.levelTask?.cancel()
             let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespaces)
-            let prefs = self.polishSettings()
+            let settings = self.polishSettings()
+            let level: DictationLevel = self.polishThisOne ? .polished : settings.level
+            let prefs = (enabled: level != .fast, script: settings.script)
             var polishMs = 0, polished = false
             let style = DictationStyle.forApp(bundleID: self.dictationTarget, windowTitle: self.dictationWindowTitle)
             let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "a text field"
@@ -1674,12 +1703,16 @@ final class VoiceCoordinator {
                 text = fix(DictationCleanup.clean(q.text, codeMode: codeMode))
                 if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
                     let t0 = Date()
-                    if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = out; polished = true }
+                    if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary,
+                                                       level: level, tone: settings.tone) { text = out; polished = true }
                     polishMs = Int(Date().timeIntervalSince(t0) * 1000)
                 }
+            } else if let q, level == .fast {
+                // Fast: no AI call. Devanagari becomes Roman Hinglish on the Mac.
+                text = fix(DictationCleanup.clean(Hinglish.romanize(q.text), codeMode: codeMode))
             } else if let q, let polisher = self.polisher,
                       let roman = await polisher.polish(fix(q.text), style: style, appName: appName,
-                                                        script: .roman, vocabulary: vocabulary),
+                                                        script: .roman, vocabulary: vocabulary, level: level, tone: settings.tone),
                       !roman.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) {
                 // Hindi/Hinglish wanted in Roman: the polish step transliterates Qwen's Devanagari properly.
                 text = roman
@@ -1688,7 +1721,8 @@ final class VoiceCoordinator {
                 text = fix(DictationCleanup.clean(apple, codeMode: codeMode))
                 if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
                     let t0 = Date()
-                    if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary) { text = out; polished = true }
+                    if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary,
+                                                       level: level, tone: settings.tone) { text = out; polished = true }
                     polishMs = Int(Date().timeIntervalSince(t0) * 1000)
                 }
             }
@@ -1699,6 +1733,7 @@ final class VoiceCoordinator {
             Log.event(.perf, "dictation_timing", ["asr_ms": .int(Int64(asrMs)), "polish_ms": .int(Int64(polishMs)),
                                                   "total_ms": .int(Int64(Date().timeIntervalSince(stoppedAt) * 1000)),
                                                   "polished": .bool(polished), "style": .identifier(style.rawValue),
+                                                  "level": .identifier(level.rawValue),
                                                   "words": .int(Int64(text.split(whereSeparator: \.isWhitespace).count))])
             self.mode = .idle
             self.meetingASRGate.set(false)

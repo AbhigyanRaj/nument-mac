@@ -28,7 +28,7 @@ enum ProblemReporter {
         for line in status { md += "- \(line)\n" }
         md += "- Settings: reply=\(settings.replyStyle.rawValue) wake(hey=\(settings.wakeHeyEnabled), plain=\(settings.wakePlainEnabled), "
         md += "sens=\(settings.wakeHeySensitivity)) voiceID=\(settings.voiceIDEnabled) followUp=\(settings.followUpSeconds)s "
-        md += "voice=\(settings.ttsVoiceEnglish.isEmpty ? "auto" : settings.ttsVoiceEnglish) speed=\(settings.voiceRate) polish=\(settings.dictationPolish)\n\n"
+        md += "voice=\(settings.ttsVoiceEnglish.isEmpty ? "auto" : settings.ttsVoiceEnglish) speed=\(settings.voiceRate) dictation=\(settings.effectiveDictationLevel.rawValue)/\(settings.dictationTone.rawValue)\n\n"
 
         if let db = database {
             let tasks = (try? await TaskRepository(db).recent(limit: 12)) ?? []

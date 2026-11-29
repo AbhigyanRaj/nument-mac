@@ -183,7 +183,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         _ = await p.polish("warm up the connection please now okay", style: .casualChat, appName: "WhatsApp", script: .roman)
                         let t0b = Date()
                         let probeStyle = DictationStyle(rawValue: ProcessInfo.processInfo.environment["OMI_POLISH_STYLE"] ?? "") ?? .casualChat
-                        let out = await p.polish(DictationCleanup.clean(sample), style: probeStyle, appName: probeStyle == .code ? "Terminal" : "WhatsApp", script: .roman)
+                        let env = ProcessInfo.processInfo.environment
+                        let out = await p.polish(DictationCleanup.clean(sample), style: probeStyle, appName: probeStyle == .code ? "Terminal" : "WhatsApp", script: .roman,
+                                                 level: DictationLevel(rawValue: env["OMI_POLISH_LEVEL"] ?? "") ?? .balanced,
+                                                 tone: DictationTone(rawValue: env["OMI_POLISH_TONE"] ?? "") ?? .auto)
                         print("POLISH cold+warm \(Int(Date().timeIntervalSince(t0) * 1000)) ms, warm \(Int(Date().timeIntervalSince(t0b) * 1000)) ms")
                         print("POLISH \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(out ?? "(fallback)")"); fflush(stdout)
                     }
@@ -212,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)
                 settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
-                voice.polishSettings = { (prefsStore.snapshot.dictationPolish, prefsStore.snapshot.dictationHindiScript) }
+                voice.polishSettings = { (prefsStore.snapshot.effectiveDictationLevel, prefsStore.snapshot.dictationTone, prefsStore.snapshot.dictationHindiScript) }
                 do {
                     // Meeting notes: any call app (no extension needed); the Chrome extension adds Meet speaker names.
                     let qwenForMeetings = voice.qwenEngine, gate = voice.meetingASRGate
@@ -606,6 +609,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menu.addItem(withTitle: "Start meeting notes", action: #selector(startMeetingNotes), keyEquivalent: "").target = self
             }
             menu.addItem(withTitle: "Talk to \(assistantName)  (tap ⌥)", action: #selector(talk), keyEquivalent: "").target = self
+            let levelItem = NSMenuItem(title: "Dictation quality", action: nil, keyEquivalent: "")
+            let levelMenu = NSMenu()
+            let current = settingsStore.snapshot.effectiveDictationLevel
+            for (lvl, title) in [(DictationLevel.fast, "Fast · instant, no AI"), (.balanced, "Balanced · recommended"), (.polished, "Polished · full rewrite")] {
+                let it = NSMenuItem(title: title, action: #selector(setDictationLevel(_:)), keyEquivalent: "")
+                it.target = self; it.representedObject = lvl.rawValue; it.state = lvl == current ? .on : .off
+                levelMenu.addItem(it)
+            }
+            levelMenu.addItem(.separator())
+            let toneNow = settingsStore.snapshot.dictationTone
+            for tone in DictationTone.allCases {
+                let it = NSMenuItem(title: "Tone: " + tone.rawValue.capitalized, action: #selector(setDictationTone(_:)), keyEquivalent: "")
+                it.target = self; it.representedObject = tone.rawValue; it.state = tone == toneNow ? .on : .off
+                levelMenu.addItem(it)
+            }
+            levelItem.submenu = levelMenu
+            menu.addItem(levelItem)
             menu.addItem(withTitle: "What can I say?", action: #selector(openSkills), keyEquivalent: "").target = self
             if let last = voice?.lastDictation {
                 let preview = last.count > 40 ? String(last.prefix(40)) + "…" : last
@@ -694,6 +714,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() { settingsWindow.show() }
     @objc private func openSkills() { settingsWindow.show(page: .skills) }
     @objc private func openNument() { numentWindow.show() }
+    @objc private func setDictationLevel(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let lvl = DictationLevel(rawValue: raw) else { return }
+        settingsStore.update { $0.dictationLevel = lvl; $0.dictationPolish = lvl != .fast }
+    }
+    @objc private func setDictationTone(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let tone = DictationTone(rawValue: raw) else { return }
+        settingsStore.update { $0.dictationTone = tone }
+    }
     @objc private func startMeetingNotes() { meetings?.startManual() }
     @objc private func stopMeetingNotes() { meetings?.stopNow() }
 

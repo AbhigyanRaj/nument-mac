@@ -10,6 +10,8 @@ public final class CapsuleModel {
     public var preview: String = ""
     /// Bottom-centre placement (no caret): a little roomier.
     public var docked = false
+    /// A small label on the right while dictating ("Polished").
+    public var badge: String?
     public var onCancel: () -> Void = {}
     public init() {}
 }
@@ -68,6 +70,10 @@ public struct CapsuleView: View {
     @ViewBuilder private var trailing: some View {
         if model.phase == .listening {
             HStack(spacing: 6) {
+                if let badge = model.badge {
+                    Text(badge).font(.system(size: 11, weight: .semibold)).foregroundStyle(OmiTheme.accent)
+                        .padding(.horizontal, 7).frame(height: 20).background(OmiTheme.accent.opacity(0.18), in: Capsule())
+                }
                 Text("⌃").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
                     .frame(width: 20, height: 20).background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
                     .help("Tap Control to insert")
