@@ -679,6 +679,7 @@ final class VoiceCoordinator {
                 try? await Task.sleep(for: .milliseconds(700))
                 guard let self, !self.piecesStop, !Task.isCancelled else { return }
                 let ring = self.engine.ring, end = ring.endIndex
+                if self.pieceCut < self.captureStart { self.pieceCut = self.captureStart }
                 guard self.pieceCut >= ring.startIndex, end - self.pieceCut >= 16_000 * 8 else { continue }
                 let cut = Self.quietPoint(ring.copy(from: end - 16_000, to: end), base: end - 16_000)
                     ?? (end - self.pieceCut >= 16_000 * 20 ? end - 4_800 : nil)   // no pause in 20 s: cut anyway
@@ -704,7 +705,7 @@ final class VoiceCoordinator {
         piecesStop = true
         await pieceTask?.value
         pieceTask = nil
-        guard !pieceFailed, !pieceTexts.isEmpty else { return nil }
+        guard !pieceFailed, !pieceTexts.isEmpty, pieceCut > captureStart else { return nil }
         return (pieceTexts, pieceCut)
     }
 
@@ -1611,13 +1612,15 @@ final class VoiceCoordinator {
         dictationTarget = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         meetingASRGate.set(true)
         if let polisher { Task { await polisher.prewarm() } }
-        startPieces()
         dictationWindowTitle = WordLearner.frontWindowTitle()
         capsule.model.phase = .listening
         capsule.model.preview = ""
         capsule.show()
         duck()
         startFeeding { [weak self] p in self?.onPartial(p, dictation: true) }
+        // After startFeeding: it sets this dictation's captureStart. Started before, pieces began at the previous
+        // dictation's start and glued its words onto this one.
+        startPieces()
     }
 
     private func finishDictation() {
