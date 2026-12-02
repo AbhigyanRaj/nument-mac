@@ -569,7 +569,7 @@ public struct SettingsView: View {
                 row("Control any app", "Omi clicks and types in apps it has no direct tool for. Slow, and can get it wrong.") {
                     Toggle("", isOn: $model.labsComputerControl).toggleStyle(.switch)
                 }
-                row("Terminal and coding", "Run commands and hand work to Claude Code, Codex or OpenCode") {
+                row("Coding agents", "Hand coding work to Claude Code, Codex or OpenCode. Terminal commands work without this.") {
                     Toggle("", isOn: $model.labsShellAndCode).toggleStyle(.switch)
                 }
                 row("Send on WhatsApp", "Send, reply and call. Reading unread messages works without this.") {
