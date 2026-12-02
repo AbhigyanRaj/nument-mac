@@ -252,6 +252,8 @@ public struct ComputerAction: Sendable, Equatable, Codable {
     public enum Op: String, Sendable, Codable, CaseIterable {
         case click, doubleClick = "double_click", rightClick = "right_click", type, select, check, scroll, key, wait
         case openApp = "open_app", openURL = "open_url", clickPoint = "click_point", hover
+        /// A menu-bar command by path in `text`: "File > Export > PDF" (pressed through accessibility, no clicking).
+        case menu
     }
 
     public var op: Op
@@ -308,7 +310,7 @@ public struct ComputerAction: Sendable, Equatable, Codable {
     /// True for actions that usually change what is on screen (the batch stops after them).
     public var changesScreen: Bool {
         switch op {
-        case .click, .doubleClick, .rightClick, .openApp, .openURL, .clickPoint, .key: return true
+        case .click, .doubleClick, .rightClick, .openApp, .openURL, .clickPoint, .key, .menu: return true
         case .type: return enter == true
         default: return false
         }

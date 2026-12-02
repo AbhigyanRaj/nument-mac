@@ -151,6 +151,9 @@ public struct ActionExecutor: Sendable {
         case .openApp:
             let app = try await AppTargeting.open(a.name ?? "")
             return ActionOutcome(ok: true, detail: "\(app.name) is in front")
+        case .menu:
+            guard let target else { return .fail("no app") }
+            return MenuBar.press(path: a.text ?? "", in: AXNode.app(pid: target.pid))
         case .openURL:
             if channel != nil { return try await navigate(a.url ?? "") }
             guard let u = a.url.flatMap(URL.init(string:)) else { return .fail("bad url") }

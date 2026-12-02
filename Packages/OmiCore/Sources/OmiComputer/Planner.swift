@@ -16,7 +16,8 @@ public enum Planner {
     custom dropdowns), check (checked true/false for checkboxes, radios, switches). Click only buttons, links, tabs, rows.
     - Date fields take YYYY-MM-DD. Don't retype a field that already has the right value.
     - key uses names like "cmd+l", "enter", "tab", "escape", "cmd+shift+t". open_app opens or switches to an app. \
-    open_url navigates the current browser tab.
+    open_url navigates the current browser tab. menu runs a menu-bar command by path in text ("File > New Note", \
+    "Format > Font > Bold"): prefer it over clicking through menus or guessing shortcuts in native apps.
 
     Answers
     - Use the owner's facts and the task. Never invent personal facts (names, numbers, emails, dates). If a REQUIRED \
@@ -160,6 +161,8 @@ public enum Planner {
                 guard a.name != nil else { problems.append("open_app needs name"); continue }
             case .openURL:
                 guard a.url != nil else { problems.append("open_url needs url"); continue }
+            case .menu:
+                guard let path = a.text, path.contains(">") else { problems.append("menu needs text like \"File > New\""); continue }
             case .scroll, .wait: break
             }
             valid.append(a)

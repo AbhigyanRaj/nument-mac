@@ -130,6 +130,13 @@ public enum RiskClassifier {
             let u = (action.url ?? "").lowercased()
             if u.contains("checkout") || u.contains("/pay") || u.contains("payment") { return .confirm(.pay, reason: "Opens a payment page") }
             return .autonomous
+        case .menu:
+            let item = (action.text ?? "").components(separatedBy: ">").last ?? ""
+            if matches(payRx, item) { return .confirm(.pay, reason: "Pays, books or buys something") }
+            if matches(deleteRx, item) { return .confirm(.delete, reason: "Deletes or removes something") }
+            if matches(sendRx, item) { return .confirm(.send, reason: "Sends a message") }
+            if matches(postRx, item) { return .confirm(.post, reason: "Posts publicly") }
+            return .autonomous
         case .scroll, .wait, .openApp, .hover:
             return .autonomous
         }

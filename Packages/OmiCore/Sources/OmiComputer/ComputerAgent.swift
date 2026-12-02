@@ -545,7 +545,7 @@ public final class ComputerAgent: Sendable {
 
     static func endsBatch(_ a: ComputerAction, _ el: UIElement?) -> Bool {
         switch a.op {
-        case .openApp, .openURL, .key, .clickPoint, .doubleClick, .rightClick: return true
+        case .openApp, .openURL, .key, .clickPoint, .doubleClick, .rightClick, .menu: return true
         case .type: return a.enter == true
         case .click:
             guard let r = el?.role else { return true }
