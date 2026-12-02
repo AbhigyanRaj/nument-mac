@@ -277,8 +277,8 @@ public final class ComputerAgent: Sendable {
             let obs = try await VisionPerceiver.perceive(target, base: base)
             if let base { run.lastBase = base }
             return obs
-        case .cua:
-            throw ComputerError.unsupported("cua is not a perception step")
+        case .cua, .ocr:
+            throw ComputerError.unsupported("\(run.layer.rawValue) is not a perception step")
         }
     }
 
@@ -287,7 +287,7 @@ public final class ComputerAgent: Sendable {
     func escalate(_ run: inout Run, reason: String) -> Bool {
         let next: PerceptionLayer?
         switch run.layer {
-        case .dom, .ax: next = ScreenCapture.hasPermission ? .vision : nil
+        case .dom, .ax, .ocr: next = ScreenCapture.hasPermission ? .vision : nil
         case .vision: next = deps.gemini != nil ? .cua : nil
         case .cua: next = nil
         }

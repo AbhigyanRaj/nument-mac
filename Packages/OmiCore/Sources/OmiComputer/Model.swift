@@ -11,6 +11,8 @@ public enum PerceptionLayer: String, Codable, Sendable, CaseIterable, Comparable
     case vision
     /// Gemini computer-use model on raw screenshots (hard screens: canvas apps, no AX).
     case cua
+    /// On-device text recognition (Apple Vision) on a window screenshot: `screen.read` only, free and private.
+    case ocr
 
     var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     public static func < (a: PerceptionLayer, b: PerceptionLayer) -> Bool { a.rank < b.rank }
