@@ -1336,7 +1336,7 @@ public actor AgentRuntime {
             confirmedBy: confirmedBy)
         run.steps.append(step)
         run.emit(.stepFinished(step))
-        if status == nil { run.toolNotes.append("\(def.name): \(result.summary)") }
+        if status == nil { run.toolNotes.append(Self.toolNote(def, result)) }
         guard let tasks = deps.stores?.tasks, run.taskID != nil else { return }
         let resultJSON = JSONValue.object([
             "ok": .bool(result.ok), "summary": .string(result.summary), "data": JSONBridge.toLLM(result.data),
@@ -1383,6 +1383,32 @@ public actor AgentRuntime {
             return r.text
         }
         return .toolResult(id: call.id, name: call.name, json: masked.serialized(), untrusted: def.untrustedOutput)
+    }
+
+    /// What a tool did, kept in the conversation for follow-ups: the summary plus, for lists, the first few items
+    /// numbered ("open the second one", "read me the first mail"). Content written by others stays out.
+    nonisolated static func toolNote(_ def: ToolDefinition, _ result: ToolResult) -> String {
+        var note = "\(def.name): \(result.summary)"
+        guard result.ok, !def.untrustedOutput, let items = listItems(JSONBridge.toLLM(result.data)), !items.isEmpty else { return note }
+        note += " Items: " + items.prefix(6).enumerated().map { "\($0.offset + 1)) \($0.element)" }.joined(separator: "; ")
+        return note.count > 700 ? String(note.prefix(700)) + "…" : note
+    }
+
+    /// The first list in a result's data, each element as "title (path or url)".
+    nonisolated static func listItems(_ data: JSONValue) -> [String]? {
+        let array: [JSONValue]? = data.arrayValue ?? data.objectValue.flatMap { obj in
+            obj.keys.lazy.compactMap { obj[$0]?.arrayValue }.first { !$0.isEmpty }
+        }
+        guard let array else { return nil }
+        let nameKeys = ["title", "name", "track", "label"], whereKeys = ["path", "url", "artist", "start", "folder"]
+        let items: [String] = array.compactMap { v in
+            if let s = v.stringValue { return String(s.prefix(80)) }
+            guard let o = v.objectValue else { return nil }
+            guard let name = nameKeys.lazy.compactMap({ o[$0]?.stringValue }).first(where: { !$0.isEmpty }) else { return nil }
+            let place = whereKeys.lazy.compactMap { o[$0]?.stringValue }.first { !$0.isEmpty }
+            return String(name.prefix(60)) + (place.map { " (\(String($0.prefix(80))))" } ?? "")
+        }
+        return items.isEmpty ? nil : items
     }
 
     static func errorPart(_ call: LLMCompletion.ToolCall, _ code: String, _ hint: String) -> Part {
