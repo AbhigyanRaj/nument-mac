@@ -1219,6 +1219,11 @@ public actor AgentRuntime {
     /// Validate → unmask → risk (Step 13.5).
     private func prepare(_ call: LLMCompletion.ToolCall) -> Preparation {
         guard let def = tools.definition(call.name), def.exposedToModel else {
+            if let off = LabsTools.offSwitch(for: call.name) {
+                return .invalid(Self.errorPart(
+                    call, "off_in_labs", "\(call.name) is switched off. Don't try another way: tell the owner in one short line that "
+                        + "they can turn on \"\(off)\" in Settings, Labs."))
+            }
             return .invalid(Self.errorPart(call, "unknown_tool", "No tool named \(call.name). Try tools.load or report_unsupported."))
         }
         let rawText = call.argumentsJSON.trimmingCharacters(in: .whitespaces).isEmpty ? "{}" : call.argumentsJSON

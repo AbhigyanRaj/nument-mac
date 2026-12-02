@@ -572,12 +572,6 @@ public struct SettingsView: View {
                 row("Coding agents", "Hand coding work to Claude Code, Codex or OpenCode. Terminal commands work without this.") {
                     Toggle("", isOn: $model.labsShellAndCode).toggleStyle(.switch)
                 }
-                row("Send on WhatsApp", "Send, reply and call. Reading unread messages works without this.") {
-                    Toggle("", isOn: $model.labsWhatsAppSend).toggleStyle(.switch)
-                }
-                row("Gmail", "Inbox summary and sending from Gmail. Apple Mail works without this.") {
-                    Toggle("", isOn: $model.labsGmail).toggleStyle(.switch)
-                }
                 row("Move files to Trash", "Lets Omi delete files (it always asks first)") {
                     Toggle("", isOn: $model.labsFileDelete).toggleStyle(.switch)
                 }

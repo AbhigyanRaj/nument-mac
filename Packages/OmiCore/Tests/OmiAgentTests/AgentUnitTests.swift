@@ -214,9 +214,17 @@ import Testing
         let names = Set(ToolRegistry.standard().all.map(\.name))
         for tool in LabsTools.groups.values.flatMap({ $0 }) { #expect(names.contains(tool), "\(tool) missing from the catalog") }
         let off = LabsTools.hidden(enabled: [])
-        #expect(off.contains("computer.do") && off.contains("whatsapp.send_message") && off.contains("files.trash"))
-        #expect(!off.contains("whatsapp.unread_summary") && !off.contains("spotify.play"))
-        #expect(!LabsTools.hidden(enabled: ["gmail"]).contains("gmail.send"))
+        #expect(off.contains("computer.do") && off.contains("dev.code") && off.contains("files.trash"))
+        // 1.2: WhatsApp sending and Gmail are always on (they confirm before sending).
+        #expect(!off.contains("whatsapp.send_message") && !off.contains("gmail.send") && !off.contains("spotify.play"))
+        #expect(!LabsTools.hidden(enabled: ["fileDelete"]).contains("files.trash"))
+    }
+
+    @Test func switchedOffToolsSayWhichSwitchTurnsThemOn() {
+        let hidden = LabsTools.hidden(enabled: Set(LabsTools.groups.keys).subtracting(["shellAndCode"]))
+        #expect(LabsTools.offSwitch(for: "dev.code", hidden: hidden) == "Coding agents")
+        #expect(LabsTools.offSwitch(for: "computer.do", hidden: hidden) == nil)
+        #expect(LabsTools.switchNames.keys.sorted() == LabsTools.groups.keys.sorted())
     }
 }
 

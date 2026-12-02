@@ -6,14 +6,29 @@ import Synchronization
 /// runnable. Defaults to nothing hidden, so tests and evals see the full catalog.
 public enum LabsTools {
     /// Labs switch → the tools it unlocks.
+    /// WhatsApp sending and Gmail left Labs in 1.2 (they always confirm before sending); shell.run is always on.
     public static let groups: [String: [String]] = [
         "computerControl": ["computer.do"],
-        "shellAndCode": ["dev.code"],   // shell.run is always on (1.2): read-only runs, changes ask first
-        "whatsappSend": ["whatsapp.send_message", "whatsapp.reply", "whatsapp.call"],
-        "gmail": ["gmail.send", "gmail.inbox_summary"],
+        "shellAndCode": ["dev.code"],
         "fileDelete": ["files.trash"],
         "proactive": ["watch.add", "watch.cancel", "watch.list"],
     ]
+
+    /// The switch's name in Settings › Labs.
+    public static let switchNames: [String: String] = [
+        "computerControl": "Control any app", "shellAndCode": "Coding agents", "fileDelete": "Move files to Trash",
+        "proactive": "Suggestions and watchers",
+    ]
+
+    /// The Labs switch that hides `tool` right now, by its Settings name.
+    public static func offSwitch(for tool: String) -> String? {
+        offSwitch(for: tool, hidden: hiddenNames.withLock { $0 })
+    }
+
+    static func offSwitch(for tool: String, hidden: Set<String>) -> String? {
+        guard hidden.contains(tool), let key = groups.first(where: { $0.value.contains(tool) })?.key else { return nil }
+        return switchNames[key] ?? key
+    }
     private static let hiddenNames = Mutex<Set<String>>([])
 
     /// `enabled` holds the Labs switches that are on (keys of `groups`).
@@ -94,13 +109,20 @@ public struct ToolRegistry: Sendable {
     /// Only tools present in this registry are listed (tests and evals may remove some).
     /// One line per tool outside `core` ("youtube.play(query): Play a video on YouTube"), sorted by name, so the
     /// model can call any tool directly instead of spending a round on tools.load. Stable across turns (cached prefix).
+    /// Tools switched off in Labs are listed too, marked, so Omi can say which switch turns them on.
     public func signatureIndex() -> String {
         tools.values
-            .filter { $0.exposedToModel && $0.pack != .core && !LabsTools.isHidden($0.name) }
+            .filter { $0.exposedToModel && ($0.pack != .core || LabsTools.isHidden($0.name)) }
             .sorted { $0.name < $1.name }
-            .map { Self.signature($0) }
+            .map { def in
+                guard let off = LabsTools.offSwitch(for: def.name) else { return Self.signature(def) }
+                return "\(def.name): OFF (the owner can turn on \"\(off)\" in Settings, Labs)"
+            }
             .joined(separator: "\n")
     }
+
+    /// The tool even when Labs hides it (to explain that it's off).
+    public func anyDefinition(_ name: String) -> ToolDefinition? { tools[name] }
 
     static func signature(_ def: ToolDefinition) -> String {
         var args: [String] = []
@@ -135,7 +157,7 @@ public struct ToolRegistry: Sendable {
         if any(["reminders", "reminder", "todo", "todos", "to-do", "to do", "grocery", "groceries", "checklist"]) {
             packs.insert(.reminders)
         }
-        if any(["volume", "awaaz", "mute", "unmute", "battery", "screenshot", "dark", "light mode", "display", "brightness",
+        if any(["volume", "awaaz", "awaz", "louder", "quieter", "softer", "loud", "quiet", "tez", "dheere", "dheema", "mute", "unmute", "battery", "screenshot", "dark", "light mode", "display", "brightness",
                 "sound", "settings", "wifi", "wi-fi", "bluetooth", "notifications", "focus", "do not disturb", "permission"]) {
             packs.insert(.system)
         }
@@ -149,7 +171,7 @@ public struct ToolRegistry: Sendable {
         }
         if any(["terminal", "command", "run", "shell", "git", "npm", "bun", "port", "server", "install", "process", "processes",
                 "disk", "storage", "space", "cpu", "ram", "node", "python", "version", "kill", "push", "commit", "pull", "branch",
-                "readme", "lsof", "brew"]) {
+                "readme", "lsof", "brew", "github", "repo*", "commits", "cursor", "vscode", "vs code", "xcode", "editor"]) {
             packs.insert(.shell)
         }
         if any(["code", "bug", "fix", "refactor", "test", "tests", "repo", "project", "claude", "implement", "feature", "add",
