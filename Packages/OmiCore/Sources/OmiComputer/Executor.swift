@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import OmiAX
+import OmiFoundation
 
 /// Result of one action.
 public struct ActionOutcome: Sendable, Equatable {
@@ -65,6 +66,10 @@ public struct ActionExecutor: Sendable {
     /// Runs a run of DOM-able actions in one `page.act` call. Returns one outcome per action (fewer if it stopped early).
     /// Sent in chunks of `chunk` actions so "stop" lands within a few field fills (each chunk is one round trip).
     public func runDOM(_ items: [(ComputerAction, UIElement?)], chunk: Int = 4) async throws -> [ActionOutcome] {
+        try await Self.waitForOwner()
+        for (a, el) in items where el?.frame != nil {
+            await Self.showCursor(a, element: el, obs: Observation(layer: .dom, app: "Chrome"))
+        }
         guard let channel else { throw ComputerError.notConnected }
         let ops = items.compactMap { Self.domOp($0.0, element: $0.1) }
         guard ops.count == items.count else { throw ComputerError.unsupported("not a DOM batch") }
@@ -98,6 +103,34 @@ public struct ActionExecutor: Sendable {
         return ActionOutcome(ok: true, detail: "opened \(url.prefix(60))")
     }
 
+    // MARK: Omi cursor and the owner
+
+    /// The owner is using the mouse or keyboard: wait until they stop (Omi never fights them for the Mac).
+    static func waitForOwner() async throws {
+        guard OwnerInput.secondsSinceActivity() < 0.8 else { return }
+        guard await OwnerInput.waitUntilIdle() else {
+            throw ComputerError.unsupported("You're using the Mac, so I paused. Tell me when to carry on.")
+        }
+    }
+
+    /// Glides the visible Omi cursor to the action's target before it runs.
+    static func showCursor(_ a: ComputerAction, element: UIElement?, obs: Observation) async {
+        let kind: CursorAction
+        switch a.op {
+        case .click, .doubleClick, .rightClick, .check, .select, .clickPoint: kind = .click
+        case .type: kind = .type
+        case .scroll: kind = .scroll
+        case .hover: kind = .point
+        default: return
+        }
+        var point = element?.frame.map(Geometry.center)
+        if a.op == .clickPoint, let x = a.x, let y = a.y, let frame = obs.screenshot?.frame ?? obs.windowFrame {
+            point = Geometry.screenPoint(normalizedX: x, y: y, in: frame)
+        }
+        if point == nil, kind == .scroll { point = obs.windowFrame.map(Geometry.center) }
+        await OmiCursor.show(kind, at: point, label: element.map { String($0.label.prefix(28)) } ?? "Omi")
+    }
+
     // MARK: AX + CGEvent
 
     func ensureFront() async {
@@ -108,7 +141,9 @@ public struct ActionExecutor: Sendable {
     /// One action without the DOM: AX first, CGEvent fallback.
     public func runNative(_ a: ComputerAction, element: UIElement?, obs: Observation) async throws -> ActionOutcome {
         try Task.checkCancellation()
+        try await Self.waitForOwner()
         let node = element.flatMap { handles.node($0.id) }
+        await Self.showCursor(a, element: element, obs: obs)
         switch a.op {
         case .wait:
             try await Task.sleep(for: .milliseconds(min(max(a.ms ?? 500, 50), 5_000)))

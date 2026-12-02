@@ -131,6 +131,7 @@ public final class ComputerAgent: Sendable {
                     progress: @escaping @Sendable (String) -> Void = { _ in }) async -> ComputerRunResult {
         let runID = "cu-" + UUID().uuidString.prefix(8).lowercased()
         var run = Run(id: runID, task: task, facts: facts, layer: .ax, maxLayer: .dom, progress: progress, confirm: confirm ?? deps.confirm)
+        defer { Task { await OmiCursor.finish() } }   // the visible Omi cursor fades out when the run ends
         do {
             try await resolveTarget(&run, app: app, chrome: chrome, pinned: target)
             if mayHaveSkill(run), let done = try await replay(&run) { return finish(&run, done) }
@@ -221,6 +222,17 @@ public final class ComputerAgent: Sendable {
         run.layer = config.forceLayer ?? (target.isChrome && run.channel != nil ? .dom : .ax)
         run.maxLayer = run.layer
         run.progress(target.isChrome ? "Working in Chrome" : "Working in \(target.name)")
+    }
+
+    /// After `open_app` the task goes on in that app: perceive and act there (DOM when it's Chrome), not in the old one.
+    func retarget(_ run: inout Run, toApp name: String) {
+        guard let next = AppTargeting.running(named: name) ?? AppTargeting.frontmost(), next.pid != run.target?.pid else { return }
+        run.target = next
+        run.channel = next.isChrome ? deps.browser?.channel(profileEmail: nil) : nil
+        run.layer = config.forceLayer ?? (next.isChrome && run.channel != nil ? .dom : .ax)
+        run.maxLayer = max(run.maxLayer, run.layer)
+        run.lastBase = nil
+        run.progress(next.isChrome ? "Working in Chrome" : "Working in \(next.name)")
     }
 
     /// Opens a window in a specific Chrome profile and waits for its extension to connect (up to 6 s).
@@ -523,6 +535,7 @@ public final class ComputerAgent: Sendable {
                 record(a, el, r, obs: obs, run: &run, risk: "safe", ms: Int((ContinuousClock.now - t).milliseconds))
                 out.executed += 1
                 if !r.ok { out.anyFailed = true; break }
+                if a.op == .openApp { retarget(&run, toApp: a.name ?? "") }
             }
             if Self.endsBatch(a, el) { stopAfter = true }
         }

@@ -522,6 +522,7 @@ enum Keyboard {
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
             e?.flags = flags
+            e?.setIntegerValueField(.eventSourceUserData, value: OmiEventTag.value)
             e?.post(tap: .cghidEventTap)
         }
     }
@@ -530,6 +531,7 @@ enum Keyboard {
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
             e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+            e?.setIntegerValueField(.eventSourceUserData, value: OmiEventTag.value)
             e?.post(tap: .cghidEventTap)
         }
     }

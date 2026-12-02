@@ -76,6 +76,7 @@ public final class TextInserter {
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
                 e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                e?.setIntegerValueField(.eventSourceUserData, value: OmiEventTag.value)
                 e?.post(tap: .cghidEventTap)
             }
             i += 20
@@ -88,6 +89,7 @@ public final class TextInserter {
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
             e?.flags = flags
+            e?.setIntegerValueField(.eventSourceUserData, value: OmiEventTag.value)
             e?.post(tap: .cghidEventTap)
         }
     }

@@ -32,7 +32,8 @@ public final class GestureTap: Sendable {
         let ready = DispatchSemaphore(value: 0)
         let ok = Mutex(false)
         let thread = Thread { [self] in
-            let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+            let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+                                     .mouseMoved, .leftMouseDragged]
                 .reduce(0) { $0 | (1 << $1.rawValue) }
             let info = Unmanaged.passUnretained(self).toOpaque()
             guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
@@ -84,6 +85,10 @@ public final class GestureTap: Sendable {
     }
 
     fileprivate func handle(type: CGEventType, event: CGEvent) {
+        // Omi's own synthetic events: not the owner, never a shortcut (its Esc in a menu must not cancel Omi).
+        if event.getIntegerValueField(.eventSourceUserData) == OmiEventTag.value { return }
+        OwnerInput.noteActivity()
+        if type == .mouseMoved || type == .leftMouseDragged { return }
         let now = Self.nowMs
         let keys = recognizers.withLock { $0.map(\.key) }
         let flags = event.flags

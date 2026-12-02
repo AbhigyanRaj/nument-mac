@@ -1,47 +1,75 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OmiFoundation
 
 /// Synthetic mouse and keyboard (Step 2 fallback). Needs Accessibility. Points are global, top-left origin.
 public enum InputSynth {
-    static var source: CGEventSource? { CGEventSource(stateID: .hidSystemState) }
-
-    public static func move(to p: CGPoint) {
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    static var source: CGEventSource? {
+        let s = CGEventSource(stateID: .hidSystemState)
+        s?.userData = OmiEventTag.value   // Omi's own event: the gesture tap ignores it
+        return s
     }
 
+    /// Posts an event tagged as Omi's (see `OmiEventTag`).
+    static func post(_ e: CGEvent?) {
+        guard let e else { return }
+        e.setIntegerValueField(.eventSourceUserData, value: OmiEventTag.value)
+        e.post(tap: .cghidEventTap)
+    }
+
+    /// Where the owner's pointer is now (global, top-left origin).
+    static var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
+
+    /// Puts the owner's pointer back where it was after a synthetic click, without generating a move event.
+    static func restorePointer(_ p: CGPoint) {
+        CGWarpMouseCursorPosition(p)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    public static func move(to p: CGPoint) {
+        post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
+    }
+
+    /// Clicks at `p`, then returns the owner's pointer to where it was (the visible Omi cursor shows the click).
     public static func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1) async {
         let (down, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
+        let home = pointer
         move(to: p)
         try? await Task.sleep(for: .milliseconds(25))
         for i in 1...max(1, count) {
             let d = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: p, mouseButton: button)
             d?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-            d?.post(tap: .cghidEventTap)
+            post(d)
             let u = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: p, mouseButton: button)
             u?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-            u?.post(tap: .cghidEventTap)
+            post(u)
             if i < count { try? await Task.sleep(for: .milliseconds(40)) }
         }
+        try? await Task.sleep(for: .milliseconds(20))
+        restorePointer(home)
     }
 
     public static func drag(from a: CGPoint, to b: CGPoint) async {
+        let home = pointer
         move(to: a)
-        CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left)?.post(tap: .cghidEventTap)
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left))
         for i in 1...12 {
             let t = Double(i) / 12
             let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-            CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+            post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left))
             try? await Task.sleep(for: .milliseconds(12))
         }
-        CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left)?.post(tap: .cghidEventTap)
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left))
+        restorePointer(home)
     }
 
-    /// Scrolls by `lines` (positive = down) with the pointer at `p`.
+    /// Scrolls by `lines` (positive = down) with the pointer at `p`, then puts the owner's pointer back.
     public static func scroll(at p: CGPoint, lines: Int32, horizontal: Int32 = 0) {
+        let home = pointer
         move(to: p)
-        CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: -lines, wheel2: -horizontal, wheel3: 0)?
-            .post(tap: .cghidEventTap)
+        post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: -lines, wheel2: -horizontal, wheel3: 0))
+        restorePointer(home)
     }
 
     /// Types text as Unicode in small chunks (checks cancellation between chunks so "stop" interrupts long text).
@@ -54,7 +82,7 @@ public enum InputSynth {
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
                 e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                e?.post(tap: .cghidEventTap)
+                post(e)
             }
             i += 16
             try await Task.sleep(for: .milliseconds(8))
@@ -67,7 +95,7 @@ public enum InputSynth {
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: source, virtualKey: parsed.code, keyDown: down)
             e?.flags = parsed.flags
-            e?.post(tap: .cghidEventTap)
+            post(e)
         }
     }
 

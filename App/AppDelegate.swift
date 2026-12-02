@@ -4,6 +4,7 @@ import OmiASR
 import OmiAudio
 import OmiAX
 import OmiBridge
+import OmiComputer
 import OmiFoundation
 import OmiAgent
 import OmiInput
@@ -148,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
         startBridge()
+        OmiCursor.install(OmiCursorVisualizer())   // Omi's visible cursor for on-screen actions
         do {
             let env = try AppEnvironment()
             env.start(settings: settingsStore.snapshot)
