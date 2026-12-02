@@ -93,6 +93,7 @@ func testRoutingTable() -> RoutingTable {
         jobs: [
             "agent": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
             "chat": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
+            "hard": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
             "extractMemory": .init(primary: .init(model: "gpt-6-luna", effort: ProviderReasoning.none)),
         ])
 }

@@ -8,7 +8,6 @@ import OmiStore
 /// Limits and behaviour switches (Step 13.5 / 13.10 / 14.9).
 public struct AgentConfiguration: Sendable {
     public var ownerName: String
-    /// LLM rounds per task.
     /// Omi speaks English only (1.2): replies, fixed lines and rule answers are English whatever the owner spoke.
     public var replyInEnglish = true
     /// Simple verified actions end the turn with their own result line (no second model round).
@@ -17,6 +16,7 @@ public struct AgentConfiguration: Sendable {
     public var toolIndex = true
     /// A tool still running after this long gets a short spoken "On it." (zero turns it off).
     public var ackDelay: Duration = .milliseconds(700)
+    /// LLM rounds per task.
     public var maxSteps: Int = 15
     /// Spend per task (₹).
     public var maxCostINR: Double = 5
@@ -58,8 +58,31 @@ public struct AgentConfiguration: Sendable {
     /// Run memory extraction in `endSession()`.
     public var extractMemoryOnSessionEnd = true
 
+    /// The model job for action turns (`hard` for background workers).
+    public var agentJob: Job = .agent
+
     public init(ownerName: String) {
         self.ownerName = ownerName
+    }
+
+    /// A background worker's settings: the thinking model, long budgets, no chat lane, no shortcuts that end a turn
+    /// after one action, nothing spoken mid-task.
+    public func backgroundWorker() -> AgentConfiguration {
+        var c = self
+        c.agentJob = .hard
+        c.maxSteps = 60
+        c.maxCostINR = 10
+        c.maxTaskDuration = .seconds(480)
+        c.interactiveBudget = .seconds(480)
+        c.longTaskNotice = .seconds(480)
+        c.ackDelay = .zero
+        c.oneRoundActions = false
+        c.slimChat = false
+        c.speculativeChat = false
+        c.speculativeAgent = false
+        c.quietMode = true
+        c.extractMemoryOnSessionEnd = false
+        return c
     }
 }
 

@@ -126,6 +126,8 @@ public actor AgentRuntime {
     public var currentSessionID: String? { sessionID }
     public var quietMode: Bool { config.quietMode }
     public func setQuietMode(_ on: Bool) { config.quietMode = on }
+    /// Long tasks running in the background for this runtime (the app speaks their results).
+    public nonisolated var backgroundTasks: BackgroundTasks? { deps.services.backgroundTasks }
     /// The owner changed their name (setup finished, Settings → General): prompts and greetings use it from the next turn.
     public func setOwnerName(_ name: String) { config.ownerName = name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -696,7 +698,7 @@ public actor AgentRuntime {
     ) async throws -> TurnContext {
         // Connector requests ("in Notion…") always take the agent route with the server's tools.
         let connectorPacks = await prepareConnectors(text)
-        let job: Job = connectorPacks.isEmpty && routesToChat(text, live: live) ? .chat : .agent
+        let job: Job = config.slimChat && connectorPacks.isEmpty && routesToChat(text, live: live) ? .chat : config.agentJob
         var chatPrompt: String?
         if job == .chat, config.slimChat { chatPrompt = try? deps.prompts.render(.systemChat, ["owner_name": config.ownerName]) }
         let slim = chatPrompt != nil
@@ -804,7 +806,7 @@ public actor AgentRuntime {
                 // The chat model wants to act: the rest of the turn is an agent turn (full prompt, every loaded tool).
                 // Rebuild the context in full too: the chat cut left out the screen, the page and what's open.
                 context.slim = false
-                context.job = .agent
+                context.job = config.agentJob
                 run.route = "chat>agent"
                 var input = context.input
                 input.systemPrompt = try agentSystemPrompt()
@@ -866,7 +868,7 @@ public actor AgentRuntime {
         "apps.open", "apps.hide", "apps.quit", "windows.arrange", "files.open", "files.reveal", "links.open",
         "chrome.open", "chrome.switch_tab", "chrome.media", "web.open_or_search", "youtube.play",
         "spotify.play", "spotify.control", "system.set_volume", "system.change_volume", "system.mute", "system.dark_mode",
-        "system.open_settings", "system.sleep_display", "calendar.join_meeting",
+        "system.open_settings", "system.sleep_display", "calendar.join_meeting", "task.start", "task.status", "task.cancel",
     ]
 
     /// Words that chain a second request ("play X and then text Rahul"): the model must see the result and go on.
@@ -877,8 +879,10 @@ public actor AgentRuntime {
     nonisolated static func oneRoundLine(calls: [String], steps: [AgentStep], utterance: String) -> String? {
         guard !calls.isEmpty, calls.allSatisfy(oneRoundTools.contains), steps.count == calls.count,
               steps.allSatisfy({ $0.status == .done && $0.verification == "verified" }) else { return nil }
+        // A chained request goes on with the model, unless the chain was handed to a background task as a whole.
         let words = utterance.lowercased().split { !$0.isLetter }.map(String.init)
-        guard !words.contains(where: chainWords.contains) else { return nil }
+        let handedOff = calls.allSatisfy { $0.hasPrefix("task.") }
+        guard handedOff || !words.contains(where: chainWords.contains) else { return nil }
         let lines = steps.compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard lines.count == steps.count else { return nil }
         return ReplyStyle.scrubDashes(lines.joined(separator: " "))
@@ -1272,10 +1276,12 @@ public actor AgentRuntime {
 
     private func toolContext(_ run: TurnRun, stepID: String) -> ToolContext {
         let continuation = run.continuation
-        return ToolContext(
+        var ctx = ToolContext(
             services: deps.services, mask: mask, dryRun: config.dryRun, clock: clock, confirmations: deps.confirmations,
             taskID: run.taskID, prompts: deps.prompts, ownerName: config.ownerName,
             progress: { line in continuation.yield(.stepProgress(stepID: stepID, line: line)) })
+        ctx.live = run.input.live
+        return ctx
     }
 
     private func makePreview(_ def: ToolDefinition, _ args: ToolArguments, _ risk: RiskAssessment, _ lang: TurnLanguage)

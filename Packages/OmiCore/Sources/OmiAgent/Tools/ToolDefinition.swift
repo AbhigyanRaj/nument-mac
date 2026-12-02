@@ -227,6 +227,8 @@ public struct ToolServices: Sendable {
     public var localCalendar: AppleEventKit?
     /// Opens a coding agent in a visible Terminal window (`dev.code`); evals inject a fake.
     public var coding: any CodingHandoff
+    /// Long multi-step tasks running in the background (`task.start`); nil inside a worker (no nesting).
+    public var backgroundTasks: BackgroundTasks?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
@@ -274,6 +276,8 @@ public struct ToolContext: Sendable {
     public var ownerName: String
     /// Progress lines for the panel ("Editing auth.ts").
     public var progress: @Sendable (String) -> Void
+    /// The screen when the turn began (a background task starts from it).
+    public var live = LiveContext()
 
     public init(
         services: ToolServices, mask: MaskSession = MaskSession(), dryRun: Bool = false, clock: any OmiClock = SystemClock(),

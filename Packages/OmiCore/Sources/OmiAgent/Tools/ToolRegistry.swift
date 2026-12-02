@@ -43,7 +43,7 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
                 + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
-                + ShortcutsPack.all + WatchPack.all + ComputerPack.all + RemindersPack.all + MailPack.all + LinksPack.all)
+                + ShortcutsPack.all + WatchPack.all + ComputerPack.all + RemindersPack.all + MailPack.all + LinksPack.all + TaskPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).

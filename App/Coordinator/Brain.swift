@@ -131,6 +131,8 @@ enum Brain {
                                     computer: ComputerSetup.makeAgent(llm: llm, secrets: env.secrets, bridge: bridge))
         services.meetingQA = meetings.map { MeetingQA(store: $0, llm: llm) }
         services.webSearch = Brain.webSearch
+        let background = BackgroundTasks()
+        services.backgroundTasks = background
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res, assistantName: assistantName),
             confirmations: confirmations, services: services, rules: rules,
@@ -141,6 +143,13 @@ enum Brain {
         // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
         config.doNotMask.formUnion(["Omi", "Voicely", "omi", "Nument", assistantName])   // the assistant is "me", never a hidden person
+        // Background workers: same tools and confirmations, the thinking model, long budgets, no nested tasks.
+        var workerDeps = deps
+        workerDeps.services.backgroundTasks = nil
+        workerDeps.rules = nil
+        let workerConfig = config.backgroundWorker()
+        let workerDependencies = workerDeps
+        Task { await background.setFactory { AgentRuntime(configuration: workerConfig, dependencies: workerDependencies) } }
         return AgentRuntime(configuration: config, dependencies: deps)
     }
 }
