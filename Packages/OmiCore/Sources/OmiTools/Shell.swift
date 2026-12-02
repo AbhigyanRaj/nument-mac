@@ -16,7 +16,17 @@ public enum CommandClass: Int, Sendable, Comparable {
 public enum CommandRisk {
     static let readOnly: Set<String> = ["ls", "pwd", "cat", "head", "tail", "wc", "rg", "grep", "egrep", "which", "whoami", "date",
                                         "df", "du", "ps", "uptime", "echo", "printf", "file", "stat", "tree", "less", "more", "env",
-                                        "node", "bun", "python3", "uname", "sw_vers", "lsof", "top", "diff", "sort", "uniq", "cut", "jq"]
+                                        "node", "bun", "python3", "uname", "sw_vers", "lsof", "top", "diff", "sort", "uniq", "cut", "jq",
+                                        "mdfind", "mdls", "system_profiler", "basename", "dirname", "realpath", "whereis", "type",
+                                        "id", "hostname", "cal", "seq", "nl", "tr", "column", "fold", "strings", "shasum", "md5",
+                                        "true", "test", "[", "networkQuality", "vm_stat", "sysctl", "ioreg", "scutil", "dig", "nslookup",
+                                        "ping", "host", "whois", "uptime", "w", "last", "ifconfig", "pgrep", "fd", "bat", "ack", "ag"]
+    /// `gh` subcommand → read-only actions ("gh pr list", "gh repo view").
+    static let ghRead: [String: Set<String>] = [
+        "repo": ["view", "list"], "pr": ["list", "view", "status", "diff", "checks"], "issue": ["list", "view", "status"],
+        "run": ["list", "view", "watch"], "release": ["list", "view"], "workflow": ["list", "view"], "auth": ["status"],
+        "search": ["repos", "issues", "prs", "code", "commits"], "gist": ["list", "view"], "label": ["list"], "status": [""],
+    ]
     static let gitRead: Set<String> = ["status", "log", "diff", "show", "branch", "remote", "rev-parse", "blame", "shortlog", "describe", "ls-files"]
     static let pkgManagers: Set<String> = ["npm", "pnpm", "yarn", "bun", "bunx", "npx", "pip", "pip3", "brew", "cargo", "go", "swift", "make"]
 
@@ -49,8 +59,27 @@ public enum CommandRisk {
         case "sudo", "su", "doas": return .critical
         case "launchctl", "diskutil", "csrutil", "nvram", "systemsetup", "spctl": return .critical
         case "defaults": return args.first == "read" ? .readOnly : (args.contains { $0.hasPrefix("/Library") || $0 == "-globalDomain" } ? .critical : .write)
+        case "gh":
+            return ghClass(args)
+        case "sed":
+            return args.contains { $0 == "-i" || $0.hasPrefix("-i") || $0 == "--in-place" || $0.hasPrefix("--in-place") } ? .write : .readOnly
+        case "pmset":
+            return args.first == "-g" ? .readOnly : .critical
+        case "networksetup":
+            return args.first.map { $0.hasPrefix("-get") || $0.hasPrefix("-list") } == true ? .readOnly : .critical
+        case "brew":
+            return ["list", "info", "search", "outdated", "--version", "config", "deps", "leaves", "doctor"].contains(args.first ?? "") ? .readOnly : .write
         case "git":
-            let sub = args.first { !$0.hasPrefix("-") } ?? ""
+            // Skip global options and their values: `git -C ~/repo log`, `git -c core.pager=cat log`.
+            var rest = args[...]
+            while let a = rest.first, a.hasPrefix("-") {
+                rest = rest.dropFirst()
+                if ["-C", "-c", "--git-dir", "--work-tree"].contains(a) { rest = rest.dropFirst() }
+            }
+            let args = Array(rest)
+            let sub = args.first ?? ""
+            if sub == "stash" { return ["list", "show"].contains(args.dropFirst().first ?? "") ? .readOnly : .write }
+            if sub == "config" { return args.contains { ["--get", "--list", "-l", "--get-all"].contains($0) } ? .readOnly : .write }
             if sub == "push" && args.contains(where: { $0 == "--force" || $0 == "-f" || $0.hasPrefix("--force") }) { return .critical }
             if sub == "branch" && args.contains(where: { ["-d", "-D", "-m", "-M", "--delete"].contains($0) }) { return .write }
             return gitRead.contains(sub) ? .readOnly : .write
@@ -74,6 +103,22 @@ public enum CommandRisk {
         default:
             return readOnly.contains(base) ? .readOnly : .write   // unknown → ask
         }
+    }
+
+    /// `gh` reads (list / view / status / diff, GET-only `gh api`) run without asking; everything else asks.
+    static func ghClass(_ args: [String]) -> CommandClass {
+        let words = args.filter { !$0.hasPrefix("-") }
+        guard let group = words.first else { return .readOnly }   // `gh --version`
+        if group == "api" {
+            let method = args.firstIndex { $0 == "-X" || $0 == "--method" }.flatMap { i in i + 1 < args.count ? args[i + 1].uppercased() : nil }
+            let sendsBody = args.contains { ["-f", "-F", "--field", "--raw-field", "--input"].contains($0) || $0.hasPrefix("--field=") || $0.hasPrefix("--raw-field=") }
+            return (method == nil || method == "GET") && !sendsBody ? .readOnly : .write
+        }
+        if group == "browse" { return .write }
+        let action = words.dropFirst().first ?? ""
+        if action == "delete" || action == "archive" || (group == "repo" && action == "rename") { return .critical }
+        guard let reads = ghRead[group] else { return .write }
+        return reads.contains(action) ? .readOnly : .write
     }
 
     /// Splits on |, ||, &&, ;, newlines, $( ) and backticks; tokenizes with quote handling.

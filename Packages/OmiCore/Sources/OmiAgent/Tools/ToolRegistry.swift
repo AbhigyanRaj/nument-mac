@@ -8,7 +8,7 @@ public enum LabsTools {
     /// Labs switch → the tools it unlocks.
     public static let groups: [String: [String]] = [
         "computerControl": ["computer.do"],
-        "shellAndCode": ["shell.run", "dev.code"],
+        "shellAndCode": ["dev.code"],   // shell.run is always on (1.2): read-only runs, changes ask first
         "whatsappSend": ["whatsapp.send_message", "whatsapp.reply", "whatsapp.call"],
         "gmail": ["gmail.send", "gmail.inbox_summary"],
         "fileDelete": ["files.trash"],
