@@ -218,3 +218,15 @@ import Testing
         #expect(!LabsTools.hidden(enabled: ["gmail"]).contains("gmail.send"))
     }
 }
+
+@Suite struct ToolIndexTests {
+    @Test func indexListsNonCoreToolsWithArguments() {
+        let index = ToolRegistry.standard().signatureIndex()
+        let lines = index.split(separator: "\n").map(String.init)
+        #expect(lines.contains { $0.hasPrefix("youtube.play(query): Play a video on YouTube") })
+        #expect(lines.contains { $0.hasPrefix("chrome.media(op: play|pause|toggle|volume|seek, value?)") })
+        #expect(!lines.contains { $0.hasPrefix("memory.search(") })      // core tools have full specs already
+        #expect(lines == lines.sorted())
+        #expect(index.count < 9_000)
+    }
+}

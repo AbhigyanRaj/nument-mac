@@ -92,6 +92,32 @@ public struct ToolRegistry: Sendable {
 
     /// Slim specs for chat-routed turns (C1): memory.search, report_unsupported, tools.load with short descriptions.
     /// Only tools present in this registry are listed (tests and evals may remove some).
+    /// One line per tool outside `core` ("youtube.play(query): Play a video on YouTube"), sorted by name, so the
+    /// model can call any tool directly instead of spending a round on tools.load. Stable across turns (cached prefix).
+    public func signatureIndex() -> String {
+        tools.values
+            .filter { $0.exposedToModel && $0.pack != .core && !LabsTools.isHidden($0.name) }
+            .sorted { $0.name < $1.name }
+            .map { Self.signature($0) }
+            .joined(separator: "\n")
+    }
+
+    static func signature(_ def: ToolDefinition) -> String {
+        var args: [String] = []
+        if case .object(let props, _) = def.schema {
+            for p in props {
+                var a = p.name + (p.required ? "" : "?")
+                if case .string(_, let values?, _) = p.schema, values.count <= 6 { a += ": " + values.joined(separator: "|") }
+                args.append(a)
+            }
+        }
+        var desc = def.description
+        if let end = desc.range(of: ". ") { desc = String(desc[..<end.lowerBound]) }
+        desc = desc.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        if desc.count > 90 { desc = String(desc.prefix(90)) + "…" }
+        return "\(def.name)(\(args.joined(separator: ", "))): \(desc)"
+    }
+
     public func chatSpecs() -> [ToolSpec] {
         CoreTools.chatSpecs.filter { tools[$0.name]?.exposedToModel == true }
     }

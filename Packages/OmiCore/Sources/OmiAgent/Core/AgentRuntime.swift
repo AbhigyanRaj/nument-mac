@@ -700,7 +700,7 @@ public actor AgentRuntime {
         var chatPrompt: String?
         if job == .chat, config.slimChat { chatPrompt = try? deps.prompts.render(.systemChat, ["owner_name": config.ownerName]) }
         let slim = chatPrompt != nil
-        let systemPrompt = try chatPrompt ?? deps.prompts.render(.system, ["owner_name": config.ownerName])
+        let systemPrompt = try chatPrompt ?? agentSystemPrompt()
         let budgets = slim ? config.chatBudgets : config.budgets
         var memories = ""
         if let recall = deps.services.recall {
@@ -730,6 +730,15 @@ public actor AgentRuntime {
         return TurnContext(
             job: job, slim: slim, packs: packs, messages: built.messages, cachePrefixEnd: built.cachePrefixEnd,
             maskResults: built.maskResults, input: input)
+    }
+
+    /// The agent prompt plus the index of every tool, so the model calls tools by name without loading packs first.
+    private func agentSystemPrompt() throws -> String {
+        let base = try deps.prompts.render(.system, ["owner_name": config.ownerName])
+        guard config.toolIndex else { return base }
+        let index = deps.tools.signatureIndex()   // rebuilt each turn: Labs switches change what's listed
+        guard !index.isEmpty else { return base }
+        return base + "\n\nMORE TOOLS (call any of these by name directly, no tools.load needed; ? = optional):\n" + index
     }
 
     private func tools(for context: TurnContext) -> [ToolSpec] {
@@ -798,7 +807,7 @@ public actor AgentRuntime {
                 context.job = .agent
                 run.route = "chat>agent"
                 var input = context.input
-                input.systemPrompt = try deps.prompts.render(.system, ["owner_name": config.ownerName])
+                input.systemPrompt = try agentSystemPrompt()
                 input.compact = false
                 let full = builder.build(input, masker: masker)
                 for r in full.maskResults { run.audit.add(r) }
@@ -1076,6 +1085,7 @@ public actor AgentRuntime {
             switch prepare(call) {
             case .invalid(let part): parts.append((index, part))
             case .ready(let prepared):
+                packs.insert(prepared.definition.pack)   // called from the index: its full spec comes next round
                 if prepared.risk.needsConfirmation || prepared.risk.refused {
                     if let stop = try await flushBatch(&batch, into: &parts, run, masker: masker) { return .stop(stop) }
                     batch = [(index, prepared)]
