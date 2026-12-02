@@ -17,6 +17,10 @@ final class TurnRun: @unchecked Sendable {
     var spoken = ""
     var display = ""
     var steps: [AgentStep] = []
+    /// Argument names of each step (by step id), for workflow memory.
+    var argNames: [String: [String]] = [:]
+    /// The owner turned down a confirmation this turn.
+    var declined = false
     /// A real tool ran this turn (so a question now is informed, not a guess).
     var lookedUp: Bool { !steps.isEmpty }
     /// The first uninformed ask_user was sent back once.
@@ -86,6 +90,8 @@ public actor AgentRuntime {
     private var log: [MemoryTurn] = []
     private var taint = TaintTracker()
     private var nudged = false
+    /// The last finished task, for feedback from the next turn.
+    private var lastTask: (id: String, workflowID: String?, at: Date)?
     private var explicitRemember = false
     private var doNotRemember = false
     private var loadedPacks: Set<ToolPack> = []
@@ -479,8 +485,10 @@ public actor AgentRuntime {
 
         var outcome: TurnOutcome
         var usedLLM = false
+        let ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil)
+        await noteFeedback(text, rule: ruleMatch?.tool)
         do {
-            if let match = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil), let ruled = try await runRule(match, run) {
+            if let match = ruleMatch, let ruled = try await runRule(match, run) {
                 prefetched?.cancel()
                 outcome = ruled
             } else {
@@ -545,6 +553,7 @@ public actor AgentRuntime {
                 if spent > 0 { try await tasks.addCost(taskID, inr: spent) }
                 try await tasks.finish(taskID, status: status, models: models)
             }
+            await learn(text, run, outcome, taskID: taskID)
         }
         // One structured line per turn for the local log: ids, route, models and tool names only (no content).
         let ms = Int(clock.now.timeIntervalSince(run.started) * 1000)
@@ -563,6 +572,43 @@ public actor AgentRuntime {
     /// Tester analytics for one turn (only when the app installed a sink: signed in and agreed in setup). The
     /// request and reply are masked like personal data (names, phones, emails, links, amounts, OTPs, passwords,
     /// card numbers) before they leave this actor.
+    // MARK: - Learning (I2, I4)
+
+    /// The owner's words right after a task, read as feedback on it ("no, the other one", "thanks", undo).
+    private func noteFeedback(_ text: String, rule: String?) async {
+        guard config.learning, let last = lastTask, clock.now.timeIntervalSince(last.at) < 180,
+              let repo = deps.stores?.learning else { return }
+        guard let signal: FeedbackSignal = rule == "agent.undo" ? .undo : FeedbackClassifier.classify(text) else { return }
+        lastTask = nil   // one signal per task
+        await persist("feedback_failed") {
+            try await repo.addFeedback(taskID: last.id, signal: signal)
+            if signal.reward < 0, let w = last.workflowID { try await repo.markFailure(workflowID: w) }
+        }
+        Log.event(.agent, "feedback", ["signal": .identifier(signal.rawValue)])
+    }
+
+    /// After a turn: a multi-step run that worked becomes (or reinforces) a workflow; a declined confirmation is
+    /// recorded as feedback. The task is kept as `lastTask` for the next turn's feedback.
+    private func learn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome, taskID: String) async {
+        guard config.learning, let repo = deps.stores?.learning else { return }
+        if run.declined { await persist("feedback_failed") { try await repo.addFeedback(taskID: taskID, signal: .declined) } }
+        var workflowID: String?
+        if outcome.status == .answered, outcome.usedLLM, !run.declined,
+           let steps = WorkflowMemory.template(run.steps.map { ($0.tool, run.argNames[$0.id] ?? [], $0.status == .done) }) {
+            let intent = Self.learningIntent(run.input.text)
+            workflowID = await WorkflowMemory(repo).remember(intent: intent, steps: steps)
+            if workflowID != nil { Log.event(.agent, "workflow_saved", ["steps": .count(steps.count)]) }
+        }
+        lastTask = (taskID, workflowID, clock.now)
+    }
+
+    /// A background worker's brief → the goal the owner said.
+    nonisolated static func learningIntent(_ text: String) -> String {
+        guard text.hasPrefix("Background task: ") else { return text }
+        let goal = text.dropFirst("Background task: ".count)
+        return String(goal.split(separator: "\n", maxSplits: 1).first ?? goal)
+    }
+
     private func recordTurnTelemetry(_ text: String, reply: String, _ run: TurnRun, _ outcome: TurnOutcome, ms: Int) async {
         guard Telemetry.isInstalled else { return }
         let first = config.ownerName.split(separator: " ").first.map(String.init)
@@ -719,12 +765,18 @@ public actor AgentRuntime {
             }
         }
         let notebook = await coreNotebookText()
+        var workflows = ""
+        if !slim, config.learning, let repo = deps.stores?.learning {
+            let found = await Race.run(timeout: .milliseconds(80), clock: clock) { await WorkflowMemory(repo).recall(text) }
+            workflows = WorkflowMemory.render(found ?? [])
+        }
         var packs = ToolRegistry.preselect(text: text, frontmostApp: live.frontmostApp).union(loadedPacks)
         packs.formUnion(connectorPacks)
         let input = ContextInput(
             systemPrompt: systemPrompt, ownerName: config.ownerName, coreNotebook: notebook,
             sessionSummary: await working.render(), memories: memories, live: live, now: clock.now,
-            timeZone: config.timeZone, turns: await working.turns, userText: text, language: language, compact: slim)
+            timeZone: config.timeZone, turns: await working.turns, userText: text, language: language, compact: slim,
+            workflows: workflows)
         let built = (slim ? chatBuilder : builder).build(input, masker: masker)
         if ProcessInfo.processInfo.environment["OMI_DUMP_CONTEXT"] == "1" {
             for m in built.messages { FileHandle.standardError.write(Data("--- \(m.role)\n\(m.parts.map { "\($0)" }.joined(separator: "\n"))\n".utf8)) }
@@ -1207,6 +1259,7 @@ public actor AgentRuntime {
                 if let edited, !edited.isEmpty { args = args.applying(edited) }
                 confirmedBy = method
             case .rejected:
+                run.declined = true
                 await endStep(stepID, def, level: p.risk.level, .fail("Cancelled by owner"), confirmedBy: nil, run, status: .cancelled)
                 return .stop(.cancelled, AgentCopy.cancelled(run.language))
             case .timeout:
@@ -1314,6 +1367,7 @@ public actor AgentRuntime {
             id = record.id
         }
         let step = AgentStep(id: id, tool: def.name, risk: level, status: .running)
+        run.argNames[id] = args.values.objectValue?.keys ?? []
         run.emit(.stepStarted(step))
         return id
     }

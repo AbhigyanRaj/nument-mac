@@ -14,6 +14,8 @@ public struct AgentConfiguration: Sendable {
     public var oneRoundActions = true
     /// The agent prompt lists every tool's signature so the model needs no tools.load round.
     public var toolIndex = true
+    /// Learn locally: feedback on tasks, workflows from multi-step runs that worked, shown for similar requests.
+    public var learning = true
     /// A tool still running after this long gets a short spoken "On it." (zero turns it off).
     public var ackDelay: Duration = .milliseconds(700)
     /// LLM rounds per task.
@@ -93,6 +95,7 @@ public struct AgentStores: Sendable {
     public var tasks: TaskRepository
     public var undo: UndoRepository
     public var featureRequests: FeatureRequestRepository
+    public var learning: LearningRepository
 
     public init(database: OmiDatabase, clock: any OmiClock = SystemClock()) {
         sessions = SessionRepository(database, clock: clock)
@@ -100,6 +103,7 @@ public struct AgentStores: Sendable {
         tasks = TaskRepository(database, clock: clock)
         undo = UndoRepository(database, clock: clock)
         featureRequests = FeatureRequestRepository(database, clock: clock)
+        learning = LearningRepository(database, clock: clock)
     }
 }
 

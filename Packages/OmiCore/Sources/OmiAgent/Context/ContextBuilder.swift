@@ -51,6 +51,7 @@ public struct ContextBudgets: Sendable, Equatable {
     public var liveContext = 400
     public var world = 350
     public var worldCompact = 60
+    public var workflows = 160
     public var workingMemory = 2_500
     public init() {}
 
@@ -119,13 +120,17 @@ public struct ContextInput: Sendable {
     public var language: TurnLanguage
     /// Chat turns: no frontmost app, window title, page or selection (the turn isn't about the screen).
     public var compact: Bool
+    /// Workflows that worked for similar requests (`WorkflowMemory.render`); agent turns only.
+    public var workflows: String
 
     public init(
         systemPrompt: String, ownerName: String, coreNotebook: String = "", sessionSummary: String = "", memories: String = "",
         live: LiveContext = LiveContext(), now: Date, timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current,
-        turns: [MemoryTurn] = [], userText: String, language: TurnLanguage = .english, compact: Bool = false
+        turns: [MemoryTurn] = [], userText: String, language: TurnLanguage = .english, compact: Bool = false,
+        workflows: String = ""
     ) {
         self.compact = compact
+        self.workflows = workflows
         self.systemPrompt = systemPrompt
         self.ownerName = ownerName
         self.coreNotebook = coreNotebook
@@ -189,6 +194,9 @@ public struct ContextBuilder: Sendable {
         if !world.isEmpty {
             let text = mask(Self.clip(world.joined(separator: "\n"), tokens: input.compact ? budgets.worldCompact : budgets.world))
             dynamic.append("## What's open\n" + UntrustedContent.wrap(text, source: "screen:open-apps"))
+        }
+        if !input.compact, !input.workflows.isEmpty {
+            dynamic.append("## What worked before\n" + mask(Self.clip(input.workflows, tokens: budgets.workflows)))
         }
         let summary = Self.clip(input.sessionSummary, tokens: budgets.sessionSummary)
         if !summary.isEmpty { dynamic.append("## This conversation so far\n" + mask(summary)) }

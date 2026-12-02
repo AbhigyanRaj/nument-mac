@@ -11,7 +11,7 @@ import GRDB
 public enum OmiMigrations {
     public static let identifiers = [
         "v1_core", "v2_memory", "v3_resolve", "v4_privacy", "v5_timeline", "v6_meetings", "v7_skills", "v8_proactive",
-        "v9_memory_reliability",
+        "v9_memory_reliability", "v10_learning",
     ]
 
     public static var migrator: DatabaseMigrator {
@@ -25,6 +25,7 @@ public enum OmiMigrations {
         migrator.registerMigration("v7_skills") { db in try db.execute(sql: v7Skills) }
         migrator.registerMigration("v8_proactive") { db in try db.execute(sql: v8Proactive) }
         migrator.registerMigration("v9_memory_reliability") { db in try db.execute(sql: v9MemoryReliability) }
+        migrator.registerMigration("v10_learning") { db in try db.execute(sql: v10Learning) }
         return migrator
     }
 
@@ -247,5 +248,24 @@ public enum OmiMigrations {
         UPDATE fact SET text = 'The owner ' || substr(text, 7) WHERE substr(text, 1, 6) = 'there ';
         UPDATE episode SET summary = 'The owner''s ' || substr(summary, 9) WHERE substr(summary, 1, 8) = 'there''s ';
         UPDATE episode SET summary = 'The owner ' || substr(summary, 7) WHERE substr(summary, 1, 6) = 'there ';
+        """
+
+    /// Learning foundation (I1/I2/I4). `task` + `step` already hold each turn's trace; this adds:
+    /// - `task_feedback`: what the owner said next ("no, the other one" -1, "thanks" +1, undo -1), as rewards.
+    /// - `workflow`: multi-step runs that worked, as tool chains (tool names + argument names only, no values),
+    ///   found again by keywords and shown to the planner as "what worked before".
+    static let v10Learning = """
+        CREATE TABLE task_feedback (
+          id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+          signal TEXT NOT NULL CHECK (signal IN ('correction','retry','undo','thanks','declined')),
+          reward REAL NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE INDEX task_feedback_task ON task_feedback(task_id);
+        CREATE TABLE workflow (
+          id TEXT PRIMARY KEY, signature TEXT NOT NULL UNIQUE, intent TEXT NOT NULL, keywords TEXT NOT NULL,
+          steps_json TEXT NOT NULL, successes INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL
+        );
+        CREATE INDEX workflow_used ON workflow(last_used_at);
         """
 }
