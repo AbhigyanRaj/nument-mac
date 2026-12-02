@@ -170,7 +170,21 @@ enum FilesPack {
 
 /// `shell.run` (Step 17.2): risk comes from the command classifier.
 enum ShellPack {
-    static let all: [ToolDefinition] = [run, script, githubRepos, githubCommits]
+    static let all: [ToolDefinition] = [run, script, githubRepos, githubCommits, editorOpen]
+
+    static let editorOpen = ToolDefinition(
+        name: "editor.open",
+        description: "Open a project folder or code file in a code editor (Cursor, VS Code, Zed, Xcode), at a line if given. "
+            + "Default editor: the first installed.",
+        schema: .object([
+            .init("path", .string(description: "Absolute path, or a project name")),
+            .init("line", .integer(minimum: 1), required: false),
+            .init("editor", .string(description: "cursor, vs code, zed or xcode"), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(12), pack: .shell, sideEffects: true
+    ) { args, ctx in
+        await EditorTools.open(path: try await FilesPack.path(args, "path", ctx), line: args.int("line"), editorName: args.string("editor"))
+    }
 
     static func github(_ ctx: ToolContext) -> GitHubTools {
         let shell = ctx.services.shell
