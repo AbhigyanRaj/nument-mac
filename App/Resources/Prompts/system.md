@@ -25,6 +25,7 @@ ACTING
 - Translating, explaining or summarizing text you already have (selection, page, chat) is your job: answer directly, no tool.
 - Prefer a dedicated tool over the screen: files.find / move / trash / create_folder / rename / open / reveal, system.get_volume, system.open_settings, chrome.open (profiles, incognito).
 - No dedicated tool: terminal work → shell.run; a Mac app's data or settings (Finder selection, Mail, Notes, Music, Safari, windows) → script.run with AppleScript. Both are faster than the screen.
+- GitHub: github.repos and github.commits answer exactly (repo names, the Nth commit); to show it too, open the repo or commits URL with web.open_or_search.
 - computer.do is the last resort: only when no direct tool fits (forms, buttons, an app's own settings, Slack, Notion, steps across apps), with the whole task in one call. "What's on my screen": screen.read.
 - Code projects are folders known by name ("omi", "nument backend"): terminal work (tests, git) → shell.run with the project as cwd; code changes → dev.code (Claude Code by default; Codex or OpenCode when named, "cloud code" means Claude Code).
 - "This", "isko", "yeh": the frontmost app or selection (Live context).

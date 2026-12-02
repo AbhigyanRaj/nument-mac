@@ -170,7 +170,62 @@ enum FilesPack {
 
 /// `shell.run` (Step 17.2): risk comes from the command classifier.
 enum ShellPack {
-    static let all: [ToolDefinition] = [run, script]
+    static let all: [ToolDefinition] = [run, script, githubRepos, githubCommits]
+
+    static func github(_ ctx: ToolContext) -> GitHubTools {
+        let shell = ctx.services.shell
+        return GitHubTools(shell: { cmd, cwd in let o = await shell.run(cmd, cwd: cwd, timeout: .seconds(15)); return (o.exitCode, o.stdout) }, localRepos: {
+            ProjectDiscovery.scan().compactMap { p in GitRemote.origin(ofRepoAt: p.path).map { (p.path, $0) } }
+        })
+    }
+
+    static let githubRepos = ToolDefinition(
+        name: "github.repos",
+        description: "The owner's GitHub repos (most recently pushed first, with local clones). For 'my GitHub', 'my repos', "
+            + "or to find a project's exact repo name.",
+        schema: .object([.init("owner", .string(description: "GitHub user or org; default: the owner"), required: false)]),
+        risk: .safe, timeout: .seconds(20), pack: .shell
+    ) { args, ctx in
+        let gh = github(ctx)
+        var who = args.string("owner")
+        if who == nil { who = await gh.owner() }
+        guard let owner = who else { return .fail("I don't know your GitHub username yet. Tell me once.") }
+        let repos = await gh.repos(owner: owner)
+        guard !repos.isEmpty else { return .fail("I couldn't list GitHub repos for \(owner).") }
+        let items: [BridgeJSON] = repos.prefix(30).map { r in
+            ["name": .string(r.fullName), "url": .string(r.url), "pushed": r.pushedAt.map { .string($0) } ?? .null,
+             "local": r.localPath.map { .string($0) } ?? .null]
+        }
+        return .ok("\(repos.count) repos for \(owner).", data: ["repos": .array(items)])
+    }
+
+    static let githubCommits = ToolDefinition(
+        name: "github.commits",
+        description: "Commits of a GitHub repo, numbered newest first (from_start: oldest first). For 'last commits', 'the 7th "
+            + "commit', 'what changed in X'. repo: a name like 'nument mac' or owner/name.",
+        schema: .object([
+            .init("repo", .string()),
+            .init("count", .integer(minimum: 1, maximum: 100), required: false),
+            .init("from_start", .boolean(description: "Number from the first commit instead of the newest"), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(25), pack: .shell, untrustedOutput: true
+    ) { args, ctx in
+        let gh = github(ctx)
+        let wanted = try ToolKit.required(args, "repo")
+        var repo: GitHubTools.Repo?
+        if wanted.contains("/") { repo = GitHubTools.Repo(fullName: wanted, localPath: gh.localGitHubRepos().first { $0.fullName.lowercased() == wanted.lowercased() }?.localPath) }
+        if repo == nil { repo = GitHubTools.match(wanted, in: gh.localGitHubRepos()) }
+        if repo == nil, let owner = await gh.owner() { repo = GitHubTools.match(wanted, in: await gh.repos(owner: owner)) }
+        guard let repo else { return .fail("I couldn't find a repo called \(wanted).") }
+        let fromStart = args.bool("from_start") ?? false
+        guard let commits = await gh.commits(repo, count: args.int("count") ?? 10, fromStart: fromStart), !commits.isEmpty else {
+            return .fail("I couldn't read the commits of \(repo.fullName). If it's private, sign in with gh auth login or open it in Chrome.")
+        }
+        let lines = commits.enumerated().map { "\($0.offset + 1). \($0.element.sha) \($0.element.date) \($0.element.author): \($0.element.message)" }
+        let items: [BridgeJSON] = commits.map { c in ["sha": .string(c.sha), "message": .string(c.message), "author": .string(c.author), "date": .string(c.date)] }
+        return .ok("\(repo.fullName), \(fromStart ? "oldest" : "newest") first:\n" + lines.joined(separator: "\n"),
+                   data: ["repo": .string(repo.fullName), "url": .string(repo.url + "/commits"), "commits": .array(items)])
+    }
 
     /// AppleScript / JXA: the fast native layer for Mac apps (Finder, Mail, Calendar, Notes, Music, Safari…).
     static let script = ToolDefinition(
