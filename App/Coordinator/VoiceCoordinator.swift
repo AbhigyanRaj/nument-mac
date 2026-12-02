@@ -241,6 +241,11 @@ final class VoiceCoordinator {
     private(set) var micClosed = false
     /// What Omi last said (for "say that again").
     private var lastSpokenReply = ""
+    private var lastSpokenReplyAt = Date.distantPast
+    /// The reply being spoken right now (everything streamed so far).
+    private var replyInProgress = ""
+    /// A reply the owner talked over: its text and the part they heard, for "go on" and "say that again".
+    private var cutReply: (full: String, heard: String, at: Date)?
     /// "Speak slower/faster" for this session, on top of Settings' speed.
     private var speechRateOffset = 0.0
     /// Meeting notes are recording: keep the mic running (and let meeting chunks know when a dictation needs Qwen).
@@ -369,6 +374,7 @@ final class VoiceCoordinator {
                 for await e in queue.events {
                     if logEvents { print("TTS", e); fflush(stdout) }
                     if case .started = e { await MainActor.run { self?.recordFirstAudio() } }
+                    if case .interrupted(_, _, let heard) = e { await MainActor.run { self?.noteCut(heard: heard) } }
                 }
             }
             let voice = Self.speechConfiguration(settings).englishVoice ?? PhononSpeechEngine.defaultVoice
@@ -1271,14 +1277,32 @@ final class VoiceCoordinator {
         run(text, source: .typed)
     }
 
+    /// The reply was cut while speaking `heard`: what's left after it (the whole reply when it can't be placed).
+    static func remainder(of full: String, after heard: String) -> String {
+        let h = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return full }
+        // The heard part ends mid-sentence: restart from that sentence, so the rest makes sense.
+        guard let r = full.range(of: h, options: [.caseInsensitive, .diacriticInsensitive]) else { return full }
+        let before = full[..<r.upperBound]
+        let sentenceStart = before.lastIndex(where: { ".!?".contains($0) }).map { full.index(after: $0) } ?? full.startIndex
+        return String(full[sentenceStart...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Omi was talked over: keep the reply so "go on" and "say that again" work.
+    func noteCut(heard: String) {
+        guard !replyInProgress.isEmpty else { return }
+        cutReply = (replyInProgress, heard, Date())
+    }
+
     static func isCopyLastDictation(_ said: String) -> Bool {
         let t = said.lowercased()
         return ["last dictation", "last transcript", "previous dictation", "previous transcript"].contains { t.contains($0) }
             && ["copy", "paste", "give", "again"].contains { t.contains($0) }
     }
 
-    /// Instant commands answered without the AI: repeat the last reply, speak slower/faster, undo the last dictation.
-    enum InstantCommand: Equatable { case repeatLast, slower, faster, undoDictation }
+    /// Instant commands answered without the AI: repeat the last reply, go on after an interruption, speak
+    /// slower/faster/louder/softer, undo the last dictation.
+    enum InstantCommand: Equatable { case repeatLast, resume, slower, faster, louder, softer, undoDictation }
 
     static func instantCommand(_ said: String) -> InstantCommand? {
         let t = said.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
@@ -1288,6 +1312,14 @@ final class VoiceCoordinator {
             "dobara bolo", "fir se bolo", "ek baar aur bolo", "sorry what"].contains(where: { t == $0 || t.hasSuffix($0) }) { return .repeatLast }
         if ["speak slower", "talk slower", "slower please", "slow down", "dheere bolo", "aaram se bolo"].contains(where: { t.contains($0) }) { return .slower }
         if ["speak faster", "talk faster", "faster please", "jaldi bolo", "speed up"].contains(where: { t.contains($0) }) { return .faster }
+        let resumes = ["go on", "carry on", "keep going", "continue", "you were saying", "aage bolo", "haan bolo", "bolte raho"]
+        let fillers = ["", "okay ", "ok ", "yes ", "yeah ", "haan ", "sorry ", "please "]
+        if resumes.contains(where: { r in fillers.contains { t == $0 + r || t == $0 + r + " please" } }) { return .resume }
+        if ["speak louder", "talk louder", "louder please", "speak up", "can't hear you", "cant hear you", "zor se bolo"]
+            .contains(where: { t.contains($0) }) { return .louder }
+        if ["speak softer", "speak softly", "talk softer", "quieter please", "too loud", "not so loud"].contains(where: { t.contains($0) }) {
+            return .softer
+        }
         if ["undo that dictation", "undo the dictation", "undo last dictation", "undo dictation", "delete what i dictated"].contains(where: { t.contains($0) }) {
             return .undoDictation
         }
@@ -1298,7 +1330,20 @@ final class VoiceCoordinator {
         mode = .idle
         switch cmd {
         case .repeatLast:
-            endConversation(say: lastSpokenReply.isEmpty ? "I haven't said anything yet." : lastSpokenReply)
+            // After talking over Omi, "say that again" means the reply that was cut.
+            if let cut = cutReply, cut.at > lastSpokenReplyAt, !cut.full.isEmpty {
+                endConversation(say: Self.speakable(cut.full))
+            } else {
+                endConversation(say: lastSpokenReply.isEmpty ? "I haven't said anything yet." : Self.speakable(lastSpokenReply))
+            }
+        case .resume:
+            guard let cut = cutReply else { return }
+            cutReply = nil
+            let rest = Self.remainder(of: cut.full, after: cut.heard)
+            endConversation(say: rest.isEmpty ? "That was all I had." : Self.speakable(rest))
+        case .louder, .softer:
+            let r = SystemTools.changeVolume(by: cmd == .louder ? 15 : -15)
+            endConversation(say: r.ok ? (cmd == .louder ? "Louder now." : "Okay, softer.") : "I couldn't change the volume.")
         case .slower, .faster:
             speechRateOffset = max(-0.3, min(0.3, speechRateOffset + (cmd == .slower ? -0.12 : 0.12)))
             let rate = Float(settingsSnapshot().voiceRate + speechRateOffset)
@@ -1311,7 +1356,10 @@ final class VoiceCoordinator {
 
     private func run(_ said: String, source: InputSource) {
         if let reply = interceptUtterance?(said) { mode = .idle; endConversation(say: reply); return }   // "done" after a nudge
-        if let cmd = Self.instantCommand(said) { runInstant(cmd); return }
+        // "Go on" is instant only right after Omi was talked over; otherwise the agent decides what it means.
+        if let cmd = Self.instantCommand(said), cmd != .resume || cutReply.map({ Date().timeIntervalSince($0.at) < 180 }) == true {
+            runInstant(cmd); return
+        }
         if Self.isCopyLastDictation(said) {
             mode = .idle
             let ok = copyLastDictation()
@@ -1329,6 +1377,7 @@ final class VoiceCoordinator {
         let live = captureLive()
         stopSpeaking()
         replyWords = []
+        replyInProgress = ""
         turnIsVoice = source == .voice
         var voiceOut: AsyncStream<String>.Continuation?
         if source == .voice, replyStyle() == .speakAndShow, let setup = speechSetup {
@@ -1389,7 +1438,7 @@ final class VoiceCoordinator {
             for await e in await runtime.commitTurn(text: said, source: source, live: live) {
                 guard let self else { return }
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
+                case .spokenDelta(let t): spoken += Self.noDash(t); self.replyInProgress = spoken; voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
                     self.runningSteps += 1; self.lastStepActivity = .now
@@ -1442,7 +1491,7 @@ final class VoiceCoordinator {
                     } else if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(Self.speakable(outSpoken)) }
                     voiceOut?.finish()
                     let full = outSpoken.isEmpty ? spoken : outSpoken
-                    if !full.isEmpty { self.lastSpokenReply = full }
+                    if !full.isEmpty { self.lastSpokenReply = full; self.lastSpokenReplyAt = Date() }
                     if !steps.isEmpty, outcome.status != .failed {
                         self.panel.model.state = .done(summary: outSpoken.isEmpty ? "Done." : outSpoken, steps: steps, undoLabel: nil, cost: nil)
                     } else if !outSpoken.isEmpty {
