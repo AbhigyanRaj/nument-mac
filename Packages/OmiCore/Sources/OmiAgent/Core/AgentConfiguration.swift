@@ -9,6 +9,8 @@ import OmiStore
 public struct AgentConfiguration: Sendable {
     public var ownerName: String
     /// LLM rounds per task.
+    /// Omi speaks English only (1.2): replies, fixed lines and rule answers are English whatever the owner spoke.
+    public var replyInEnglish = true
     public var maxSteps: Int = 15
     /// Spend per task (₹).
     public var maxCostINR: Double = 5

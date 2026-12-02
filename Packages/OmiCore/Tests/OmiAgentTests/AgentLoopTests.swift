@@ -200,7 +200,8 @@ import Testing
 
         let hindi = await h.run("awaaz tees kar do")
         #expect(levels.withLock { $0 } == [30, 30])
-        #expect(hindi.spoken == "वॉल्यूम 30 कर दिया।")
+        // Omi understands Hindi but always answers in English (1.2).
+        #expect(hindi.spoken == "Volume 30.")
     }
 
     @Test func compoundRequestFallsThroughToTheLLM() async throws {

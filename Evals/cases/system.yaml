@@ -14,7 +14,7 @@
   expect:
     tools: [system.battery]
     reply_contains_any: ["64"]
-    language: hindi
+    language: english
     max_words: 20
 
 - id: sys-volume-loose

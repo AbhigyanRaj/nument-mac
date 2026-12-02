@@ -7,6 +7,7 @@ import OmiBridge
 import OmiFoundation
 import OmiAgent
 import OmiInput
+import OmiLLM
 import OmiMemory
 import OmiStore
 import OmiTTS
@@ -218,12 +219,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 voice.polishSettings = { (prefsStore.snapshot.effectiveDictationLevel, prefsStore.snapshot.dictationTone, prefsStore.snapshot.dictationHindiScript) }
                 do {
                     // Meeting notes: any call app (no extension needed); the Chrome extension adds Meet speaker names.
-                    let qwenForMeetings = voice.qwenEngine, gate = voice.meetingASRGate
-                    let hintsForMeetings = learner.store
+                    let qwenForMeetings = voice.qwenBox, gate = voice.meetingASRGate
+                    let hintsForMeetings = learner.store, sharedHints = voice.hintsBox
+                    let meetingLLM: LLMClient? = try? Brain.makeLLM(secrets: env.secrets, database: env.database)
+                    let meetingHints: @Sendable () -> [String] = {
+                        var seen = Set<String>()
+                        return (hintsForMeetings.vocabulary + sharedHints.value).filter { seen.insert($0.lowercased()).inserted }
+                    }
+                    var mergeChunk: (@Sendable (String, String, String) async -> String?)? = nil
+                    if let meetingLLM {
+                        let merger = MeetingTextMerger(llm: meetingLLM)
+                        mergeChunk = { auto, english, previous in await merger.merge(auto: auto, english: english, previous: previous) }
+                    }
+                    let chunkASR = HybridChunkTranscriber(qwen: { qwenForMeetings.value }, dictating: gate, hints: meetingHints, merge: mergeChunk)
                     let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: self.bridge, timeline: env.recorder,
-                                                micRing: voice.micRing, llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database),
-                                                transcriber: HybridChunkTranscriber(qwen: qwenForMeetings, dictating: gate,
-                                                                                    hints: { hintsForMeetings.vocabulary }))
+                                                micRing: voice.micRing, llm: meetingLLM, transcriber: chunkASR)
                     let store = settingsStore
                     // No meeting notes while Nument access is paused (they use the AI).
                     mc.mode = { [weak self] in (self?.featuresAllowed ?? true) ? store.snapshot.meetingsMode : .never }

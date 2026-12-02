@@ -49,7 +49,7 @@
   say: "Alexa se kamre ki lights band karwa do"
   expect:
     unsupported: true
-    language: hindi
+    language: english
 
 - id: unsup-imessage
   domain: unsupported
@@ -75,7 +75,7 @@
   say: "brightness thodi kam karo"
   expect:
     unsupported: true
-    language: hindi
+    language: english
 
 - id: unsup-empty-trash
   domain: unsupported

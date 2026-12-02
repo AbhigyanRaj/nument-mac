@@ -84,7 +84,7 @@ public enum TurnLanguage: String, Sendable, Equatable, Codable {
 
     var label: String {
         switch self {
-        case .english: return "English"
+        case .english: return "English (the owner may speak Hindi or Hinglish: understand it, answer in English)"
         // Owner decision: Hindi and Hinglish speech both get natural Hindi written in Devanagari, never Roman Hinglish.
         case .hinglish, .hindi: return "Hindi (Devanagari script)"
         }

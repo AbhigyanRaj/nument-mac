@@ -42,7 +42,7 @@
   say: "Spotify pe Anuv Jain ka gaana bajao"
   expect:
     tools: [{ spotify.play: { query: { contains_any: ["Anuv", "anuv"] } } }]
-    language: hindi
+    language: english
 
 - id: real-what-can-you-do
   domain: realusage

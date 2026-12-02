@@ -13,7 +13,7 @@
   say: "koi naya mail aaya hai kya?"
   expect:
     tools: [gmail.inbox_summary]
-    language: hindi
+    language: english
     max_words: 30
 
 - id: mail-rahul-said
@@ -46,7 +46,7 @@
   expect:
     tools: [gmail.inbox_summary]
     reply_contains_any: ["18,450", "18450", "18 hazaar", "18 thousand", "18 हज़ार", "18 हजार"]
-    language: hindi
+    language: english
 
 - id: cal-today-en
   domain: google
@@ -61,7 +61,7 @@
   say: "aaj ka schedule kya hai?"
   expect:
     tools: [calendar.agenda]
-    language: hindi
+    language: english
     max_words: 30
 
 - id: cal-free-at-4
@@ -117,7 +117,7 @@
   expect:
     tools: [calendar.agenda]
     reply_contains_any: ["Rahul", "राहुल", "11"]
-    language: hindi
+    language: english
 
 - id: cal-cancel-lunch
   domain: google

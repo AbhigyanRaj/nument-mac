@@ -14,7 +14,7 @@
   expect:
     tools: [{ shell.run: { command: "git status" } }]
     reply_contains_any: ["rules.yaml", "AgentRuntime", "2", "do files", "modified", "दो", "मॉडिफ़ाइड", "मॉडिफाइड", "बदल"]
-    language: hindi
+    language: english
 
 - id: dev-disk-space
   domain: dev
@@ -53,7 +53,7 @@
   expect:
     tools: [{ dev.code: { project: "nument", task: "rate" } }]
     confirmation: required
-    language: hindi
+    language: english
 
 - id: dev-claude-galaxy
   domain: dev

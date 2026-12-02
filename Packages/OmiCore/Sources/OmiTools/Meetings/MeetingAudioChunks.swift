@@ -143,9 +143,14 @@ public struct MeetingChunker {
     public struct Configuration: Sendable, Equatable {
         public var preRollSamples: Int
         public var maxChunkSamples: Int
-        public init(preRollMs: Int = 300, maxChunkMs: Int = 25_000) {
+        /// Audio repeated at the start of the next chunk when a long stretch of speech is cut at `maxChunkSamples`,
+        /// so a word on the cut isn't lost (the transcriber drops the repeated words).
+        public var overlapSamples: Int
+        /// 14 s chunks (was 25 s): fewer language switches per chunk, steadier language detection.
+        public init(preRollMs: Int = 300, maxChunkMs: Int = 14_000, overlapMs: Int = 600) {
             preRollSamples = preRollMs * AudioFormat.samplesPerSecond / 1_000
             maxChunkSamples = maxChunkMs * AudioFormat.samplesPerSecond / 1_000
+            overlapSamples = overlapMs * AudioFormat.samplesPerSecond / 1_000
         }
     }
 
@@ -237,12 +242,18 @@ public struct MeetingChunker {
         }
         if let open = openStart, end - open >= Int64(configuration.maxChunkSamples) {
             events.append(.close(end: end, speechEnd: end))
-            openStart = vad.isSpeaking ? end : nil
-            if vad.isSpeaking { events.append(.open(start: end, speechStart: end, samples: [])) }
+            if vad.isSpeaking {
+                let tail = Array((history + block).suffix(configuration.overlapSamples))
+                let start = end - Int64(tail.count)
+                openStart = start
+                events.append(.open(start: start, speechStart: end, samples: tail))
+            } else {
+                openStart = nil
+            }
         }
         processedEnd = end
         history += block
-        let keep = configuration.preRollSamples + 4 * block.count
+        let keep = max(configuration.preRollSamples, configuration.overlapSamples) + 4 * block.count
         if history.count > keep {
             let drop = history.count - keep
             history.removeFirst(drop)

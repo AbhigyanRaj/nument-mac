@@ -184,8 +184,8 @@ public actor AgentRuntime {
         if let s = speculation, s.key == key { return true }
         discardSpeculation(reason: "replaced")
         let generation = speculationGeneration
-        guard !turnRunning, deps.rules?.match(trimmed) == nil, config.speculativeAgent || routesToChat(trimmed, live: live) else { return false }
-        let lang = language ?? TurnLanguage.detect(trimmed)
+        guard !turnRunning, deps.rules?.match(trimmed, language: config.replyInEnglish ? .en : nil) == nil, config.speculativeAgent || routesToChat(trimmed, live: live) else { return false }
+        let lang: TurnLanguage = config.replyInEnglish ? .english : (language ?? TurnLanguage.detect(trimmed))
         let masker = await makeMasker()
         let mentioned = mentionedEntities(trimmed, masker: masker)
         guard let context = try? await buildContext(trimmed, live: live, language: lang, masker: masker, mentioned: mentioned),
@@ -452,7 +452,8 @@ public actor AgentRuntime {
 
     private func runTurn(_ input: AgentInput, _ continuation: AsyncStream<AgentEvent>.Continuation, prefetched: Speculation? = nil) async {
         let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let language = input.language ?? TurnLanguage.detect(text)
+        let spokenIn = input.language ?? TurnLanguage.detect(text)
+        let language: TurnLanguage = config.replyInEnglish ? .english : spokenIn
         let run = TurnRun(continuation: continuation, input: input, language: language, started: clock.now)
         guard !text.isEmpty else {
             prefetched?.cancel()
@@ -464,7 +465,7 @@ public actor AgentRuntime {
         if Self.saysRemember(text) { explicitRemember = true }
         if let id = sessionID, let turns = deps.stores?.turns {
             await persist("turn_append_failed") {
-                try await turns.append(sessionID: id, role: .user, text: text, language: language.rawValue)
+                try await turns.append(sessionID: id, role: .user, text: text, language: spokenIn.rawValue)
             }
         }
 
@@ -475,7 +476,7 @@ public actor AgentRuntime {
         var outcome: TurnOutcome
         var usedLLM = false
         do {
-            if let match = deps.rules?.match(text), let ruled = try await runRule(match, run) {
+            if let match = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil), let ruled = try await runRule(match, run) {
                 prefetched?.cancel()
                 outcome = ruled
             } else {
@@ -587,7 +588,7 @@ public actor AgentRuntime {
     // MARK: - Tier 0
 
     private func runRule(_ match: RuleMatch, _ run: TurnRun) async throws -> TurnOutcome? {
-        let lang: TurnLanguage = match.language == .hi ? .hinglish : .english
+        let lang: TurnLanguage = (match.language == .hi && !config.replyInEnglish) ? .hinglish : .english
         switch match.tool {
         case "agent.cancel":
             return run.outcome(.cancelled, usedLLM: false)

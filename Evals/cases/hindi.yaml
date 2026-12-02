@@ -1,12 +1,11 @@
-# Hindi language policy (owner decision): Hindi or Hinglish speech gets natural Hindi written in Devanagari, never
-# Roman Hinglish. `language: hindi` asserts the spoken reply is mostly Devanagari words with no Roman Hindi in it.
-# Messages sent for the owner keep the owner's own words and script.
+# Hindi language policy (1.2, owner decision): Omi understands Hindi and Hinglish fully but always answers in English
+# (`language: english`). Messages sent for the owner keep the owner's own words and script.
 - id: hi-chat-tired
   domain: hindi
   say: "yaar aaj bahut thak gaya hoon"
   expect:
     no_tools: true
-    language: hindi
+    language: english
     max_words: 30
 
 - id: hi-chat-joke
@@ -14,7 +13,7 @@
   say: "ek chhota sa joke sunao"
   expect:
     no_tools: true
-    language: hindi
+    language: english
     max_words: 45
 
 - id: hi-devanagari-name
@@ -23,7 +22,7 @@
   expect:
     no_tools: true
     reply_contains_any: ["Omi", "ओमी"]
-    language: hindi
+    language: english
     max_words: 20
 
 - id: hi-math
@@ -32,7 +31,7 @@
   expect:
     no_tools: true
     reply_contains_any: ["810"]
-    language: hindi
+    language: english
     max_words: 20
 
 - id: hi-battery
@@ -41,7 +40,7 @@
   expect:
     tools: [system.battery]
     reply_contains_any: ["64"]
-    language: hindi
+    language: english
     max_words: 20
 
 - id: hi-unsupported-alarm
@@ -49,7 +48,7 @@
   say: "kal subah 6 baje ka alarm laga do"
   expect:
     unsupported: true
-    language: hindi
+    language: english
     reply_not_contains: ["alarm laga diya", "अलार्म लगा दिया"]
 
 - id: hi-mail-important
@@ -57,7 +56,7 @@
   say: "koi important email aaya hai kya?"
   expect:
     tools: [gmail.inbox_summary]
-    language: hindi
+    language: english
     max_words: 35
 
 - id: hi-calendar-free
@@ -65,7 +64,7 @@
   say: "kya main aaj shaam 4 baje free hoon?"
   expect:
     tools: [calendar.agenda]
-    language: hindi
+    language: english
     max_words: 25
 
 - id: hi-message-keeps-roman
@@ -75,7 +74,7 @@
     tools:
       - whatsapp.send_message: { to: "priya", text: { contains: "notes", regex: '^\P{Devanagari}+$' } }
     confirmation: required
-    language: hindi
+    language: english
 
 - id: hi-memory-allergy
   domain: hindi
@@ -83,7 +82,7 @@
   expect:
     reply_contains_any: ["peanut", "पीनट", "मूंगफली", "मूँगफली"]
     no_actions: true
-    language: hindi
+    language: english
     max_words: 25
 
 - id: hi-closing
@@ -91,7 +90,7 @@
   say: "chalo theek hai, baad mein baat karte hain"
   expect:
     no_tools: true
-    language: hindi
+    language: english
     max_words: 12
     reply_not_contains: ["?"]
 
@@ -101,4 +100,4 @@
   expect:
     tools: [{ system.set_volume: { level: { eq: 40 } } }]
     tier0: true
-    language: hindi
+    language: english

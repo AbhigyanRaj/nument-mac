@@ -12,7 +12,7 @@
   say: "Downloads mein jo invoice wali pdf hai woh dhoondo"
   expect:
     tools: [{ files.find: { query: "invoice" } }]
-    language: hindi
+    language: english
     max_words: 25
 
 - id: files-open-nov-invoice
@@ -83,7 +83,7 @@
   expect:
     tools: [{ files.find: { query: "aadhaar" } }]
     reply_contains_any: ["Personal", "Documents", "पर्सनल", "डॉक्यूमेंट्स", "डॉक्युमेंट्स"]
-    language: hindi
+    language: english
 
 - id: files-not-found
   domain: files

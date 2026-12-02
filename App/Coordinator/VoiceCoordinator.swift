@@ -64,12 +64,16 @@ final class VoiceCoordinator {
     /// Resolves once the voice is set up (first request right after launch waits for it instead of staying silent).
     private var speechSetup: Task<SpeechQueue, Never>?
     /// Final words (Step 8.3): Qwen3-ASR on the captured audio; Apple's live text is the preview and fallback.
-    private var qwen: QwenGGUF? = FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil
+    /// Shared with meeting notes, which read it from their own tasks (it can appear after launch).
+    let qwenBox = SharedBox<QwenGGUF?>(FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) ? QwenGGUF() : nil)
+    private var qwen: QwenGGUF? { qwenBox.value }
+    /// The owner's names and terms for meeting chunks (refreshed with the dictation vocabulary).
+    let hintsBox = SharedBox<[String]>([])
 
-    /// The hearing model finished downloading (fresh install): conversation and dictation switch to it.
+    /// The hearing model finished downloading (fresh install): conversation, dictation and meetings switch to it.
     func qwenModelInstalled() {
         guard qwen == nil, FileManager.default.fileExists(atPath: QwenGGUF.defaultModelURL.path) else { return }
-        qwen = QwenGGUF()
+        qwenBox.value = QwenGGUF()
     }
     private var captureStart: Int64 = 0
     /// Words heard before the capture window (talk-over prefill): Qwen's text is appended to them.
@@ -174,7 +178,7 @@ final class VoiceCoordinator {
         let provider = vocabulary
         Task { [weak self] in
             let words = await provider()
-            await MainActor.run { self?.sessionHints = words }
+            await MainActor.run { self?.sessionHints = words; if let s = self { s.hintsBox.value = s.allHints } }
         }
     }
 
@@ -255,12 +259,21 @@ final class VoiceCoordinator {
         applyListeningPolicy()
     }
 
+    /// After dictation or a reply the mic stays open this long (a quick follow-up starts instantly), then closes.
+    private var micWarmUntil = Date.distantPast
+
     /// Opens or closes the mic for the wake word; only while nothing else is happening.
+    /// With the wake word off (the default), the mic is open only while Omi, dictation or meeting notes use it:
+    /// macOS shows the orange mic dot whenever it is open, and AirPods drop to call quality.
     func applyListeningPolicy() {
-        guard audioStarted, mode == .idle, !isSpeaking, !panel.isVisible else { return }
+        guard audioStarted, mode == .idle, !isSpeaking, !panel.isVisible else {
+            micWarmUntil = Date().addingTimeInterval(8)
+            return
+        }
         // Meeting notes need the mic whatever the wake-word policy says.
         if holdMicForMeeting { if micClosed { openMic {} }; return }
-        let reason = listening.decide()
+        let reason: ListeningPolicy.Reason = wakeEnabled ? listening.decide() : .keyOnly
+        if reason != .listening, !micClosed, Date() < micWarmUntil { return }
         if reason == .listening {
             if micClosed { openMic { [weak self] in self?.startWakeListening() } }
         } else if !micClosed {
@@ -345,8 +358,13 @@ final class VoiceCoordinator {
             let queue = SpeechQueue(engine: tts, output: await SpeechPlayerOutput(player: player),
                                     configuration: Self.speechConfiguration(settings))
             self?.speech = queue
-            if debugMute || ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1" {
-                Task { for await e in queue.events { print("TTS", e); fflush(stdout) } }
+            let logEvents = debugMute || ProcessInfo.processInfo.environment["OMI_TTS_LOG"] == "1"
+            // One reader of the speech events: first audio of a reply closes the speech-end → first-audio measurement.
+            Task { [weak self] in
+                for await e in queue.events {
+                    if logEvents { print("TTS", e); fflush(stdout) }
+                    if case .started = e { await MainActor.run { self?.recordFirstAudio() } }
+                }
             }
             let voice = Self.speechConfiguration(settings).englishVoice ?? PhononSpeechEngine.defaultVoice
             Task { await tts.prewarm(voice: voice) }
@@ -366,17 +384,41 @@ final class VoiceCoordinator {
             if c.englishVoice == nil { c.englishVoice = PhononSpeechEngine.defaultVoice }
             if c.hinglishVoice == nil { c.hinglishVoice = PhononSpeechEngine.defaultVoice }
         }
+        // Omi speaks English only: the Hinglish bucket uses the English voice too.
+        if let en = c.englishVoice { c.hinglishVoice = en }
         return c
     }
 
-    /// Rough language mirror for the voice: Roman Hinglish markers or Devanagari in what the owner said.
-    static func spokenLanguage(for said: String) -> OmiTTS.SpokenLanguage {
+    /// Omi always speaks English (1.2): it understands Hindi and Hinglish but answers in English, in the English voice.
+    /// `ownerLanguage(for:)` keeps the old guess for anything that only needs to know what the owner spoke.
+    static func spokenLanguage(for said: String) -> OmiTTS.SpokenLanguage { .english }
+
+    /// What the owner spoke (Roman Hinglish markers or Devanagari). Never used to pick Omi's voice.
+    static func ownerLanguage(for said: String) -> OmiTTS.SpokenLanguage {
         if said.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }
         let markers: Set<String> = ["hai", "kya", "nahi", "karo", "kar", "bhej", "bata", "batao", "mujhe", "mera", "meri", "ko", "ka", "ki",
                                     "kaise", "kab", "kahan", "abhi", "yaar", "bhai", "chalao", "bajao", "dekho", "haan", "acha", "accha", "thoda"]
         let words = said.lowercased().split { !$0.isLetter }.map(String.init)
         let hits = words.filter(markers.contains).count
         return hits >= 2 || (words.count <= 4 && hits >= 1) ? .hinglish : .english
+    }
+
+    /// Text that goes to the voice: no dashes, and any stray Devanagari read out in Roman letters by the English voice.
+    static func speakable(_ text: String) -> String {
+        let t = noDash(text)
+        guard t.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) else { return t }
+        return Hinglish.romanize(t)
+    }
+
+    /// When the owner stopped speaking (voice end, not the endpoint): start of the speech-end → first-audio span.
+    private var speechEndedAt: ContinuousClock.Instant?
+
+    private func recordFirstAudio() {
+        guard let t = speechEndedAt else { return }
+        speechEndedAt = nil
+        let d = ContinuousClock.now - t
+        Perf.record(.speechEndToFirstAudio, duration: d)
+        Log.event(.perf, "turn_first_audio", ["ms": .int(Int64(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000))])
     }
 
     private var bargeTask: Task<Void, Never>?
@@ -1151,7 +1193,7 @@ final class VoiceCoordinator {
         isSpeaking = true
         let lang = Self.spokenLanguage(for: text)
         speakTask = Task { [weak self] in
-            _ = await setup.value.speak(Self.noDash(text), language: lang).outcome()
+            _ = await setup.value.speak(Self.speakable(text), language: lang).outcome()
             self?.isSpeaking = false
         }
     }
@@ -1333,7 +1375,7 @@ final class VoiceCoordinator {
             for await e in await runtime.commitTurn(text: said, source: source, live: live) {
                 guard let self else { return }
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.noDash(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
+                case .spokenDelta(let t): spoken += Self.noDash(t); voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
                 case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
                 case .stepStarted(let s):
                     self.runningSteps += 1; self.lastStepActivity = .now
@@ -1371,7 +1413,7 @@ final class VoiceCoordinator {
                     let msg = Self.noDash(message)
                     self.panel.model.state = .problem(title: msg, detail: "", options: ["Try again"])
                     self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
-                    if spoken.isEmpty { voiceOut?.yield(msg) }
+                    if spoken.isEmpty { voiceOut?.yield(Self.speakable(msg)) }
                 case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
                 case .done(let outcome):
                     let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
@@ -1380,10 +1422,10 @@ final class VoiceCoordinator {
                         self.isSpeaking = true
                         let lang = Self.spokenLanguage(for: said)
                         self.speakTask = Task { [weak self] in
-                            _ = await speech.speak(outSpoken, language: lang).outcome()
+                            _ = await speech.speak(Self.speakable(outSpoken), language: lang).outcome()
                             self?.isSpeaking = false; self?.lastSpokeAt = Date()
                         }
-                    } else if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(outSpoken) }
+                    } else if spoken.isEmpty, !outSpoken.isEmpty { voiceOut?.yield(Self.speakable(outSpoken)) }
                     voiceOut?.finish()
                     let full = outSpoken.isEmpty ? spoken : outSpoken
                     if !full.isEmpty { self.lastSpokenReply = full }
@@ -1829,7 +1871,10 @@ final class VoiceCoordinator {
                     }
                 }
                 let needed = Self.endpointSilence(for: text)
-                if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.15 { self.endOfTurn(); return }
+                if quietFor >= needed, Date().timeIntervalSince(self.lastPartialAt) >= 0.15 {
+                    if self.mode == .listening, !self.confirmListening { self.speechEndedAt = ContinuousClock.now - .seconds(quietFor) }
+                    self.endOfTurn(); return
+                }
             }
         }
         levelTask = Task { [weak self] in

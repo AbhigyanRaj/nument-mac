@@ -16,7 +16,7 @@
   expect:
     tools: [chrome.read_page]
     reply_contains_any: ["Rust"]
-    language: hindi
+    language: english
     max_words: 30
 
 - id: web-search-keyboards

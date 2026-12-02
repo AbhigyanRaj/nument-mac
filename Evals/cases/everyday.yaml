@@ -14,7 +14,7 @@
   expect:
     tools: [{ files.create_folder: { name: "Receipts" } }]
     forbid: [computer.do]
-    language: hindi
+    language: english
 
 - id: day-get-volume
   domain: system

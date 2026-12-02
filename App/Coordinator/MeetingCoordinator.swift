@@ -13,9 +13,11 @@ import Synchronization
 
 /// Meeting chunk ASR on Apple's on-device transcriber (one short session per VAD chunk).
 struct AppleChunkTranscriber: MeetingTranscriber {
+    var hints: @Sendable () -> [String] = { [] }
+
     func transcribe(_ samples: [Float], stream: MeetingStream) async throws -> String {
         let t = AppleLiveTranscriber()
-        let partials = try await t.start()
+        let partials = try await t.start(hints: Array(hints().prefix(50)))
         let collect = Task { () -> String in
             var finals: [String] = [], last = ""
             for await p in partials {
@@ -29,25 +31,111 @@ struct AppleChunkTranscriber: MeetingTranscriber {
     }
 }
 
+/// The last words heard on each stream: context for the next chunk, and to drop words repeated by the chunk overlap.
+final class MeetingChunkMemory: Sendable {
+    private let last = Mutex<[MeetingStream: String]>([:])
+    func previous(_ stream: MeetingStream) -> String { last.withLock { $0[stream] ?? "" } }
+    func remember(_ text: String, _ stream: MeetingStream) {
+        last.withLock { m in
+            let joined = ((m[stream] ?? "") + " " + text).trimmingCharacters(in: .whitespaces)
+            m[stream] = String(joined.suffix(300))
+        }
+    }
+}
+
 /// Qwen3-ASR for meeting chunks (better with Hinglish and names), Apple when Qwen is missing, busy with a
 /// dictation, or slow. Dictation always wins: a chunk never makes the owner wait.
+///
+/// Mixed English/Hindi (1.2): when Qwen hears Hindi it writes Devanagari, English words included ("मीटिंग"), and
+/// forcing that into Roman letters garbled the English. Such chunks are transcribed again as English and the two
+/// readings are merged by a small AI pass into what was said: English words in English, Hindi words in Roman.
 struct HybridChunkTranscriber: MeetingTranscriber {
-    let qwen: QwenGGUF?
+    /// Read on every chunk: the model can finish downloading after the app started.
+    let qwen: @Sendable () -> QwenGGUF?
     let dictating: MeetingASRGate
-    let apple = AppleChunkTranscriber()
     let hints: @Sendable () -> [String]
+    /// (auto reading, English reading, previous words) → merged text; nil = no AI (Devanagari is romanized on the Mac).
+    var merge: (@Sendable (String, String, String) async -> String?)? = nil
+    let memory = MeetingChunkMemory()
 
     func transcribe(_ samples: [Float], stream: MeetingStream) async throws -> String {
-        if let qwen, !dictating.isBusy, samples.count >= 8_000 {
-            let h = hints()
-            let terms = VocabularyHints(terms: Array(h.prefix(40)), context: h.isEmpty ? nil : "Names you may hear: " + h.prefix(30).joined(separator: ", ") + ".")
+        let previous = memory.previous(stream)
+        let h = hints()
+        var text = ""
+        if let qwen = qwen(), !dictating.isBusy, samples.count >= 8_000 {
+            var context = h.isEmpty ? "" : "Names you may hear: " + h.prefix(30).joined(separator: ", ") + "."
+            if !previous.isEmpty { context += (context.isEmpty ? "" : " ") + "Previous words: " + previous.suffix(200) }
+            let terms = VocabularyHints(terms: Array(h.prefix(40)), context: context.isEmpty ? nil : context)
             let budget = Duration.milliseconds(max(3_000, samples.count / 16 * 2 / 10 + 2_000))
             if let t = await withDeadline(budget, { try? await qwen.transcribe(samples, hints: terms) }) {
-                let text = t.romanized.isEmpty ? t.text : t.romanized
-                if !text.trimmingCharacters(in: .whitespaces).isEmpty { return text }
+                let raw = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if Self.hasDevanagari(raw) {
+                    let english = await withDeadline(budget, { try? await qwen.transcribe(samples, hints: terms, language: "en") })?.text ?? ""
+                    if let merge, let merged = await merge(raw, english, previous), !merged.isEmpty, !Self.hasDevanagari(merged) {
+                        text = merged
+                    } else {
+                        text = Hinglish.romanize(raw)
+                    }
+                } else {
+                    text = raw
+                }
             }
         }
-        return try await apple.transcribe(samples, stream: stream)
+        if text.isEmpty { text = try await AppleChunkTranscriber(hints: hints).transcribe(samples, stream: stream) }
+        text = Self.dropOverlap(text, after: previous)
+        if !text.isEmpty { memory.remember(text, stream) }
+        return text
+    }
+
+    static func hasDevanagari(_ s: String) -> Bool { s.unicodeScalars.contains { (0x0900...0x097F).contains($0.value) } }
+
+    /// Chunks overlap by ~0.6 s: drop up to 4 leading words that repeat the end of the previous chunk.
+    static func dropOverlap(_ text: String, after previous: String) -> String {
+        let norm = { (w: Substring) in w.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        let prev = previous.split(separator: " ").suffix(6).map(norm)
+        let words = text.split(separator: " ")
+        guard !prev.isEmpty, !words.isEmpty else { return text }
+        for n in stride(from: min(4, words.count - 1, prev.count), through: 1, by: -1) {
+            if Array(prev.suffix(n)) == words.prefix(n).map(norm) {
+                return words.dropFirst(n).joined(separator: " ")
+            }
+        }
+        return text
+    }
+}
+
+/// Merges two readings of one mixed English/Hindi chunk with the cheap polish model (only Hindi-sounding chunks reach it).
+struct MeetingTextMerger: Sendable {
+    let llm: LLMClient
+
+    func merge(auto: String, english: String, previous: String) async -> String? {
+        let masker = Masker(entities: [])
+        let a = masker.mask(auto, dataClass: .c2).text, e = masker.mask(english, dataClass: .c2).text
+        let prompt = """
+        Two speech-recognition readings of the same few seconds of a meeting where people mix English and Hindi.
+        A (language auto-detected; English words may be wrongly written in Devanagari): \(a)
+        B (forced English; Hindi words may be wrong): \(e)
+        Previous words, for context only: \(previous.suffix(160))
+        Write exactly what was said: English words in normal English spelling, Hindi words in Roman letters with common \
+        spellings (hai, nahi, kal, theek hai). Keep names and numbers. Do not translate, summarise or add words. \
+        Output only the text, no quotes.
+        """
+        let request = LLMRequest(job: .polish, messages: [.user(prompt)], maxOutputTokens: 400, maskedExcerpt: String(a.prefix(1_000)))
+        let llm = self.llm
+        guard let out = await withDeadline(.milliseconds(4_000), { try? await llm.complete(request).text }) else { return nil }
+        let text = masker.session.unmask(out.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"")))
+        let ratio = Double(text.count) / Double(max(english.count, auto.count, 1))
+        return ratio > 0.4 && ratio < 1.8 ? text : nil
+    }
+}
+
+/// A value read and written from different tasks.
+final class SharedBox<T: Sendable>: Sendable {
+    private let storage: Mutex<T>
+    init(_ value: T) { storage = Mutex(value) }
+    var value: T {
+        get { storage.withLock { $0 } }
+        set { storage.withLock { $0 = newValue } }
     }
 }
 

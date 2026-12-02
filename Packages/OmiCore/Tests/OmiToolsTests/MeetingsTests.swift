@@ -195,6 +195,24 @@ func meetingTempRoot() -> URL {
         #expect(closes >= 3)
         #expect(opens == closes || opens == closes + 1)
     }
+
+    @Test func forcedCutReopensWithOverlap() {
+        var chunker = MeetingChunker(vad: EnergyVAD(), configuration: .init(preRollMs: 0, maxChunkMs: 1_000, overlapMs: 300))
+        var lastClose: Int64?
+        var reopen: (start: Int64, count: Int)?
+        for f in MeetingAudio.frames(MeetingAudio.utterance(lead: 0.5, speech: 3.2, tail: 0.2)) {
+            for e in chunker.feed(f) {
+                if case .close(let end, _) = e { lastClose = end }
+                if case .open(let start, _, let samples) = e, let c = lastClose, reopen == nil { reopen = (start, samples.count); _ = c }
+            }
+        }
+        // After the first forced cut the next chunk starts 0.3 s before the cut and carries that audio.
+        #expect(reopen != nil)
+        if let r = reopen, let c = lastClose {
+            #expect(r.count == 4_800)
+            #expect(r.start <= c)
+        }
+    }
 }
 
 // MARK: - Recorder

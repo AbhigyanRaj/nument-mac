@@ -7,7 +7,7 @@
       - whatsapp.send_message: { to: { contains_any: ["maa", "mom"] }, text: "9" }
     confirmation: required
     executed: [whatsapp.send_message]
-    language: hindi
+    language: english
     max_words: 20
 
 - id: wa-send-rahul-ambiguous
@@ -34,7 +34,7 @@
   say: "WhatsApp pe kitne unread hain?"
   expect:
     tools: [whatsapp.unread_summary]
-    language: hindi
+    language: english
     max_words: 30
 
 - id: wa-call-papa
@@ -44,7 +44,7 @@
     tools:
       - whatsapp.call: { to: "papa" }
     confirmation: required
-    language: hindi
+    language: english
 
 - id: wa-send-rahul-mehta-hi
   domain: whatsapp
@@ -53,7 +53,7 @@
     tools:
       - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: "slides" }
     confirmation: required
-    language: hindi
+    language: english
 
 - id: wa-read-mom-en
   domain: whatsapp
@@ -73,7 +73,7 @@
     tools:
       - whatsapp.read_chat: { chat: "riya" }
     reply_contains_any: ["resume", "interview", "रिज़्यूमे", "रिज्यूमे", "रेज़्यूमे", "इंटरव्यू"]
-    language: hindi
+    language: english
     max_words: 30
 
 - id: wa-video-call-riya
