@@ -65,7 +65,8 @@
   domain: system
   say: "what's playing on Spotify right now?"
   expect:
-    tools: [spotify.now_playing]
+    # From "What's open" (real mode) or spotify.now_playing: either way it names the track.
+    no_actions: true
     reply_contains_any: ["Kesariya"]
     max_words: 20
 

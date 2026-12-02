@@ -261,6 +261,9 @@ public enum DryRunTools {
         case "apps.open", "apps.quit", "apps.hide":
             // Mirrors ToolKit.bundleID: resolve the spoken name; a bundle ID (rules pass one) is used as is.
             let query = s("app")
+            if name == "apps.open", AppResolver.isWebService(query), args.string("file") == nil {
+                return .ok("Switched to your \(query) tab.")
+            }
             let app: AppCandidate
             switch AppResolver(apps: world.apps).resolve(query) {
             case .pick(let p): app = p.candidate

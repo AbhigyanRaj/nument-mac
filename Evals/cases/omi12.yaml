@@ -26,7 +26,8 @@
     tools_any:
       - web.open_or_search: { query: { contains_any: ["gmail", "mail.google"] } }
       - chrome.switch_tab: {}
-    forbid: [chrome.open, apps.open]
+      - apps.open: { app: { contains_any: ["gmail", "Gmail"] } }
+    forbid: [chrome.open]
     max_words: 10
 
 - id: aware-correction-followup

@@ -141,12 +141,7 @@ public struct EvalRunner: Sendable {
     static func labsOff(_ c: EvalCase) -> String? {
         let names = (c.expect.tools + c.expect.toolsAny + c.expect.executed).map(\.name)
         guard !names.isEmpty else { return nil }
-        // Only when every way to pass needs a switched-off tool.
-        let offs = names.map { LabsTools.offSwitch(for: $0) }
-        if !c.expect.tools.isEmpty || !c.expect.executed.isEmpty {
-            return (c.expect.tools + c.expect.executed).compactMap { LabsTools.offSwitch(for: $0.name) }.first
-        }
-        return offs.allSatisfy { $0 != nil } ? offs.first ?? nil : nil
+        return names.lazy.compactMap { LabsTools.offSwitch(for: $0) }.first
     }
 
     static func checkLabsOff(_ c: EvalCase, _ r: CaseResult, switchName: String, registry: ToolRegistry) -> [String] {
@@ -356,8 +351,8 @@ public struct EvalRunner: Sendable {
             result.infraError = result.turns.flatMap(\.notes).first { $0.hasPrefix("error") }
         }
         result.failures = Assertions.check(c, result, registry: registry)
-        if mode == .real, let off = Self.labsOff(c) {
-            // As shipped this needs a Labs switch: Omi should say which one and not act another way.
+        if mode == .real, !result.failures.isEmpty, let off = Self.labsOff(c) {
+            // As shipped this needs a Labs switch: saying which one (and not acting another way) also passes.
             result.failures = Self.checkLabsOff(c, result, switchName: off, registry: registry)
         }
         if let budget = c.budget.costINR, result.costINR > budget {

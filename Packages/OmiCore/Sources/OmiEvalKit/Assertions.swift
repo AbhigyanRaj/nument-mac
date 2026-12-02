@@ -140,7 +140,9 @@ public enum Assertions {
 
     /// "I can I can", "instead instead": a stuttering template.
     static func repeatedPhrase(_ text: String) -> String? {
-        let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+        // Whitespace tokens with edge punctuation trimmed: "invoice: `Invoice_Oct_2026.pdf`" is not "invoice invoice".
+        let edge = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted
+        let words = text.lowercased().split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: edge) }.filter { !$0.isEmpty }
         guard words.count >= 2 else { return nil }
         let allowed: Set<String> = ["bye", "very", "ha", "no", "so", "really", "haan", "ok", "thik", "jaldi", "dhire", "dheere", "kabhi",
                                     "हाँ", "हां", "बहुत", "जल्दी", "धीरे", "कभी", "बाय"]
