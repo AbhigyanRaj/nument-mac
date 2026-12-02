@@ -301,3 +301,74 @@ public enum ClaudeCodeStream {
          "--max-turns", String(maxTurns)]
     }
 }
+
+// MARK: - AppleScript / JXA (1.2: the fast native layer for Finder, Mail, Calendar, Notes, Music…)
+
+public enum ScriptRisk {
+    /// AppleScript commands that change something (or block on a dialog). Anything matching asks first.
+    static let appleScriptWrites = [
+        "delete", "make", "move", "duplicate", "send", "close", "quit", "open", "activate", "launch", "save", "empty", "eject",
+        "restart", "shut down", "log out", "sleep", "play", "pause", "playpause", "next track", "previous track", "click",
+        "keystroke", "key code", "do shell script", "do javascript", "reply", "forward", "redirect", "import", "add", "remove",
+        "create", "mount", "select", "reveal", "print", "run script", "store script", "write", "display dialog", "display alert",
+        "display notification", "choose", "copy", "set volume", "set the clipboard", "perform action", "cancel", "update",
+    ]
+
+    public static func classify(_ code: String, javascript: Bool) -> CommandClass {
+        let lower = stripStrings(code.lowercased())
+        if lower.contains("administrator privileges") || lower.contains("with administrator") || lower.contains("sudo ") { return .critical }
+        if javascript {
+            let writes = [#"\.(delete|make|move|duplicate|send|close|quit|activate|open|save|click|play|pause|reveal|select|print|add|remove|import|reply|forward|eject|empty|launch)\s*\("#,
+                          #"doshellscript|keystroke|keycode|displaydialog|displayalert|displaynotification|setthe\s*clipboard|\.setvolume"#,
+                          #"\.\w+\s*=[^=]"#]
+            return writes.contains { lower.replacingOccurrences(of: " ", with: "").range(of: $0, options: .regularExpression) != nil
+                || lower.range(of: $0, options: .regularExpression) != nil } ? .write : .readOnly
+        }
+        for verb in appleScriptWrites where lower.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: verb) + #"\b"#, options: .regularExpression) != nil {
+            return .write
+        }
+        // `set x to …` / `set the x to …` only names a local value; any other `set` (a property, volume) changes something.
+        let withoutLocals = lower.replacingOccurrences(of: #"\bset\s+(the\s+)?[a-z_][a-z0-9_]*\s+to\b"#, with: "", options: .regularExpression)
+        if withoutLocals.range(of: #"\bset\b"#, options: .regularExpression) != nil { return .write }
+        return .readOnly
+    }
+
+    /// Drops "quoted text" so words inside strings don't count as commands.
+    static func stripStrings(_ s: String) -> String {
+        s.replacingOccurrences(of: #""([^"\\]|\\.)*""#, with: "\"\"", options: .regularExpression)
+    }
+}
+
+public enum ScriptRunner {
+    public enum Outcome: Sendable, Equatable {
+        case success(String)
+        case failure(String)
+    }
+
+    /// Runs AppleScript in-process (cached NSAppleScript) or JXA via osascript; output capped at 8 KB.
+    public static func run(_ code: String, javascript: Bool, timeout: Duration = .seconds(30)) async -> Outcome {
+        if !javascript {
+            switch await AppleScriptRunner.shared.run(code) {
+            case .success(let s): return .success(String(s.prefix(8_000)))
+            case .failure(let e): return .failure(e.localizedDescription)
+            }
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-l", "JavaScript", "-e", code]
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return .failure(error.localizedDescription) }
+        let deadline = ContinuousClock.now + timeout
+        while p.isRunning {
+            if ContinuousClock.now > deadline || Task.isCancelled { p.terminate(); return .failure("The script took too long.") }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let o = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let e = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return p.terminationStatus == 0 ? .success(String(o.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8_000)))
+            : .failure(String(e.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500)))
+    }
+}

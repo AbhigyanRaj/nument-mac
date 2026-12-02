@@ -69,3 +69,36 @@ import Testing
                            .finished(summary: "Fixed 401 status.\nTests pass.\nCheck login.", isError: false, costUSD: 0.12, durationMs: 41000)])
     }
 }
+
+@Suite struct ScriptRiskTests {
+    @Test(arguments: [
+        "tell application \"Finder\" to get name of every item of (selection as list)",
+        "tell application \"Mail\"\nset n to count of (messages of inbox whose read status is false)\nreturn n\nend tell",
+        "tell application \"Music\" to return name of current track",
+        "set the theCount to count windows of application \"Safari\"",
+        "tell application \"Notes\" to get name of notes whose name contains \"delete me\"",
+    ])
+    func appleScriptReads(_ code: String) { #expect(ScriptRisk.classify(code, javascript: false) == .readOnly, "\(code)") }
+
+    @Test(arguments: [
+        "tell application \"Finder\" to delete (selection as list)",
+        "tell application \"Music\" to play",
+        "set volume output volume 30",
+        "tell application \"Notes\" to make new note with properties {name:\"x\"}",
+        "tell application \"Finder\" to set name of file \"a\" of desktop to \"b\"",
+        "tell application \"System Events\" to keystroke \"v\" using command down",
+        "do shell script \"rm x\"",
+    ])
+    func appleScriptWrites(_ code: String) { #expect(ScriptRisk.classify(code, javascript: false) == .write, "\(code)") }
+
+    @Test func javascriptAndAdmin() {
+        #expect(ScriptRisk.classify("Application('Music').currentTrack.name()", javascript: true) == .readOnly)
+        #expect(ScriptRisk.classify("Application('Music').play()", javascript: true) == .write)
+        #expect(ScriptRisk.classify("Application('Finder').selection()[0].name = 'x'", javascript: true) == .write)
+        #expect(ScriptRisk.classify("do shell script \"ls\" with administrator privileges", javascript: false) == .critical)
+    }
+
+    @Test func javascriptRunsForReal() async {
+        #expect(await ScriptRunner.run("1 + 2", javascript: true) == .success("3"))
+    }
+}

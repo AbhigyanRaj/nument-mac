@@ -170,7 +170,38 @@ enum FilesPack {
 
 /// `shell.run` (Step 17.2): risk comes from the command classifier.
 enum ShellPack {
-    static let all: [ToolDefinition] = [run]
+    static let all: [ToolDefinition] = [run, script]
+
+    /// AppleScript / JXA: the fast native layer for Mac apps (Finder, Mail, Calendar, Notes, Music, Safari…).
+    static let script = ToolDefinition(
+        name: "script.run",
+        description: "Run AppleScript (or JavaScript for Automation) to read or control a Mac app directly: Finder selection, "
+            + "Mail messages, Notes, Calendar, Music, Safari tabs, app windows. Faster and more exact than clicking. Reads run "
+            + "directly; scripts that change things ask first.",
+        schema: .object([
+            .init("code", .string(description: "The script. Return a value to read it back.")),
+            .init("language", .string(enumValues: ["applescript", "javascript"]), required: false),
+        ]),
+        risk: .safe, timeout: .seconds(35), pack: .shell, sideEffects: true, outputClass: .c1, untrustedOutput: true,
+        dynamicRisk: { args in
+            guard let code = args.string("code") else { return nil }
+            switch ScriptRisk.classify(code, javascript: args.string("language") == "javascript") {
+            case .readOnly: return nil
+            case .write: return DynamicRisk(.risky, reason: "Changes something in an app")
+            case .critical: return DynamicRisk(.critical, reason: "Asks for admin rights")
+            case .refused: return .refuse(OmiError.Code.shellRefused.userMessage())
+            }
+        },
+        preview: { _ in
+            PreviewText(title: "Run script", spoken: "Run this script?", spokenHinglish: "यह स्क्रिप्ट चला दूँ?", editableField: "code")
+        }
+    ) { args, _ in
+        let code = try ToolKit.required(args, "code")
+        switch await ScriptRunner.run(code, javascript: args.string("language") == "javascript") {
+        case .success(let out): return .ok(out.isEmpty ? "Done." : "Result.", data: ["output": .string(out)])
+        case .failure(let message): return .fail(message)
+        }
+    }
 
     static func risk(for command: String) -> DynamicRisk? {
         switch CommandRisk.classify(command) {
