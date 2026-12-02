@@ -926,6 +926,24 @@ public actor AgentRuntime {
     /// Words that chain a second request ("play X and then text Rahul"): the model must see the result and go on.
     nonisolated static let chainWords: Set<String> = ["and", "then", "also", "after", "afterwards", "aur", "phir", "fir", "baad", "plus", "but"]
 
+    /// Requests that want more than an action ("message Priya…", "summarize this page", "what's…"): never one round.
+    nonisolated static let moreThanActionWords: Set<String> = [
+        "message", "msg", "send", "text", "tell", "reply", "email", "mail", "bolo", "bhejo", "bhej", "call", "write", "type",
+        "summarize", "summarise", "summary", "read", "explain", "what", "what's", "whats", "which", "how", "why", "who",
+        "kya", "kaun", "kitna", "kitne", "kaise", "batao", "bata", "find", "check", "dhundo", "search",
+    ]
+
+    /// The words that make an open or play action the whole request.
+    nonisolated static let actionWords: [String: Set<String>] = {
+        let open: Set<String> = ["open", "launch", "start", "show", "switch", "go", "goto", "take", "bring", "pull", "khol", "kholo",
+                                 "dikha", "dikhao", "chalu", "reveal", "visit", "join"]
+        let play: Set<String> = ["play", "put", "start", "chala", "chalao", "chalado", "laga", "lagao", "lagado", "baja", "bajao",
+                                 "suna", "sunao", "resume"]
+        return ["apps.open": open, "files.open": open, "files.reveal": open, "links.open": open, "chrome.open": open,
+                "chrome.switch_tab": open, "web.open_or_search": open.union(["search", "google", "look"]), "calendar.join_meeting": open,
+                "youtube.play": play, "spotify.play": play]
+    }()
+
     /// The reply for a step made only of one-round actions, each done and verified, when the request asked for
     /// nothing more; nil sends the results back to the model as usual.
     nonisolated static func oneRoundLine(calls: [String], steps: [AgentStep], utterance: String) -> String? {
@@ -935,6 +953,17 @@ public actor AgentRuntime {
         let words = utterance.lowercased().split { !$0.isLetter }.map(String.init)
         let handedOff = calls.allSatisfy { $0.hasPrefix("task.") }
         guard handedOff || !words.contains(where: chainWords.contains) else { return nil }
+        if !handedOff {
+            // "message Priya: …" answered by opening WhatsApp is not done: the model goes on.
+            let searchAllowed = calls.contains("web.open_or_search")
+            guard !words.contains(where: { moreThanActionWords.contains($0) && !(searchAllowed && ["search", "find"].contains($0)) })
+            else { return nil }
+            for call in calls {
+                guard let needed = actionWords[call] else { continue }
+                guard words.contains(where: { w in needed.contains(w) || needed.contains(where: { w.hasPrefix($0) && $0.count >= 4 }) })
+                else { return nil }
+            }
+        }
         let lines = steps.compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard lines.count == steps.count else { return nil }
         return ReplyStyle.scrubDashes(lines.joined(separator: " "))
@@ -1212,6 +1241,11 @@ public actor AgentRuntime {
             return .invalid(Self.errorPart(call, "bad_arguments", errors.prefix(4).joined(separator: "; ")))
         }
         let args = ToolArguments(values: values, references: references)
+        // The model sometimes "opens" a tool it can't see as if it were an app (apps.open "system.set_volume").
+        if call.name == "apps.open", let app = args.string("app"), app.contains("."), !app.contains(" "),
+           let target = tools.definition(app), target.exposedToModel {
+            return .invalid(Self.errorPart(call, "not_an_app", "\(app) is a tool, not an app. Call \(app) directly with its arguments."))
+        }
         let risk = config.risk.assess(def, arguments: args, modelSuggested: suggested, taint: taint)
         return .ready(PreparedCall(call: call, definition: def, arguments: args, risk: risk))
     }

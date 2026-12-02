@@ -182,6 +182,15 @@ public actor AppleScriptRunner {
 
 /// Spoken pane names → `x-apple.systempreferences:` URLs (macOS 13+ pane identifiers). Pure, so it is unit-tested.
 public enum SettingsLinks {
+    /// The pane as it reads in "Opened X settings": filler like "settings", "system", "mac ki", "kholo" removed;
+    /// "" when nothing specific is left (open System Settings itself).
+    public static func spokenPane(_ pane: String) -> String {
+        let filler: Set<String> = ["settings", "setting", "system", "preferences", "prefs", "mac", "macos", "my", "the", "ki", "ka",
+                                   "ke", "kholo", "khol", "do", "open", "app", "page", "pane"]
+        let words = pane.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init).filter { !filler.contains($0) }
+        return words.joined(separator: " ")
+    }
+
     static let base = "x-apple.systempreferences:"
     static let privacy = "com.apple.settings.PrivacySecurity.extension"
     /// Most specific first: "screen recording" must win over "screen".

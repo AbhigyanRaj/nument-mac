@@ -34,8 +34,10 @@ enum SystemPack {
             try? await Task.sleep(for: .milliseconds(100))
         }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
-        let summary = link == nil ? "Opened System Settings (I don't know a \(pane) page)." : "Opened \(pane) settings."
-        return .ok(summary, verified: front && link != nil)
+        let name = SettingsLinks.spokenPane(pane)
+        let summary = name.isEmpty ? "Opened System Settings."
+            : link == nil ? "Opened System Settings. I don't know a \(name) page." : "Opened \(name) settings."
+        return .ok(summary, verified: front && (link != nil || name.isEmpty))
     }
 
     static let setVolume = ToolDefinition(
@@ -130,7 +132,10 @@ enum AppsPack {
         case .success(let app):
             let file = await ProjectDiscovery.directory(args.string("file"), ctx).map { URL(fileURLWithPath: $0) }
             var result = await AppTools.open(bundleID: app.id, file: file)
-            if result.ok { result.summary = result.verification == .verified ? "Opened \(app.name)." : "I asked \(app.name) to open, but it isn't in front yet." }
+            if result.ok {
+                let what = file.map { "\($0.lastPathComponent) in \(app.name)" } ?? app.name
+                result.summary = result.verification == .verified ? "Opened \(what)." : "I asked \(app.name) to open, but it isn't in front yet."
+            }
             return result
         }
     }
