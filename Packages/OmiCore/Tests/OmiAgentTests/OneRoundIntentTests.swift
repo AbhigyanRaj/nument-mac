@@ -16,6 +16,7 @@ import Testing
         ("arijit ke gaane laga do", "youtube.play", "Playing Arijit Singh."),
         ("search for mechanical keyboards", "web.open_or_search", "Searched Google."),
         ("volume 80", "system.set_volume", "Volume 80."),
+        ("open gmail", "apps.open", "Switched to your Gmail tab."),
     ])
     func endsWhenTheActionIsTheWholeRequest(_ say: String, _ tool: String, _ summary: String) {
         #expect(AgentRuntime.oneRoundLine(calls: [tool], steps: [done(tool, summary)], utterance: say) == summary)
@@ -28,6 +29,9 @@ import Testing
         ("what's on my calendar", "apps.open", "Opened Calendar."),
         ("find my October invoice", "files.open", "Opened Invoice.pdf."),
         ("kesariya", "youtube.play", "Playing Kesariya."),
+        ("switch to my Gmail tab", "apps.open", "Opened Google Chrome."),
+        ("open gmail", "apps.open", "Opened Google Chrome."),
+        ("open chrome in my college profile", "apps.open", "Opened Google Chrome."),
     ])
     func goesBackToTheModelWhenTheRequestWantsMore(_ say: String, _ tool: String, _ summary: String) {
         #expect(AgentRuntime.oneRoundLine(calls: [tool], steps: [done(tool, summary)], utterance: say) == nil)
@@ -43,5 +47,25 @@ import Testing
         #expect(toolResults(first).first?.contains("is a tool, not an app") == true)
         #expect(h.log.names() == ["test.lookup"])
         #expect(events.spoken == "Done.")
+    }
+}
+
+@Suite struct CodingGuardTests {
+    @Test(arguments: ["Investigate and fix the login bug in the Omi project", "Use Codex to add tests to webterm",
+                      "Ask Claude Code to list the TODO comments"])
+    func codingGoals(_ goal: String) { #expect(AgentRuntime.looksLikeCoding(goal)) }
+
+    @Test(arguments: ["Find every invoice PDF on the Desktop and move them into Invoices", "Open my GitHub and tell me the 7th commit"])
+    func otherGoals(_ goal: String) { #expect(!AgentRuntime.looksLikeCoding(goal)) }
+}
+
+@Suite struct TaskStatusRuleTests {
+    @Test(arguments: ["how's that background task going?", "what is the status of the task", "is the task done yet", "task status"])
+    func statusPhrasesRunTaskStatus(_ text: String) {
+        #expect(RulesFixtures.engine.match(text)?.tool == "task.status")
+    }
+
+    @Test func otherTalkIsNotTaskStatus() {
+        #expect(RulesFixtures.engine.match("how's the weather going to be")?.tool != "task.status")
     }
 }

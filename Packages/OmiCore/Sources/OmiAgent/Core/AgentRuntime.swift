@@ -926,6 +926,32 @@ public actor AgentRuntime {
     /// Words that chain a second request ("play X and then text Rahul"): the model must see the result and go on.
     nonisolated static let chainWords: Set<String> = ["and", "then", "also", "after", "afterwards", "aur", "phir", "fir", "baad", "plus", "but"]
 
+    /// "You can turn on “Move files to Trash” in Settings, Labs." when an unsupported request is really a Labs switch
+    /// that's off and the reply doesn't say so.
+    nonisolated static func labsHint(feature: String, message: String) -> String? {
+        guard !message.localizedCaseInsensitiveContains("labs") else { return nil }
+        let words = Set(feature.lowercased().split { !$0.isLetter }.map(String.init))
+        let map: [(tool: String, words: Set<String>)] = [
+            ("files.trash", ["delete", "deleting", "trash", "remove", "removing", "hatao", "mitao"]),
+            ("dev.code", ["code", "coding", "bug", "claude", "codex", "opencode", "refactor", "implement"]),
+            ("computer.do", ["click", "clicking", "type", "typing", "control", "button", "form"]),
+            ("watch.add", ["watch", "notify", "alert", "replies", "reply"]),
+        ]
+        for m in map where !words.isDisjoint(with: m.words) {
+            if let off = LabsTools.offSwitch(for: m.tool) { return "You can turn on \u{201C}\(off)\u{201D} in Settings, Labs." }
+        }
+        return nil
+    }
+
+    nonisolated static let codingWords: Set<String> = [
+        "bug", "bugs", "refactor", "implement", "codebase", "code", "coding", "codex", "opencode", "claude", "debug", "compile",
+    ]
+
+    /// A job for a coding agent ("fix the login bug", "use Codex to add tests").
+    nonisolated static func looksLikeCoding(_ text: String) -> Bool {
+        text.lowercased().split { !$0.isLetter }.contains { codingWords.contains(String($0)) }
+    }
+
     /// Requests that want more than an action ("message Priya…", "summarize this page", "what's…"): never one round.
     nonisolated static let moreThanActionWords: Set<String> = [
         "message", "msg", "send", "text", "tell", "reply", "email", "mail", "bolo", "bhejo", "bhej", "call", "write", "type",
@@ -958,6 +984,13 @@ public actor AgentRuntime {
             let searchAllowed = calls.contains("web.open_or_search")
             guard !words.contains(where: { moreThanActionWords.contains($0) && !(searchAllowed && ["search", "find"].contains($0)) })
             else { return nil }
+            // apps.open is the whole request only when the owner named that app and wanted nothing in it
+            // ("open gmail" → Chrome, "switch to my Gmail tab", "Chrome in my college profile" go on).
+            if calls.contains("apps.open") {
+                let app = (steps.first { $0.tool == "apps.open" }?.summary ?? "").lowercased()
+                let named = words.contains { $0.count >= 3 && app.contains($0) && !["opened", "open"].contains($0) }
+                guard named, !words.contains(where: ["tab", "tabs", "profile", "incognito", "window"].contains) else { return nil }
+            }
             for call in calls {
                 guard let needed = actionWords[call] else { continue }
                 guard words.contains(where: { w in needed.contains(w) || needed.contains(where: { w.hasPrefix($0) && $0.count >= 4 }) })
@@ -1122,7 +1155,8 @@ public actor AgentRuntime {
             let closest = args["closest"]?.stringValue.map(mask.unmask).flatMap { $0.isEmpty ? nil : $0 }
             let written = args["message"]?.stringValue.map { ReplyStyle.scrubDashes(mask.unmask($0)) }
                 .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-            let message = written ?? AgentCopy.unsupported(feature: feature, closest: closest, run.language)
+            var message = written ?? AgentCopy.unsupported(feature: feature, closest: closest, run.language)
+            if let hint = Self.labsHint(feature: feature + " " + run.input.text, message: message) { message += " " + hint }
             run.say(message)
             run.emit(.unsupported(feature: feature, closest: closest, message: message))
             _ = try? await deps.stores?.featureRequests.add(utterance: run.input.text, feature: feature)
@@ -1145,10 +1179,12 @@ public actor AgentRuntime {
                         run.say(AgentCopy.loop(run.language))
                         return .stop(run.outcome(.needsInput, usedLLM: true))
                     }
-                    if seen.contains(repeatKey) {
-                        seen.insert(repeatKey + "|2")
+                    if seen.contains(repeatKey) || packs.contains(pack) {
+                        // Already in this request's tools (preselected or loaded): say so instead of "Loaded", which
+                        // made the model ask again.
+                        seen.insert(seen.contains(repeatKey) ? repeatKey + "|2" : repeatKey)
                         parts.append((index, Self.errorPart(call, "already_loaded",
-                            "The \(pack.rawValue) tools are already loaded: \(names). Call one of them now, load a different pack, or call report_unsupported.")))
+                            "The \(pack.rawValue) tools are already available: \(names). Call one of them now, load a different pack, or call report_unsupported.")))
                         continue
                     }
                     seen.insert(repeatKey)
@@ -1246,6 +1282,13 @@ public actor AgentRuntime {
             return .invalid(Self.errorPart(call, "bad_arguments", errors.prefix(4).joined(separator: "; ")))
         }
         let args = ToolArguments(values: values, references: references)
+        // Coding agents off: a background task must not quietly do the coding job another way.
+        if call.name == "task.start", let goal = args.string("goal"), Self.looksLikeCoding(goal),
+           let off = LabsTools.offSwitch(for: "dev.code") {
+            return .invalid(Self.errorPart(
+                call, "off_in_labs", "Code work needs dev.code, which is switched off. Tell the owner in one short line that they can "
+                    + "turn on \"\(off)\" in Settings, Labs."))
+        }
         // The model sometimes "opens" a tool it can't see as if it were an app (apps.open "system.set_volume").
         if call.name == "apps.open", let app = args.string("app"), app.contains("."), !app.contains(" "),
            let target = tools.definition(app), target.exposedToModel {

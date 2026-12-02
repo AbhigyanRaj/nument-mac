@@ -116,7 +116,7 @@ public struct ToolRegistry: Sendable {
             .sorted { $0.name < $1.name }
             .map { def in
                 guard let off = LabsTools.offSwitch(for: def.name) else { return Self.signature(def) }
-                return "\(def.name): OFF (the owner can turn on \"\(off)\" in Settings, Labs)"
+                return "\(def.name): OFF. Asked for this, reply only: Turn on \"\(off)\" in Settings, Labs, and I can do it."
             }
             .joined(separator: "\n")
     }
