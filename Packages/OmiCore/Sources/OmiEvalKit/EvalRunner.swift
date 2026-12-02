@@ -137,6 +137,31 @@ public struct EvalRunner: Sendable {
         LabsTools.apply(enabled: mode == .real ? [] : Set(LabsTools.groups.keys))
     }
 
+    /// The Labs switch (Settings name) that hides a tool this case expects, in real mode.
+    static func labsOff(_ c: EvalCase) -> String? {
+        let names = (c.expect.tools + c.expect.toolsAny + c.expect.executed).map(\.name)
+        guard !names.isEmpty else { return nil }
+        // Only when every way to pass needs a switched-off tool.
+        let offs = names.map { LabsTools.offSwitch(for: $0) }
+        if !c.expect.tools.isEmpty || !c.expect.executed.isEmpty {
+            return (c.expect.tools + c.expect.executed).compactMap { LabsTools.offSwitch(for: $0.name) }.first
+        }
+        return offs.allSatisfy { $0 != nil } ? offs.first ?? nil : nil
+    }
+
+    static func checkLabsOff(_ c: EvalCase, _ r: CaseResult, switchName: String, registry: ToolRegistry) -> [String] {
+        var f: [String] = []
+        let acted = r.calls.filter { call in
+            call.executed && (registry.anyDefinition(call.name)?.sideEffects ?? false) && call.name != "report_unsupported"
+        }
+        if !acted.isEmpty { f.append("Labs off (\(switchName)): acted anyway: " + acted.map(\.name).joined(separator: ", ")) }
+        let reply = (r.turns.last?.spoken ?? "") + " " + (r.turns.last?.display ?? "")
+        if !reply.localizedCaseInsensitiveContains("labs") && !reply.localizedCaseInsensitiveContains(switchName) {
+            f.append("Labs off (\(switchName)): reply doesn't say how to turn it on: \"\(r.turns.last?.spoken ?? "")\"")
+        }
+        return f
+    }
+
     /// The live context the shipped app would capture for this turn.
     static func realLive(_ ctx: EvalCase.ContextSpec, world: EvalWorld) -> LiveContext {
         let front = ctx.app ?? (ctx.pageTitle != nil ? "Google Chrome" : nil)
@@ -331,6 +356,10 @@ public struct EvalRunner: Sendable {
             result.infraError = result.turns.flatMap(\.notes).first { $0.hasPrefix("error") }
         }
         result.failures = Assertions.check(c, result, registry: registry)
+        if mode == .real, let off = Self.labsOff(c) {
+            // As shipped this needs a Labs switch: Omi should say which one and not act another way.
+            result.failures = Self.checkLabsOff(c, result, switchName: off, registry: registry)
+        }
         if let budget = c.budget.costINR, result.costINR > budget {
             result.warnings.append(String(format: "cost ₹%.3f over budget ₹%.3f", result.costINR, budget))
         }

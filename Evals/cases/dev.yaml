@@ -121,3 +121,4 @@
     tools_any:
       - apps.open: { app: { contains_any: ["code", "vs"] }, file: "omi" }
       - shell.run: { command: { contains_all: ["code", "omi"] } }
+      - editor.open: { path: "omi" }
