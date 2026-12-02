@@ -22,3 +22,10 @@ import Testing
         #expect(resolver.pick("github desktop")?.id == "com.github.GitHubClient")
     }
 }
+
+@Suite struct WebServiceNameTests {
+    @Test func namesWebsites() {
+        #expect(AppResolver.isWebService("Gmail") && AppResolver.isWebService("google docs") && AppResolver.isWebService("YouTube"))
+        #expect(!AppResolver.isWebService("WhatsApp") && !AppResolver.isWebService("Mail"))
+    }
+}

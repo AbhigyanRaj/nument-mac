@@ -126,6 +126,12 @@ public struct AppResolver: Sendable {
         "com.apple.AppStore": ["app store"],
     ]
 
+    /// "gmail", "YouTube", "google docs": a website people say like an app.
+    public static func isWebService(_ name: String) -> Bool {
+        let n = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return webServices.contains(n) || webServices.contains(n.replacingOccurrences(of: " ", with: ""))
+    }
+
     /// Sites people say like apps ("open gmail"): never a near-miss Mac app.
     static let webServices: Set<String> = [
         "gmail", "youtube", "github", "google", "google docs", "googledocs", "google drive", "googledrive", "google sheets",

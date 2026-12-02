@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OmiLLM
+import OmiResolve
 import OmiTools
 
 /// System controls (Step 16.2).
@@ -127,6 +128,10 @@ enum AppsPack {
         risk: .safe, timeout: .seconds(10), pack: .core, sideEffects: true
     ) { args, ctx in
         let query = try ToolKit.required(args, "app")
+        // "open gmail": a website, opened (or switched to) in Chrome.
+        if AppResolver.isWebService(query), args.string("file") == nil, let chrome = ctx.services.chrome {
+            return await chrome.openOrSearch(query, profile: nil)
+        }
         switch await ToolKit.bundleID(for: query, ctx) {
         case .failure(let f): return f.result
         case .success(let app):
