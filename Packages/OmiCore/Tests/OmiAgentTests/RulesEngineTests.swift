@@ -248,6 +248,8 @@ let ruleCases: [RuleCase] = [
     .init("spotify band", "app.quit", ["app": "com.spotify.client"]),
     .init("okay omi, turn on bluetooth now", "bluetooth.set", ["on": "on"]),
     .init("acha wifi off kar do yaar", "wifi.set", ["on": "off"]),
+    .init("how's that background task going", "task.status"),
+    .init("is the task done yet", "task.status"),
 ]
 
 @Suite("Rules engine table")
