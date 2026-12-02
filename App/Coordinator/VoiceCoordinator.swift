@@ -2209,26 +2209,36 @@ final class PanelConfirmations: ConfirmationHandler, @unchecked Sendable {
     private var pendingID: String?
     private var expiredID: String?
 
+    /// Cards waiting for the one on screen (a background task can ask while the owner answers another).
+    private var queue: [(preview: ActionPreview, cont: CheckedContinuation<ConfirmationDecision, Never>)] = []
+
     private nonisolated func show(_ preview: ActionPreview) async -> ConfirmationDecision {
         await withCheckedContinuation { cont in
             Task { @MainActor in
                 if self.expiredID == preview.id { self.expiredID = nil; cont.resume(returning: .timeout); return }   // timed out before showing
-                self.pending?.resume(returning: .rejected)
-                self.pending = cont
-                self.pendingID = preview.id
-                guard let panel = self.panel else { cont.resume(returning: .rejected); self.pending = nil; return }
-                let body = preview.fields.first { $0.label.lowercased().contains("message") || $0.label.lowercased().contains("body") }?.value ?? ""
-                let fields = preview.fields.filter { $0.value != body }.map { ($0.label, $0.value) }
-                panel.model.state = .confirm(ConfirmInfo(badge: "\(preview.title) · needs OK", question: preview.spokenPrompt,
-                                                         fields: fields, bodyText: body.isEmpty ? preview.warnings.joined(separator: "\n") : body,
-                                                         primary: "Go ahead", critical: preview.requiresStrongAuth))
-                panel.model.onPrimary = { [weak self] in self?.resolve(.approved(edited: nil, by: .key)) }
-                panel.model.onCancel = { [weak self] in self?.resolve(.rejected) }
-                panel.show()
-                panel.reposition()
-                self.onShow?(preview.spokenPrompt)
+                if self.pending != nil {
+                    self.queue.append((preview, cont))
+                    return
+                }
+                self.present(preview, cont)
             }
         }
+    }
+
+    private func present(_ preview: ActionPreview, _ cont: CheckedContinuation<ConfirmationDecision, Never>) {
+        pending = cont
+        pendingID = preview.id
+        guard let panel else { cont.resume(returning: .rejected); pending = nil; pendingID = nil; return }
+        let body = preview.fields.first { $0.label.lowercased().contains("message") || $0.label.lowercased().contains("body") }?.value ?? ""
+        let fields = preview.fields.filter { $0.value != body }.map { ($0.label, $0.value) }
+        panel.model.state = .confirm(ConfirmInfo(badge: "\(preview.title) · needs OK", question: preview.spokenPrompt,
+                                                 fields: fields, bodyText: body.isEmpty ? preview.warnings.joined(separator: "\n") : body,
+                                                 primary: "Go ahead", critical: preview.requiresStrongAuth))
+        panel.model.onPrimary = { [weak self] in self?.resolve(.approved(edited: nil, by: .key)) }
+        panel.model.onCancel = { [weak self] in self?.resolve(.rejected) }
+        panel.show()
+        panel.reposition()
+        onShow?(preview.spokenPrompt)
     }
 
     /// Voice hook: speak the question and listen for yes / no.
@@ -2241,14 +2251,22 @@ final class PanelConfirmations: ConfirmationHandler, @unchecked Sendable {
         pendingID = nil
         p.resume(returning: d)
         onResolved?()
+        if !queue.isEmpty {
+            let next = queue.removeFirst()
+            present(next.preview, next.cont)
+        }
     }
     func cancelPending() { resolve(.rejected) }
 
     /// No answer in time: stop listening and take the card down (the reply that follows says it wasn't done).
     func expire(_ id: String) {
+        if let i = queue.firstIndex(where: { $0.preview.id == id }) {
+            queue.remove(at: i).cont.resume(returning: .timeout)
+            return
+        }
         guard pending != nil, pendingID == id else { expiredID = id; return }
         resolve(.timeout)
-        if case .confirm = panel?.model.state {
+        if pending == nil, case .confirm = panel?.model.state {
             panel?.model.state = .problem(title: "No answer, so I didn't go ahead.", detail: "", options: [])
         }
     }
