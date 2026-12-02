@@ -1026,7 +1026,15 @@ final class VoiceCoordinator {
             await Task.yield(); await Task.yield()
             guard let self else { return }
             let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
-            let q = await qwenFinal?.value
+            // Wait for Qwen at most 1.2 s when the live text already has a real sentence; otherwise its full budget.
+            let liveWords = apple.split(separator: " ").count
+            let q: Transcript?
+            if liveWords >= 3, let qwenFinal {
+                q = await withDeadline(.milliseconds(1_200)) { await qwenFinal.value }
+                if q == nil { Log.event(.perf, "qwen_final_capped", ["words": .int(Int64(liveWords))]) }
+            } else {
+                q = await qwenFinal?.value
+            }
             let qwenText = q.map { DictationCleanup.clean($0.text, codeMode: false) } ?? ""
             var said = self.finalWords(apple: apple, qwen: qwenText, voicedMs: voicedMs, stripWake: false)
             // A turn that began while or right after Omi spoke may be Omi's own voice: trim its words off the
@@ -2206,16 +2214,24 @@ enum LiveContextCapture {
         ctx.frontmostApp = app?.localizedName
         if let pid = app?.processIdentifier, AXIsProcessTrusted() {
             let ax = AXUIElementCreateApplication(pid)
+            // A busy app can hold an accessibility call for seconds (6 s default): never let it stall a turn.
+            AXUIElementSetMessagingTimeout(ax, 0.1)
             var win: CFTypeRef?
             if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &win) == .success, let w = win {
                 var t: CFTypeRef?
-                AXUIElementCopyAttributeValue(unsafeDowncast(w, to: AXUIElement.self), kAXTitleAttribute as CFString, &t)
+                let window = unsafeDowncast(w, to: AXUIElement.self)
+                AXUIElementSetMessagingTimeout(window, 0.1)
+                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &t)
                 ctx.windowTitle = t as? String
             }
             var focused: CFTypeRef?
-            if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success, let f = focused {
+            let system = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(system, 0.1)
+            if AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let f = focused {
                 var sel: CFTypeRef?
-                AXUIElementCopyAttributeValue(unsafeDowncast(f, to: AXUIElement.self), kAXSelectedTextAttribute as CFString, &sel)
+                let element = unsafeDowncast(f, to: AXUIElement.self)
+                AXUIElementSetMessagingTimeout(element, 0.1)
+                AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &sel)
                 if let s = sel as? String, !s.isEmpty { ctx.selection = String(s.prefix(2_000)) }
             }
         }

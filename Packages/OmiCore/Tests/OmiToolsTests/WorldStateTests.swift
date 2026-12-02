@@ -95,3 +95,13 @@ import Testing
         func bump() { n += 1 }
     }
 }
+
+@Suite struct SpokenTitleTests {
+    @Test(arguments: [
+        ("Lahore (Official Video) | Guru Randhawa | T-Series", "Lahore"),
+        ("Guru Randhawa: Lahore [Official Video]", "Guru Randhawa: Lahore"),
+        ("lofi hip hop radio 📚 beats to relax/study to", "lofi hip hop radio 📚 beats to relax/study to"),
+        ("(Official) Song", "(Official) Song"),
+    ])
+    func titles(_ raw: String, _ spoken: String) { #expect(ChromeTools.spokenTitle(raw) == spoken) }
+}

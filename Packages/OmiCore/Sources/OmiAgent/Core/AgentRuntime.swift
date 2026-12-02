@@ -24,6 +24,8 @@ final class TurnRun: @unchecked Sendable {
     var toolNotes: [String] = []
     var models: Set<String> = []
     var saidOnIt = false
+    /// A confirmation card is waiting for the owner (nothing else may be spoken over it).
+    var confirming = false
     var movedToBackground = false
     var audit: OutboundAuditSummary
     /// "rule", "chat", "agent", "chat>agent" (structured turn log).
@@ -806,9 +808,29 @@ public actor AgentRuntime {
                 Log.event(.agent, "chat_escalated")
             }
 
-            switch try await handleCalls(completion.toolCalls, run, masker: masker, packs: &packs, seen: &seen) {
+            let stepsBefore = run.steps.count
+            // Speak while acting: a slow tool (over `ackDelay`) gets a short "On it." so the turn never sounds stuck.
+            let ack: Task<Void, Never>? = run.spoken.isEmpty && ackable(completion.toolCalls) ? Task { [ackDelay = config.ackDelay] in
+                try? await Task.sleep(for: ackDelay)
+                guard !Task.isCancelled, run.spoken.isEmpty, !run.confirming else { return }
+                run.say(AgentCopy.onIt(run.language))
+            } : nil
+            let handled: CallsResult
+            do { handled = try await handleCalls(completion.toolCalls, run, masker: masker, packs: &packs, seen: &seen) } catch {
+                ack?.cancel()
+                throw error
+            }
+            ack?.cancel()
+            switch handled {
             case .stop(let outcome): return outcome
             case .proceed(let parts): messages.append(Message(role: .tool, parts: parts))
+            }
+            if config.oneRoundActions,
+               let line = Self.oneRoundLine(calls: completion.toolCalls.map(\.name), steps: Array(run.steps[stepsBefore...]), utterance: run.input.text) {
+                // A simple verified action ("volume 30", "play X", "pause"): its own result is the reply, no second round.
+                run.say(line)
+                Log.event(.agent, "one_round", ["tools": .count(completion.toolCalls.count)])
+                return run.outcome(.answered, usedLLM: true)
             }
             if await overCost(run) {
                 run.say(AgentCopy.costLimit(run.language))
@@ -817,6 +839,40 @@ public actor AgentRuntime {
         }
         run.say(AgentCopy.stepLimit(run.language))
         return run.outcome(.limitReached, usedLLM: true)
+    }
+
+    /// Tool calls that may be acknowledged before they finish: real tools that need no confirmation (a card asks
+    /// its own question) and aren't questions or tool loading.
+    private func ackable(_ calls: [LLMCompletion.ToolCall]) -> Bool {
+        guard config.ackDelay > .zero, !calls.isEmpty else { return false }
+        return calls.allSatisfy { c in
+            guard ![ControlTool.askUser, ControlTool.reportUnsupported, ControlTool.loadTools].contains(c.name),
+                  let def = tools.definition(c.name) else { return false }
+            return def.risk <= .reversible
+        }
+    }
+
+    /// Actions whose verified result line is a complete reply: the turn ends after them without another model round.
+    nonisolated static let oneRoundTools: Set<String> = [
+        "apps.open", "apps.hide", "apps.quit", "windows.arrange", "files.open", "files.reveal", "links.open",
+        "chrome.open", "chrome.switch_tab", "chrome.media", "web.open_or_search", "youtube.play",
+        "spotify.play", "spotify.control", "system.set_volume", "system.change_volume", "system.mute", "system.dark_mode",
+        "system.open_settings", "system.sleep_display", "calendar.join_meeting",
+    ]
+
+    /// Words that chain a second request ("play X and then text Rahul"): the model must see the result and go on.
+    nonisolated static let chainWords: Set<String> = ["and", "then", "also", "after", "afterwards", "aur", "phir", "fir", "baad", "plus", "but"]
+
+    /// The reply for a step made only of one-round actions, each done and verified, when the request asked for
+    /// nothing more; nil sends the results back to the model as usual.
+    nonisolated static func oneRoundLine(calls: [String], steps: [AgentStep], utterance: String) -> String? {
+        guard !calls.isEmpty, calls.allSatisfy(oneRoundTools.contains), steps.count == calls.count,
+              steps.allSatisfy({ $0.status == .done && $0.verification == "verified" }) else { return nil }
+        let words = utterance.lowercased().split { !$0.isLetter }.map(String.init)
+        guard !words.contains(where: chainWords.contains) else { return nil }
+        let lines = steps.compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard lines.count == steps.count else { return nil }
+        return ReplyStyle.scrubDashes(lines.joined(separator: " "))
     }
 
     private func overCost(_ run: TurnRun) async -> Bool {
@@ -1122,7 +1178,9 @@ public actor AgentRuntime {
             run.emit(.confirmationNeeded(preview))
             run.emit(.listening)
             let handler = deps.confirmations
+            run.confirming = true
             let decision = await Race.run(timeout: config.confirmationTimeout, clock: clock) { await handler.confirm(preview) }
+            run.confirming = false
             try await closeIfCancelled(stepID, def, level: p.risk.level, run)
             let resolved = decision ?? .timeout
             run.emit(.confirmationResolved(id: preview.id, decision: resolved))

@@ -204,6 +204,48 @@ import Testing
         #expect(hindi.spoken == "Volume 30.")
     }
 
+    @Test func verifiedSimpleActionEndsInOneRound() async throws {
+        let fakeYouTube = ToolDefinition(
+            name: "youtube.play", description: "x", schema: .object([.init("query", .string())]), risk: .safe, pack: .core,
+            sideEffects: true
+        ) { args, _ in .ok("Playing “\(args.string("query") ?? "")”.") }
+        let h = try Harness.make([.events(call("youtube.play", #"{"query":"Lahore"}"#)), .events(text("Enjoy!"))], tools: [fakeYouTube])
+        let events = await h.run("play lahore on youtube")
+        #expect(h.provider.callCount == 1)
+        #expect(events.spoken == "Playing “Lahore”.")
+        #expect(events.outcome?.status == .answered)
+
+        // A chained request still goes back to the model after the first action.
+        let h2 = try Harness.make([.events(call("youtube.play", #"{"query":"Lahore"}"#)), .events(text("Playing, and I'll text Rahul."))],
+                                  tools: [fakeYouTube])
+        _ = await h2.run("play lahore and then text rahul")
+        #expect(h2.provider.callCount == 2)
+    }
+
+    @Test func slowToolGetsAShortAcknowledgement() async throws {
+        let slow = ToolDefinition(
+            name: "youtube.play", description: "x", schema: .object([.init("query", .string())]), risk: .safe, pack: .core,
+            sideEffects: true
+        ) { _, _ in
+            try? await Task.sleep(for: .milliseconds(1_200))
+            return .ok("Playing “Lahore”.")
+        }
+        let h = try Harness.make([.events(call("youtube.play", #"{"query":"Lahore"}"#))], tools: [slow])
+        let events = await h.run("play lahore")
+        #expect(events.spoken == "On it. Playing “Lahore”.")
+    }
+
+    @Test func unverifiedActionGoesBackToTheModel() async throws {
+        let fake = ToolDefinition(
+            name: "youtube.play", description: "x", schema: .object([.init("query", .string())]), risk: .safe, pack: .core,
+            sideEffects: true
+        ) { _, _ in .ok("Opened it, but I can't confirm it's playing.", verified: false) }
+        let h = try Harness.make([.events(call("youtube.play", #"{"query":"x"}"#)), .events(text("It's open; press play."))], tools: [fake])
+        let events = await h.run("play x")
+        #expect(h.provider.callCount == 2)
+        #expect(events.spoken == "It's open; press play.")
+    }
+
     @Test func compoundRequestFallsThroughToTheLLM() async throws {
         let h = try Harness.make([.events(text("On it."))], rules: RulesFixtures.engine)
         _ = await h.run("open Slack and message Rahul")

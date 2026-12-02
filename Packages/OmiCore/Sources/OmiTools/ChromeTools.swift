@@ -188,7 +188,7 @@ public struct ChromeTools: Sendable {
                 return .ok("Opened YouTube results for “\(query)”, but nothing is playing yet.", verified: false)
             }
             _ = try await bridge.request("page.act", args: ["tabId": tabArg, "actions": [["op": "click", "ref": .string(ref)]]], profile: profile)
-            let title = link?["name"]?.stringValue ?? query
+            let title = Self.spokenTitle(link?["name"]?.stringValue ?? query)
             var playing = false
             for _ in 0..<10 where !playing {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -284,6 +284,17 @@ public struct ChromeTools: Sendable {
             host = Self.aliases[bare] ?? bare
             path = u.path == "/" ? "" : u.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
+    }
+
+    /// A video title short enough to say: "Lahore (Official Video) | Guru Randhawa | T-Series" → "Lahore".
+    public static func spokenTitle(_ title: String) -> String {
+        var t = title
+        for cut in [" | ", " (", " [", " - Official", " ft.", " feat."] {
+            if let r = t.range(of: cut, options: .caseInsensitive), r.lowerBound > t.startIndex { t = String(t[..<r.lowerBound]) }
+        }
+        t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { t = title }
+        return t.count > 60 ? String(t.prefix(60)) + "…" : t
     }
 
     static func shortTitle(_ title: String) -> String {

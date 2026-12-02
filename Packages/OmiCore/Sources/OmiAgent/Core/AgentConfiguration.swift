@@ -11,6 +11,10 @@ public struct AgentConfiguration: Sendable {
     /// LLM rounds per task.
     /// Omi speaks English only (1.2): replies, fixed lines and rule answers are English whatever the owner spoke.
     public var replyInEnglish = true
+    /// Simple verified actions end the turn with their own result line (no second model round).
+    public var oneRoundActions = true
+    /// A tool still running after this long gets a short spoken "On it." (zero turns it off).
+    public var ackDelay: Duration = .milliseconds(700)
     public var maxSteps: Int = 15
     /// Spend per task (₹).
     public var maxCostINR: Double = 5
@@ -141,6 +145,7 @@ public enum ReplyStyle {
 enum AgentCopy {
     static func pick(_ lang: TurnLanguage, _ en: String, _ hi: String) -> String { lang == .english ? en : hi }
 
+    static func onIt(_ l: TurnLanguage) -> String { pick(l, "On it.", "अभी करता हूँ।") }
     static func cancelled(_ l: TurnLanguage) -> String { pick(l, "Okay, cancelled.", "ठीक है, कैंसल कर दिया।") }
     static func timedOut(_ l: TurnLanguage) -> String {
         pick(l, "No answer, so I didn't do it.", "जवाब नहीं मिला, तो नहीं किया।")
