@@ -5,6 +5,8 @@ public struct EvalRun: Codable, Sendable {
     public var startedAt: String
     public var gitCommit: String?
     public var filter: String?
+    /// "real" for `--mode real` runs; nil = classic.
+    public var mode: String?
     public var durationS: Double
     public var total: Int
     public var passed: Int
@@ -30,7 +32,10 @@ public struct EvalRun: Codable, Sendable {
         public var rate: Double
     }
 
-    public init(startedAt: Date, gitCommit: String?, filter: String?, duration: TimeInterval, cases: [CaseResult]) {
+    public init(
+        startedAt: Date, gitCommit: String?, filter: String?, duration: TimeInterval, cases: [CaseResult], mode: EvalMode = .classic
+    ) {
+        self.mode = mode == .real ? "real" : nil
         let f = ISO8601DateFormatter()
         f.timeZone = TimeZone(identifier: "Asia/Kolkata")
         self.startedAt = f.string(from: startedAt)
@@ -91,7 +96,8 @@ public struct EvalRun: Codable, Sendable {
     public func summary(previous: EvalRun? = nil, verbose: Bool = false) -> String {
         var out: [String] = []
         func pct(_ r: Double) -> String { String(format: "%5.1f%%", r * 100) }
-        out.append("Omi evals  \(startedAt)  commit \(gitCommit ?? "?")" + (filter.map { "  filter \($0)" } ?? ""))
+        out.append("Omi evals  \(startedAt)  commit \(gitCommit ?? "?")" + (mode.map { "  mode \($0)" } ?? "")
+            + (filter.map { "  filter \($0)" } ?? ""))
         out.append(String(format: "Overall %@  (%d/%d)   cost ₹%.2f   %.0f s", pct(rate), passed, total, totalCostINR, durationS))
         out.append("Latency (final turn, end to end): p50 \(p50Ms) ms, p95 \(p95Ms) ms"
             + (p50FirstSpeechMs.map { "   first speech: p50 \($0) ms, p95 \(p95FirstSpeechMs ?? 0) ms" } ?? ""))
@@ -164,12 +170,13 @@ public enum ReportStore {
     }
 
     /// The newest earlier run in `directory` (for the diff).
-    public static func latest(in directory: URL, excluding stamp: String? = nil) -> EvalRun? {
+    public static func latest(in directory: URL, excluding stamp: String? = nil, mode: EvalMode = .classic) -> EvalRun? {
         let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "json" && $0.deletingPathExtension().lastPathComponent != stamp }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         for f in files {
-            if let data = try? Data(contentsOf: f), let run = try? JSONDecoder().decode(EvalRun.self, from: data), run.filter == nil {
+            if let data = try? Data(contentsOf: f), let run = try? JSONDecoder().decode(EvalRun.self, from: data), run.filter == nil,
+               run.mode == (mode == .real ? "real" : nil) {
                 return run
             }
         }

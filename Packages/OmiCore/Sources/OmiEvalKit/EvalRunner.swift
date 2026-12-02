@@ -118,11 +118,50 @@ public struct CaseResult: Codable, Sendable {
 
 // MARK: - Runner
 
+/// `classic`: the case's page fields go straight into the context, every tool is visible.
+/// `real`: what the shipped app does. Context is only what the app captures (front app, window title, selection) plus
+/// "What's open" built from the world's tabs, events and what plays; Labs tools are hidden as shipped; each turn goes
+/// through `prepareTurn` + `commitTurn` like a spoken turn.
+public enum EvalMode: String, Sendable, Codable {
+    case classic, real
+}
+
 public struct EvalRunner: Sendable {
     public let env: EvalEnvironment
+    public let mode: EvalMode
 
-    public init(env: EvalEnvironment) {
+    public init(env: EvalEnvironment, mode: EvalMode = .classic) {
         self.env = env
+        self.mode = mode
+        // Labs switches are global: real mode hides them as a fresh install does.
+        LabsTools.apply(enabled: mode == .real ? [] : Set(LabsTools.groups.keys))
+    }
+
+    /// The live context the shipped app would capture for this turn.
+    static func realLive(_ ctx: EvalCase.ContextSpec, world: EvalWorld) -> LiveContext {
+        let front = ctx.app ?? (ctx.pageTitle != nil ? "Google Chrome" : nil)
+        let chromeFront = front == "Google Chrome"
+        var tabs: [WorldSnapshot.Tab] = world.tabs.compactMap { p in
+            WorldSnapshot.site(p.url).map { WorldSnapshot.Tab(title: p.title, site: $0, active: false, audible: false) }
+        }
+        let visibleTitle = ctx.pageTitle ?? (chromeFront ? world.page?.title : nil)
+        let visibleURL = ctx.pageURL ?? (chromeFront ? world.page?.url : nil)
+        if let t = visibleTitle, let u = visibleURL, let site = WorldSnapshot.site(u) {
+            tabs.removeAll { $0.title == t }
+            tabs.insert(WorldSnapshot.Tab(title: t, site: site, active: true, audible: false), at: 0)
+        }
+        let apps = Array(Set([front, tabs.isEmpty ? nil : "Google Chrome"].compactMap { $0 })).sorted()
+        let snap = WorldSnapshot(
+            tabs: tabs, tabCount: tabs.count, chromeKnown: !tabs.isEmpty || chromeFront,
+            events: world.events.map { WorldSnapshot.Event(title: $0.title, start: $0.start, end: $0.end) }, runningApps: apps)
+        var full = snap.lines(now: world.now)
+        var brief = snap.lines(compact: true, now: world.now)
+        if let playing = ctx.nowPlaying ?? world.nowPlaying {
+            full.insert("Spotify: \(playing)", at: 0)
+            brief.insert("Spotify: \(playing)", at: 0)
+        }
+        let window = ctx.window ?? (chromeFront ? visibleTitle.map { "\($0) - Google Chrome" } : nil)
+        return LiveContext(frontmostApp: front, windowTitle: window, selection: ctx.selection, world: full, worldBrief: brief)
     }
 
     /// Runs cases with bounded concurrency; `progress` is called as each finishes.
@@ -196,7 +235,7 @@ public struct EvalRunner: Sendable {
         var outcomes: [TurnOutcome] = []
         for (i, turn) in c.turns.enumerated() {
             trace.turn = i
-            let live = LiveContext(
+            let live = mode == .real ? Self.realLive(turn.context, world: world) : LiveContext(
                 frontmostApp: turn.context.app ?? (turn.context.pageTitle != nil ? "Google Chrome" : nil), windowTitle: turn.context.window,
                 selection: turn.context.selection, pageTitle: turn.context.pageTitle, pageURL: turn.context.pageURL,
                 nowPlaying: turn.context.nowPlaying)
@@ -205,7 +244,14 @@ public struct EvalRunner: Sendable {
             var steps: [AgentStep] = []
             var notes: [String] = []
             var outcome = TurnOutcome(status: .failed)
-            for await e in await runtime.handle(AgentInput(turn.say, source: .voice, live: live)) {
+            let events: AsyncStream<AgentEvent>
+            if mode == .real {
+                _ = await runtime.prepareTurn(text: turn.say, live: live)
+                events = await runtime.commitTurn(text: turn.say, source: .voice, live: live)
+            } else {
+                events = await runtime.handle(AgentInput(turn.say, source: .voice, live: live))
+            }
+            for await e in events {
                 switch e {
                 case .spokenDelta(let s): if first == nil, !s.trimmingCharacters(in: .whitespaces).isEmpty { first = Date() }
                 case .stepFinished(let s): steps.append(s)

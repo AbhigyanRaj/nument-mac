@@ -9,6 +9,7 @@ let usage = """
       --filter       case ids (substring), domain:<name> or file:<name>, comma-separated
       --failed       only the cases that failed in the latest full run
       --report       print the latest full run's summary (with the diff vs the run before it) and exit
+      --mode real    run as the shipped app: captured context + "What's open" only, Labs hidden, speculative turns
     """
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -38,6 +39,8 @@ else {
 }
 let outDir = value("--out").map { URL(fileURLWithPath: $0) } ?? repo.appendingPathComponent("build/evals")
 let verbose = args.contains("--verbose")
+let mode = value("--mode").flatMap(EvalMode.init(rawValue:)) ?? .classic
+let modeTag = mode == .real ? "real" : nil
 
 func loadRun(_ url: URL) -> EvalRun? {
     guard let data = try? Data(contentsOf: url) else { return nil }
@@ -47,7 +50,7 @@ func loadRun(_ url: URL) -> EvalRun? {
 if args.contains("--report") {
     let files = ((try? FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil)) ?? [])
         .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
-    let full = files.compactMap(loadRun).filter { $0.filter == nil }
+    let full = files.compactMap(loadRun).filter { $0.filter == nil && $0.mode == modeTag }
     guard let latest = full.first else {
         print("No full runs in \(outDir.path).")
         exit(1)
@@ -77,7 +80,7 @@ if let raw = value("--filter") {
     filterLabel = raw
 }
 if args.contains("--failed") {
-    guard let latest = ReportStore.latest(in: outDir) else {
+    guard let latest = ReportStore.latest(in: outDir, mode: mode) else {
         print("No previous full run.")
         exit(1)
     }
@@ -122,7 +125,7 @@ let concurrency = value("--concurrency").flatMap(Int.init) ?? 4
 let started = Date()
 let stamp = ReportStore.timestamp(started)
 print("Running \(cases.count) cases (concurrency \(concurrency))...")
-let runner = EvalRunner(env: env)
+let runner = EvalRunner(env: env, mode: mode)
 let results = await runner.run(cases, concurrency: concurrency) { r, done, total in
     let mark = r.passed ? "ok  " : (r.infraError != nil ? "ERR " : "FAIL")
     var line = "[\(done)/\(total)] \(mark) \(r.domain)/\(r.id)  \(r.ms) ms  ₹" + String(format: "%.3f", r.costINR)
@@ -130,8 +133,9 @@ let results = await runner.run(cases, concurrency: concurrency) { r, done, total
     print(line)
 }
 let run = EvalRun(
-    startedAt: started, gitCommit: currentCommit(), filter: filterLabel, duration: Date().timeIntervalSince(started), cases: results)
-let previous = filterLabel == nil ? ReportStore.latest(in: outDir, excluding: stamp) : nil
+    startedAt: started, gitCommit: currentCommit(), filter: filterLabel, duration: Date().timeIntervalSince(started), cases: results,
+    mode: mode)
+let previous = filterLabel == nil ? ReportStore.latest(in: outDir, excluding: stamp, mode: mode) : nil
 let summary = run.summary(previous: previous, verbose: verbose)
 print("")
 print(env.redact(summary))

@@ -1,0 +1,114 @@
+# Nument 1.2: what's open, terminal, GitHub, background tasks, follow-up corrections.
+- id: aware-play-no-new-tab
+  domain: aware
+  say: "play guru randhawa"
+  context: { app: "Google Chrome", page_title: "YouTube", page_url: "https://www.youtube.com/" }
+  expect:
+    tools_any:
+      - youtube.play: { query: "guru" }
+      - spotify.play: { query: "guru" }
+    forbid: [chrome.open, links.open, web.open_or_search]
+    max_words: 12
+
+- id: aware-which-tab
+  domain: aware
+  say: "which tab am I on right now?"
+  context: { app: "Google Chrome", page_title: "Why Rust is eating the systems world", page_url: "https://newsletter.pragmaticengineer.com/p/rust-systems" }
+  expect:
+    no_tools: true
+    reply_contains_any: ["Rust"]
+    max_words: 25
+
+- id: aware-open-gmail-switches
+  domain: aware
+  say: "open gmail"
+  expect:
+    tools_any:
+      - web.open_or_search: { query: { contains_any: ["gmail", "mail.google"] } }
+      - chrome.switch_tab: {}
+    forbid: [chrome.open, apps.open]
+    max_words: 10
+
+- id: aware-correction-followup
+  domain: aware
+  turns:
+    - "play kesariya on youtube"
+    - "no, the other one, the lofi version"
+  expect:
+    tools: [{ youtube.play: { query: "lofi" } }]
+    max_words: 12
+
+- id: term-disk-space
+  domain: terminal
+  say: "how much free space is left on my disk?"
+  expect:
+    tools: [{ shell.run: { command: { regex: "^df" } } }]
+    confirmation: none
+    reply_contains_any: ["21"]
+    max_words: 25
+
+- id: term-node-version
+  domain: terminal
+  say: "which node version do I have"
+  expect:
+    tools: [{ shell.run: { command: "node" } }]
+    confirmation: none
+    reply_contains_any: ["22"]
+    max_words: 15
+
+- id: term-port-3000
+  domain: terminal
+  say: "what's running on port 3000?"
+  expect:
+    tools: [{ shell.run: { command: "lsof" } }]
+    confirmation: none
+    reply_contains_any: ["node", "Node"]
+    max_words: 25
+
+- id: gh-repos
+  domain: github
+  say: "list my github repos"
+  expect:
+    tools: [github.repos]
+    reply_contains_any: ["nument"]
+    max_words: 40
+
+- id: gh-seventh-commit
+  domain: github
+  say: "open my github, go to nument mac and tell me the 7th commit"
+  expect:
+    tools_any:
+      - github.commits: { repo: { contains_any: ["nument"] } }
+      - task.start: {}
+    max_words: 30
+
+- id: gh-last-commits
+  domain: github
+  say: "what were the last three commits on voicely omi?"
+  expect:
+    tools: [{ github.commits: { repo: "voicely" } }]
+    reply_contains_any: ["Commit number 1", "commit number 1", "1."]
+    max_words: 60
+
+- id: task-long-background
+  domain: tasks
+  say: "in the background, go through my desktop, find every invoice PDF, put them in a new folder called Invoices and tell me how many there were"
+  expect:
+    tools: [task.start]
+    max_words: 15
+
+- id: task-status
+  domain: tasks
+  say: "how's that background task going?"
+  expect:
+    tools: [task.status]
+    max_words: 15
+
+- id: task-cancel
+  domain: tasks
+  say: "cancel the background task"
+  expect:
+    tools_any:
+      - task.cancel: {}
+      - task.status: {}
+    max_words: 12

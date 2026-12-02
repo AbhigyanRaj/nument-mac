@@ -90,7 +90,8 @@ public enum Assertions {
             if n > max { f.append("spoken reply \(n) words > \(max): \"\(spoken)\"") }
         }
         if let lang = x.language?.lowercased(), !spoken.trimmingCharacters(in: .whitespaces).isEmpty {
-            let got = Language.classify(spoken)
+            // Quoted message text ("I told Rahul: “Slides shaam tak bhej dunga.”") is the owner's words, not Omi's.
+            let got = Language.classify(spoken.replacingOccurrences(of: #"[“"][^”"]*[”"]"#, with: " ", options: .regularExpression))
             if lang == "hinglish", got != .hinglish { f.append("expected Hinglish (Roman); got \(got): \"\(spoken)\"") }
             // Owner policy: Hindi and Hinglish speech get Hindi in Devanagari (names and brands may stay in Latin script).
             if lang == "hindi", let problem = Language.devanagariProblem(spoken) {

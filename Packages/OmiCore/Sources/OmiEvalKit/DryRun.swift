@@ -270,7 +270,10 @@ public enum DryRunTools {
                 guard query.contains("."), !query.contains(" ") else { return .fail(message) }
                 app = world.apps.first { $0.id == query } ?? AppCandidate(id: query, name: query)
             }
-            if name == "apps.open" { return .ok("Opened \(app.name).") }
+            if name == "apps.open" {
+                let file = args.string("file").map { ($0 as NSString).lastPathComponent }
+                return .ok("Opened \(file.map { "\($0) in \(app.name)" } ?? app.name).")
+            }
             if name == "apps.quit" {
                 return app.isRunning ? .ok("Quit.", verified: false) : .ok("It wasn't running.", data: .object(["noop": .bool(true)]))
             }
@@ -311,7 +314,9 @@ public enum DryRunTools {
         case "files.open": return .ok("Opened \((s("path") as NSString).lastPathComponent).")
         case "files.reveal": return .ok("Showing \((s("path") as NSString).lastPathComponent) in Finder.")
         case "system.get_volume": return .ok("Volume is 50.", data: .object(["level": .number(50), "muted": .bool(false)]))
-        case "system.open_settings": return .ok("Opened \(s("pane")) settings.")
+        case "system.open_settings":
+            let pane = SettingsLinks.spokenPane(s("pane"))
+            return .ok(pane.isEmpty ? "Opened System Settings." : "Opened \(pane) settings.")
         case "chrome.profiles": return .ok("2 Chrome profiles: Abhigyan (personal); Abhigyan (IIITD, college).")
         case "chrome.open": return .ok("Opened a new Chrome window\(args.string("profile").map { " in \($0)" } ?? "").")
         case "reminders.list": return .ok("No open reminders.")
@@ -346,6 +351,15 @@ public enum DryRunTools {
             }
             return .fail("No tab matches \(s("query")).")
         case "youtube.play": return .ok("Playing the top YouTube result for \(s("query")).")
+        case "github.repos":
+            return .ok("5 repos: 1. AbhigyanRaj/nument-mac; 2. AbhigyanRaj/nument-web; 3. AbhigyanRaj/voicely-omi; 4. AbhigyanRaj/webterm; 5. AbhigyanRaj/galaxy.")
+        case "github.commits":
+            let n = max(1, min(args.int("count") ?? 10, 30))
+            let list = (1...n).map { "\($0). a1b2c\($0 % 10) 2026-11-\(String(format: "%02d", 28 - $0 % 27)) Abhigyan: Commit number \($0)" }
+            return .ok("\(n) commits of \(s("repo"))\(args.bool("from_start") == true ? ", oldest first" : ", newest first"): " + list.joined(separator: "; "))
+        case "task.start": return .ok("On it. I'll tell you when it's done.", data: .object(["id": .string("t1")]))
+        case "task.status": return .ok("No background tasks are running.")
+        case "task.cancel": return .ok("There's no background task to cancel.")
         case "chrome.media": return .ok("Done: \(s("op")).")
         case "timeline.query":
             let q = (args.string("text") ?? "").lowercased()
