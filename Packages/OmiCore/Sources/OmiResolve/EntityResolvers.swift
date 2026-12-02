@@ -126,6 +126,14 @@ public struct AppResolver: Sendable {
         "com.apple.AppStore": ["app store"],
     ]
 
+    /// Sites people say like apps ("open gmail"): never a near-miss Mac app.
+    static let webServices: Set<String> = [
+        "gmail", "youtube", "github", "google", "google docs", "googledocs", "google drive", "googledrive", "google sheets",
+        "googlesheets", "google meet", "googlemeet", "linkedin", "twitter", "instagram", "facebook", "netflix", "amazon", "reddit",
+        "hotstar", "jio hotstar", "jiohotstar", "prime video", "primevideo", "gemini", "perplexity", "leetcode", "stack overflow",
+        "stackoverflow", "outlook", "yahoo mail", "yahoomail",
+    ]
+
     public let policy: DecisionPolicy
     private let entries: [(app: AppCandidate, names: [EntityNameScorer.Prepared], aliasKeys: Set<String>)]
 
@@ -156,6 +164,8 @@ public struct AppResolver: Sendable {
                 if r.0 > s { (s, reason, decisive) = r }
             }
             if s < 0.4 { continue }
+            // "gmail" is a website, not a fuzzy Mail: web services only match an app by its exact name or alias.
+            if Self.webServices.contains(q.core) || Self.webServices.contains(q.compact), reason != .alias, reason != .exact { continue }
             let prior = e.app.isRunning ? 0.03 : 0
             scored.append(Scored(candidate: e.app, score: min(1, s + prior), base: s, reason: reason, decisive: decisive))
         }
