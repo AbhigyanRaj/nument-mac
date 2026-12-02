@@ -18,11 +18,16 @@ public struct LiveContext: Sendable, Equatable {
     public var voiceID: String?
     /// Extra lines (battery, network) when relevant.
     public var extra: [String]
+    /// What's open: Chrome tabs, what plays, next event, running apps (`WorldSnapshot.lines`). Titles are third-party
+    /// text, so the block is wrapped as untrusted.
+    public var world: [String]
+    /// The chat-lane cut of `world` (what plays, the visible tab, an event soon).
+    public var worldBrief: [String]
 
     public init(
         frontmostApp: String? = nil, windowTitle: String? = nil, selection: String? = nil, selectionIsUntrusted: Bool = true,
         pageTitle: String? = nil, pageURL: String? = nil, nowPlaying: String? = nil, voiceID: String? = nil,
-        extra: [String] = []
+        extra: [String] = [], world: [String] = [], worldBrief: [String] = []
     ) {
         self.frontmostApp = frontmostApp
         self.windowTitle = windowTitle
@@ -33,6 +38,8 @@ public struct LiveContext: Sendable, Equatable {
         self.nowPlaying = nowPlaying
         self.voiceID = voiceID
         self.extra = extra
+        self.world = world
+        self.worldBrief = worldBrief
     }
 }
 
@@ -42,6 +49,8 @@ public struct ContextBudgets: Sendable, Equatable {
     public var sessionSummary = 300
     public var memories = 1_200
     public var liveContext = 400
+    public var world = 350
+    public var worldCompact = 60
     public var workingMemory = 2_500
     public init() {}
 
@@ -175,6 +184,11 @@ public struct ContextBuilder: Sendable {
             var text = mask(clipped)
             if live.untrusted { text = UntrustedContent.wrap(text, source: "screen:selection") }
             dynamic.append("## Live context\n" + text)
+        }
+        let world = input.compact ? input.live.worldBrief : input.live.world
+        if !world.isEmpty {
+            let text = mask(Self.clip(world.joined(separator: "\n"), tokens: input.compact ? budgets.worldCompact : budgets.world))
+            dynamic.append("## What's open\n" + UntrustedContent.wrap(text, source: "screen:open-apps"))
         }
         let summary = Self.clip(input.sessionSummary, tokens: budgets.sessionSummary)
         if !summary.isEmpty { dynamic.append("## This conversation so far\n" + mask(summary)) }

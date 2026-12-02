@@ -10,6 +10,7 @@ import OmiInput
 import OmiLLM
 import OmiMemory
 import OmiStore
+import OmiTools
 import OmiTTS
 import OmiUI
 import OmiWake
@@ -300,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                         assistantName: assistantName, confirmations: voice.confirmationsHandler,
                                                         bridge: self.bridge, meetings: self.meetings?.store, google: env.google)
                     voice.attach(runtime: runtime)
+                    if let bridge = self.bridge { voice.world = WorldState(bridge: bridge) }
                     env.onProvidersChanged = { [weak self, weak voice, weak env] in
                         guard let self, let voice, let env else { return }
                         // LLM clients copy the provider list when built: rebuild them so a new provider works now.

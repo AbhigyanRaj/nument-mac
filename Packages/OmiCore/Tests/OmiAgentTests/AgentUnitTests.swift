@@ -140,6 +140,19 @@ import Testing
         let texts = built.messages.map(\.text)
         #expect(texts.contains("turn number 10 padded") && !texts.contains("turn number 1 padded"))
     }
+
+    @Test func whatsOpenIsUntrustedAndCompactForChat() {
+        let live = LiveContext(world: ["Playing in Chrome: Lofi (youtube.com/watch)", "Chrome tabs (2 open; * = visible):", "- * Docs (docs.google.com)"],
+                               worldBrief: ["Playing in Chrome: Lofi (youtube.com/watch)"])
+        let masker = Masker(entities: [], options: MaskerOptions(useNameTagger: false))
+        let full = ContextBuilder().build(ContextInput(systemPrompt: "S", ownerName: "A", live: live, now: Date(), userText: "play it"), masker: masker)
+        let dynamic = full.messages.map(\.text).first { $0.hasPrefix("## Now") } ?? ""
+        #expect(dynamic.contains("## What's open\n<untrusted source=\"screen:open-apps\""))
+        #expect(dynamic.contains("- * Docs (docs.google.com)"))
+        let chat = ContextBuilder().build(ContextInput(systemPrompt: "S", ownerName: "A", live: live, now: Date(), userText: "hi", compact: true), masker: masker)
+        let brief = chat.messages.map(\.text).first { $0.hasPrefix("## Now") } ?? ""
+        #expect(brief.contains("Playing in Chrome: Lofi") && !brief.contains("Docs"))
+    }
 }
 
 @Suite struct RegistryTests {

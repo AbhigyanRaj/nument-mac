@@ -251,7 +251,7 @@ enum ChromePack {
     }
 
     static let open = ToolDefinition(
-        name: "web.open_or_search", description: "Open a URL, or search Google for text, in Chrome (optionally a profile: personal / college).",
+        name: "web.open_or_search", description: "Open a URL, or search Google for text, in Chrome (optionally a profile: personal / college). A site that is already open is switched to, not reopened.",
         schema: .object([.init("query", .string(description: "URL or search text")), .init("profile", .string(), required: false)]),
         risk: .safe, timeout: .seconds(15), pack: .core, sideEffects: true
     ) { args, ctx in
@@ -281,11 +281,15 @@ enum ChromePack {
     }
 
     static let youtube = ToolDefinition(
-        name: "youtube.play", description: "Search YouTube and play the top video.",
+        name: "youtube.play", description: "Play a video on YouTube: reuses the open YouTube tab (else opens one), pauses other sound, verifies playback.",
         schema: .object([.init("query", .string())]), risk: .safe, timeout: .seconds(25), pack: .chrome, sideEffects: true
     ) { args, ctx in
         guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
-        return await chrome.youtubePlay(try ToolKit.required(args, "query"))
+        let query = try ToolKit.required(args, "query")
+        async let spotify: ToolResult? = SpotifyTools.isRunning ? SpotifyTools.control(.pause) : nil   // one player at a time
+        let r = await chrome.youtubePlay(query)
+        _ = await spotify
+        return r
     }
 
     static let media = ToolDefinition(

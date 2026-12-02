@@ -678,6 +678,8 @@ public actor AgentRuntime {
         var messages: [Message]
         var cachePrefixEnd: Int
         var maskResults: [MaskResult]
+        /// What `messages` were built from, so a chat turn that escalates can be rebuilt with the full context.
+        var input: ContextInput
     }
 
     /// Small talk and general questions use the faster `chat` route. Routing looks at the words only: the front app
@@ -725,7 +727,7 @@ public actor AgentRuntime {
         }
         return TurnContext(
             job: job, slim: slim, packs: packs, messages: built.messages, cachePrefixEnd: built.cachePrefixEnd,
-            maskResults: built.maskResults)
+            maskResults: built.maskResults, input: input)
     }
 
     private func tools(for context: TurnContext) -> [ToolSpec] {
@@ -789,10 +791,18 @@ public actor AgentRuntime {
             if completion.toolCalls.isEmpty { return run.outcome(.answered, usedLLM: true) }
             if context.slim, completion.toolCalls.contains(where: { $0.name == ControlTool.loadTools }) {
                 // The chat model wants to act: the rest of the turn is an agent turn (full prompt, every loaded tool).
+                // Rebuild the context in full too: the chat cut left out the screen, the page and what's open.
                 context.slim = false
                 context.job = .agent
                 run.route = "chat>agent"
-                messages[0] = .system(try deps.prompts.render(.system, ["owner_name": config.ownerName]))
+                var input = context.input
+                input.systemPrompt = try deps.prompts.render(.system, ["owner_name": config.ownerName])
+                input.compact = false
+                let full = builder.build(input, masker: masker)
+                for r in full.maskResults { run.audit.add(r) }
+                messages = full.messages + messages.dropFirst(context.messages.count)
+                context.messages = full.messages
+                context.cachePrefixEnd = full.cachePrefixEnd
                 Log.event(.agent, "chat_escalated")
             }
 

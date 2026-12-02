@@ -102,6 +102,10 @@ public struct ChromeTools: Sendable {
             return ChromeProfiles.open(url, profileDirectory: profile.directory)
                 ? .ok("Opened in \(profile.name).", verified: false) : .fail("Couldn't open Chrome.")
         }
+        if !url.hasPrefix("https://www.google.com/search?"), let tab = Self.openTab(for: url, in: await tabs(profile: profile?.email)),
+           (try? await bridge.request("tabs.activate", args: ["tabId": .number(Double(tab.id))], profile: profile?.email)) != nil {
+            return .ok("Switched to your \(Self.shortTitle(tab.title)) tab.", data: ["tabId": .number(Double(tab.id)), "reused": true])
+        }
         do {
             _ = try await bridge.request("tabs.open", args: ["url": .string(url), "active": true], profile: profile?.email)
             return .ok(text == url ? "Opened." : "Searching for “\(text)”.")
@@ -155,9 +159,24 @@ public struct ChromeTools: Sendable {
     /// YouTube: open search results then click the first non-ad video and verify playback.
     public func youtubePlay(_ query: String, profile: String? = nil) async -> ToolResult {
         guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return .fail("Couldn't search that.") }
+        let results = "https://www.youtube.com/results?search_query=\(q)"
         do {
-            let opened = try await bridge.request("tabs.open", args: ["url": .string("https://www.youtube.com/results?search_query=\(q)")], profile: profile)
-            let tab = opened["tabId"]?.intValue
+            // Reuse an open YouTube tab (the one playing, else the visible one) instead of stacking new tabs.
+            let all = await tabs(profile: profile)
+            var tab: Int?
+            if let reuse = Self.youTubeTab(in: all) {
+                _ = try await bridge.request("tabs.navigate", args: ["tabId": .number(Double(reuse)), "url": .string(results), "timeoutMs": 8000],
+                                             profile: profile, timeout: .seconds(10))
+                _ = try? await bridge.request("tabs.activate", args: ["tabId": .number(Double(reuse))], profile: profile)
+                tab = reuse
+            } else {
+                tab = try await bridge.request("tabs.open", args: ["url": .string(results)], profile: profile)["tabId"]?.intValue
+            }
+            // Only one thing plays at a time: pause other tabs making sound.
+            for other in all where other["audible"]?.boolValue == true {
+                guard let id = other["id"]?.intValue, id != tab else { continue }
+                _ = try? await bridge.request("media.control", args: ["tabId": .number(Double(id)), "op": "pause"], profile: profile, timeout: .seconds(3))
+            }
             let tabArg: JSONValue = tab.map { .number(Double($0)) } ?? .null
             _ = try? await bridge.request("page.wait", args: ["tabId": tabArg, "selector": "ytd-video-renderer a#video-title", "timeoutMs": 8000], profile: profile)
             let snap = try await bridge.request("page.snapshot", args: ["tabId": tabArg, "maxElements": 120], profile: profile)
@@ -230,6 +249,47 @@ public struct ChromeTools: Sendable {
         let name = first.count > 60 ? String(first.prefix(60)) + "…" : first
         return .result(.ok(paused.count == 1 ? "Paused \(name)." : "Paused \(paused.count) Chrome tabs.",
                            data: ["tabs": .number(Double(paused.count))]))
+    }
+
+    /// The YouTube tab to reuse for a new video: the one playing sound, else a visible one, else the last opened.
+    /// YouTube Music and Studio are left alone.
+    public static func youTubeTab(in tabs: [JSONValue]) -> Int? {
+        let yt = tabs.filter { t in
+            guard let u = t["url"]?.stringValue, let host = URL(string: u)?.host?.lowercased() else { return false }
+            return host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com"
+        }
+        let pick = yt.first { $0["audible"]?.boolValue == true } ?? yt.first { $0["active"]?.boolValue == true } ?? yt.last
+        return pick?["id"]?.intValue
+    }
+
+    /// An open tab already showing `url`: same page, or (for a bare site like "gmail.com") any page of that site,
+    /// preferring a visible tab.
+    public static func openTab(for url: String, in tabs: [JSONValue]) -> (id: Int, title: String)? {
+        guard let target = Page(url) else { return nil }
+        let pages = tabs.compactMap { t -> (id: Int, title: String, page: Page, active: Bool)? in
+            guard let id = t["id"]?.intValue, let p = t["url"]?.stringValue.flatMap(Page.init) else { return nil }
+            return (id, t["title"]?.stringValue ?? "", p, t["active"]?.boolValue == true)
+        }
+        let same = pages.filter { target.path.isEmpty ? $0.page.host == target.host : $0.page.host == target.host && $0.page.path == target.path }
+        guard let hit = same.first(where: \.active) ?? same.first else { return nil }
+        return (hit.id, hit.title)
+    }
+
+    struct Page: Equatable {
+        static let aliases = ["gmail.com": "mail.google.com", "m.youtube.com": "youtube.com", "youtu.be": "youtube.com"]
+        var host: String, path: String
+        init?(_ s: String) {
+            guard let u = URL(string: s), let h = u.host?.lowercased(), u.scheme == "https" || u.scheme == "http" else { return nil }
+            let bare = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+            host = Self.aliases[bare] ?? bare
+            path = u.path == "/" ? "" : u.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+    }
+
+    static func shortTitle(_ title: String) -> String {
+        let t = title.components(separatedBy: " - ").first?.trimmingCharacters(in: .whitespaces) ?? title
+        guard !t.isEmpty else { return "open" }
+        return t.count > 40 ? String(t.prefix(40)) + "…" : t
     }
 
     public static func urlFor(_ text: String) -> String {

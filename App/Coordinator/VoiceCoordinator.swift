@@ -4,6 +4,7 @@ import OmiASR
 import OmiAudio
 import OmiFoundation
 import OmiResolve
+import OmiTools
 import OmiInput
 import OmiTTS
 import OmiVAD
@@ -29,6 +30,10 @@ final class VoiceCoordinator {
     private let inserter = TextInserter()
     private let confirmations = PanelConfirmations()
     private var runtime: AgentRuntime?
+    /// What's open (Chrome tabs, what plays, next event), refreshed in the background when Omi starts listening.
+    var world: WorldState?
+    private var worldLines: (full: [String], brief: [String]) = ([], [])
+    private var worldRefresh: Task<Void, Never>?
     private var feedTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
@@ -935,6 +940,7 @@ final class VoiceCoordinator {
         onActivity?()
         speculatedText = ""
         stopWakeListening()
+        refreshWorld()
         mode = .listening
         finalText = prefill
         interimText = ""
@@ -1312,7 +1318,7 @@ final class VoiceCoordinator {
         mode = .thinking
         panel.model.state = .thinking(said: said)
         panel.reposition()
-        let live = LiveContextCapture.capture()
+        let live = captureLive()
         stopSpeaking()
         replyWords = []
         turnIsVoice = source == .voice
@@ -1464,6 +1470,7 @@ final class VoiceCoordinator {
         guard mode == .idle else { return }
         if ProcessInfo.processInfo.environment["OMI_TTS_MUTE"] == "1" { print("FOLLOWUP listening"); fflush(stdout) }
         stopWakeListening()
+        refreshWorld()
         mode = .listening
         inFollowUp = true
         finalText = ""; interimText = ""
@@ -1865,7 +1872,7 @@ final class VoiceCoordinator {
                         if !words.isEmpty, words != self.speculatedText {
                             self.lastSpeculationAt = Date()
                             self.speculatedText = words
-                            let live = LiveContextCapture.capture()
+                            let live = self.captureLive()
                             Task { await self.runtime?.prepareTurn(text: words, live: live) }
                         }
                     }
@@ -1901,7 +1908,7 @@ final class VoiceCoordinator {
                 let words = self.finalWords(apple: "", qwen: DictationCleanup.clean(text, codeMode: false), voicedMs: 1_000)
                 if self.mode == .listening, !self.confirmListening, !words.isEmpty, words != self.speculatedText {
                     self.speculatedText = words
-                    let live = LiveContextCapture.capture()   // the same front app / selection the turn will see
+                    let live = self.captureLive()   // the same front app / selection the turn will see
                     Task { await self.runtime?.prepareTurn(text: words, live: live) }
                 }
             }
@@ -2167,6 +2174,27 @@ enum EarconPlayerShared {
     }()
     static var volume: Float = 0.6
     static func play() { sound?.stop(); sound?.volume = volume; sound?.play() }
+}
+
+extension VoiceCoordinator {
+    /// Front app, window and selection now, plus the latest "what's open" lines (never waits for them).
+    func captureLive() -> LiveContext {
+        var live = LiveContextCapture.capture()
+        live.world = worldLines.full
+        live.worldBrief = worldLines.brief
+        return live
+    }
+
+    /// Starts a background refresh of what's open; the lines land before the owner finishes speaking.
+    func refreshWorld() {
+        guard let world, worldRefresh == nil else { return }
+        worldRefresh = Task { [weak self] in
+            let snap = await world.snapshot()
+            guard let self else { return }
+            self.worldLines = (snap.lines(), snap.lines(compact: true))
+            self.worldRefresh = nil
+        }
+    }
 }
 
 /// Frontmost app, window title and selection, captured before the panel appears (Step 22.1).
