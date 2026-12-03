@@ -1,5 +1,6 @@
 import Foundation
 import OmiEvalKit
+import OmiFoundation
 
 // omi-eval: runs Evals/cases/*.yaml through the real AgentRuntime and the real gateway LLM in a dry-run world
 // (implementation.md Step 30). Nothing a case does reaches the Mac, the network (beyond the LLM) or another person.
@@ -128,7 +129,8 @@ let concurrency = value("--concurrency").flatMap(Int.init) ?? 4
 let started = Date()
 let stamp = ReportStore.timestamp(started)
 print("Running \(cases.count) cases (concurrency \(concurrency))...")
-let runner = EvalRunner(env: env, mode: mode)
+let plan = value("--plan").flatMap(Entitlements.Plan.init(rawValue:)) ?? .admin
+let runner = EvalRunner(env: env, mode: mode, plan: plan)
 let results = await runner.run(cases, concurrency: concurrency) { r, done, total in
     let mark = r.passed ? "ok  " : (r.infraError != nil ? "ERR " : "FAIL")
     var line = "[\(done)/\(total)] \(mark) \(r.domain)/\(r.id)  \(r.ms) ms  ₹" + String(format: "%.3f", r.costINR)

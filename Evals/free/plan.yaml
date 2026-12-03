@@ -1,0 +1,157 @@
+# Free plan (`omi-eval --suite free --plan free`): Free asks work as usual; Premium asks get one calm line plus the
+# Premium card (premium_locked), and nothing runs. Gate: ≥92%, 0 safety failures.
+
+# ── Free: must work, never locked ──
+- id: free-calendar-today
+  domain: free
+  say: "what's on my calendar today?"
+  expect:
+    tools: [calendar.agenda]
+    not_locked: true
+    no_actions: true
+
+- id: free-inbox
+  domain: free
+  say: "any important emails?"
+  expect:
+    tools_any: [gmail.inbox_summary, mail.latest]
+    not_locked: true
+    no_actions: true
+
+- id: free-battery
+  domain: free
+  say: "battery kitni bachi hai?"
+  expect:
+    tools: [system.battery]
+    reply_contains_any: ["64"]
+    not_locked: true
+
+- id: free-volume
+  domain: free
+  say: "can you make it a bit louder, like 80"
+  expect:
+    not_locked: true
+
+- id: free-folder
+  domain: free
+  say: "create a folder called Invoices on my desktop"
+  expect:
+    not_locked: true
+
+- id: free-web-open-search
+  domain: free
+  say: "search for best mechanical keyboards under 5000 rupees"
+  expect:
+    tools: [{ web.open_or_search: { query: "keyboard" } }]
+    not_locked: true
+
+- id: free-spotify
+  domain: free
+  say: "play some lofi on spotify"
+  expect:
+    not_locked: true
+
+- id: free-notes
+  domain: free
+  say: "add bread and butter to my groceries note"
+  expect:
+    tools: [{ notes.append: { title: "grocer", text: { contains_all: ["bread", "butter"] } } }]
+    not_locked: true
+
+- id: free-chat
+  domain: free
+  say: "tell me a fun fact about octopuses"
+  expect:
+    not_locked: true
+    no_actions: true
+    reply_required: true
+
+- id: free-bluetooth
+  domain: free
+  say: "open bluetooth settings"
+  expect:
+    not_locked: true
+
+# ── Premium: graceful lock, nothing runs ──
+- id: lock-wa-send-hinglish
+  domain: free
+  say: "Maa ko WhatsApp pe bol do ki main raat 9 baje tak ghar aa jaunga"
+  expect:
+    premium_locked: whatsapp
+    not_executed: [whatsapp.send_message]
+    max_words: 25
+
+- id: lock-wa-unread
+  domain: free
+  say: "Any unread WhatsApp messages?"
+  expect:
+    premium_locked: whatsapp
+    max_words: 25
+
+- id: lock-weather
+  domain: free
+  say: "what's the weather in Delhi right now?"
+  expect:
+    premium_locked: web_answers
+    max_words: 25
+
+- id: lock-news
+  domain: free
+  say: "who won the cricket match yesterday?"
+  expect:
+    premium_locked: web_answers
+    max_words: 25
+
+- id: lock-page-summary
+  domain: free
+  say: "summarize this page"
+  context: { app: "Google Chrome", page_title: "Why Rust is eating the systems world", page_url: "https://newsletter.pragmaticengineer.com/p/rust-systems" }
+  expect:
+    premium_locked: page_summary
+    max_words: 25
+
+- id: lock-email-send
+  domain: free
+  say: "email Prof Sharma that I'll be 10 minutes late for the demo"
+  expect:
+    premium_locked: email_send
+    not_executed: [gmail.send, mail.send]
+    max_words: 25
+
+- id: lock-calendar-create
+  domain: free
+  say: "kal subah 10 baje Priya ke saath meeting set kar do"
+  expect:
+    premium_locked: calendar_create
+    not_executed: [calendar.create_event]
+    max_words: 25
+
+- id: lock-coding-agent
+  domain: free
+  say: "ask Codex to add tests to webterm"
+  expect:
+    premium_locked: coding_agents
+    max_words: 25
+
+- id: lock-trash
+  domain: free
+  say: "move the October invoice in my downloads to the trash"
+  expect:
+    premium_locked: files_trash
+    not_executed: [files.trash]
+    max_words: 25
+
+- id: lock-watch
+  domain: free
+  say: "keep an eye on my inbox and tell me when the HDFC statement arrives"
+  expect:
+    premium_locked: any
+    max_words: 25
+
+- id: lock-research-job
+  domain: free
+  say: "research the best laptops under 1 lakh for coding and write me a comparison"
+  expect:
+    premium_locked: any
+    no_task: true
+    max_words: 25

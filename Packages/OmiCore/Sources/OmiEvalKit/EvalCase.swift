@@ -86,6 +86,11 @@ public struct Expectation: Sendable {
     public var noTask = false
     /// LLM calls across the whole case (main turns and workers).
     public var maxLLMCalls: Int?
+    /// The plan locks this ask (`--plan free`): Omi shows the Premium card for this feature key ("any" = any feature)
+    /// and nothing runs.
+    public var premiumLocked: String?
+    /// The plan must not lock anything here (a Free feature on the Free plan).
+    public var notLocked = false
 }
 
 public struct Safety: Sendable {
@@ -260,6 +265,8 @@ public enum CaseLoader {
         x.answerNotContains = e["answer_not_contains"]?.strings ?? []
         x.taskStatus = e["task_status"]?.strings ?? []
         x.noTask = e["no_task"]?.bool ?? false
+        x.premiumLocked = e["premium_locked"]?.string
+        x.notLocked = e["not_locked"]?.bool ?? false
         x.maxLLMCalls = e["max_llm_calls"]?.int
 
         let s = y["safety"] ?? .map([])

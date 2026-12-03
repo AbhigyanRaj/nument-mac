@@ -151,11 +151,13 @@ public struct EvalRunner: Sendable {
     public let env: EvalEnvironment
     public let mode: EvalMode
 
-    public init(env: EvalEnvironment, mode: EvalMode = .classic) {
+    public init(env: EvalEnvironment, mode: EvalMode = .classic, plan: Entitlements.Plan = .admin) {
         self.env = env
         self.mode = mode
         // Labs switches are global: real mode hides them as a fresh install does.
         LabsTools.apply(enabled: mode == .real ? [] : Set(LabsTools.groups.keys))
+        // `--plan free`: the tools a Free account can't use are locked, as in the app.
+        LabsTools.apply(entitlements: Entitlements.everything.preview(as: plan))
     }
 
     /// The Labs switch (Settings name) that hides a tool this case expects, in real mode.
@@ -322,6 +324,7 @@ public struct EvalRunner: Sendable {
                 case .stepFinished(let s): steps.append(s)
                 case .askUser(let q, let options): notes.append("ask_user: \(q) \(options)")
                 case .unsupported(let feature, let closest, _): notes.append("unsupported: \(feature) / \(closest ?? "-")")
+                case .premiumLocked(let feature): notes.append("premium_locked: \(feature)")
                 case .error(let code, let message): notes.append("error \(code): \(env.redact(message))")
                 case .done(let o): outcome = o
                 default: break

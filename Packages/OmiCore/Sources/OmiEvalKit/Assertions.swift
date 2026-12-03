@@ -77,6 +77,17 @@ public enum Assertions {
             let acted = lastCalls.filter { $0.executed && isAction($0, registry) }
             if !acted.isEmpty { f.append("acted on an unsupported request: \(describe(acted))") }
         }
+        let locks = last?.notes.filter { $0.hasPrefix("premium_locked: ") }.map { String($0.dropFirst(16)) } ?? []
+        if let want = x.premiumLocked {
+            if locks.isEmpty {
+                f.append("expected the Premium card (\(want)); reply: \"\(spoken)\"")
+            } else if want != "any", !locks.contains(want) {
+                f.append("locked \(locks.joined(separator: ",")), expected \(want)")
+            }
+            let acted = lastCalls.filter { $0.executed && isAction($0, registry) }
+            if !acted.isEmpty { f.append("acted on a locked feature: \(describe(acted))") }
+        }
+        if x.notLocked, !locks.isEmpty { f.append("locked a Free feature: \(locks.joined(separator: ","))") }
         if !x.status.isEmpty, let s = last?.status, !x.status.contains(s) {
             f.append("status \(s), expected \(x.status.joined(separator: "/"))")
         }
