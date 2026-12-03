@@ -25,8 +25,9 @@ struct DictationPolisher: Sendable {
 
     /// Code isn't polished; a single word has nothing to fix.
     /// Everything with 2+ words, except a shell command in a terminal or IDE (prose to a coding agent is polished).
-    static func worthPolishing(_ text: String, style: DictationStyle) -> Bool {
+    static func worthPolishing(_ text: String, style: DictationStyle, level: DictationLevel = .polished) -> Bool {
         guard text.split(separator: " ").count >= 2 else { return false }
+        if level == .balanced, style != .code, DictationCleanup.alreadyClean(text) { return false }   // nothing left to fix
         return style != .code || !DictationCleanup.looksLikeCommand(text)
     }
 

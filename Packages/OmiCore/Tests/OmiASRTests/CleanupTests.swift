@@ -46,4 +46,19 @@ import Testing
     func romanizes(_ input: String, _ expectedPrefix: String) {
         #expect(Hinglish.romanize(input).hasPrefix(expectedPrefix), "\(Hinglish.romanize(input))")
     }
+
+    @Test func alreadyCleanSkipsOnlyFinishedText() {
+        #expect(DictationCleanup.alreadyClean("Can you send me the deck before the call?"))
+        #expect(DictationCleanup.alreadyClean("Sounds good, see you there."))
+        #expect(DictationCleanup.alreadyClean("Thanks a lot!"))
+        #expect(!DictationCleanup.alreadyClean("can you send me the deck"))                  // not capitalised
+        #expect(!DictationCleanup.alreadyClean("Send it on Monday no wait Tuesday."))         // self-correction
+        #expect(!DictationCleanup.alreadyClean("The budget is twenty five lakh."))            // spoken numbers
+        #expect(!DictationCleanup.alreadyClean("Mail it to ravi at the rate gmail dot com."))
+        #expect(!DictationCleanup.alreadyClean("I think i should go."))                        // lone lowercase i
+        #expect(!DictationCleanup.alreadyClean("Done. see you soon."))
+        #expect(!DictationCleanup.alreadyClean("Kal milte hain bhai, theek hai na yaar sab"))  // no final punctuation
+        #expect(!DictationCleanup.alreadyClean("कल मिलते हैं।"))
+        #expect(!DictationCleanup.alreadyClean(String(repeating: "Word ", count: 30) + "end."))
+    }
 }

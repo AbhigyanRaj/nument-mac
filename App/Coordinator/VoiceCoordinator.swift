@@ -1847,7 +1847,7 @@ final class VoiceCoordinator {
             if let q, q.language == .english || prefs.script != .roman {
                 // Qwen's words; Devanagari kept when the owner wants it.
                 text = fix(DictationCleanup.clean(q.text, codeMode: codeMode))
-                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
+                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style, level: level) {
                     let t0 = Date()
                     if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary,
                                                        level: level, tone: settings.tone) { text = out; polished = true }
@@ -1865,7 +1865,7 @@ final class VoiceCoordinator {
             } else {
                 // Apple's live text is already Roman Hinglish.
                 text = fix(DictationCleanup.clean(apple, codeMode: codeMode))
-                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style) {
+                if prefs.enabled, let polisher = self.polisher, DictationPolisher.worthPolishing(text, style: style, level: level) {
                     let t0 = Date()
                     if let out = await polisher.polish(text, style: style, appName: appName, script: prefs.script, vocabulary: vocabulary,
                                                        level: level, tone: settings.tone) { text = out; polished = true }
