@@ -87,6 +87,8 @@ public enum AgentEvent: Sendable, Equatable {
     case askUser(question: String, options: [String])
     /// `report_unsupported` → UnsupportedView.
     case unsupported(feature: String, closest: String?, message: String)
+    /// The owner asked for something their plan doesn't include (feature key from the catalog): show the plan card.
+    case premiumLocked(feature: String)
     /// One gentle open-loop line, at most once per session (Step 14.9).
     case nudge(String)
     /// The task passed 5 s: say "On it." once.

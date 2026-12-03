@@ -16,6 +16,8 @@ final class TurnRun: @unchecked Sendable {
     var taskID: String?
     /// Packs of the tools this turn ran (kept in view for the next turn).
     var usedPacks: Set<ToolPack> = []
+    /// Packs this turn's tool list offered (kept in view too, so the list, and the prompt cache, stay steady).
+    var offeredPacks: Set<ToolPack> = []
     /// A "can't do that" for something a listed tool does went back once.
     var unsupportedDeferred = false
     var spoken = ""
@@ -97,6 +99,8 @@ public actor AgentRuntime {
     private var bareAcknowledgement = false
     /// This turn is a short question (no background task for it).
     private var quickQuestion = false
+    /// Omi learns (workflow memory, feedback) is part of Premium.
+    private var learningOn: Bool { config.learning && LabsTools.lockedFeature("learning") == nil }
     private var longJob = false
     private var nudged = false
     /// The last finished task, for feedback from the next turn.
@@ -104,9 +108,15 @@ public actor AgentRuntime {
     private var explicitRemember = false
     private var doNotRemember = false
     private var loadedPacks: Set<ToolPack> = []
-    /// Packs the last three turns used: a follow-up ("no, the lofi one" after "louder") keeps those tools in view.
-    private var recentPacks: [Set<ToolPack>] = []
-    private var lastTurnPacks: Set<ToolPack> { recentPacks.reduce(into: []) { $0.formUnion($1) } }
+    /// Packs offered or used in the last 30 minutes. A follow-up ("no, the lofi one" after "louder") keeps those
+    /// tools in view, and the tool list stays the same turn after turn: tools come first in the provider's prompt
+    /// cache, so a changed list re-bills the whole prompt (measured: 45% of agent calls missed).
+    private var stickyPacks: [ToolPack: Date] = [:]
+    static let stickyWindow: TimeInterval = 30 * 60
+    private var lastTurnPacks: Set<ToolPack> {
+        let cutoff = clock.now.addingTimeInterval(-Self.stickyWindow)
+        return Set(stickyPacks.filter { $0.value > cutoff }.keys)
+    }
     /// This turn's registry: the static catalog plus the connector packs in play (nil outside a turn).
     private var turnTools: ToolRegistry?
     /// Connector packs available this turn (loadable by `tools.load`).
@@ -218,7 +228,8 @@ public actor AgentRuntime {
         // No task id: the task row only exists once the turn is committed (llm_call.task_id is a foreign key).
         let request = LLMRequest(
             job: context.job, messages: context.messages, tools: tools(for: context), cachePrefixEnd: context.cachePrefixEnd,
-            maxOutputTokens: config.maxOutputTokens, maskedExcerpt: audit.line + "\n" + audit.maskedExcerpt)
+            maxOutputTokens: config.maxOutputTokens, promptCacheKey: Self.cacheKey(context.job),
+            maskedExcerpt: audit.line + "\n" + audit.maskedExcerpt)
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: LLMEvent.self, bufferingPolicy: .unbounded)
         let llm = deps.llm
         let producer = Task.detached {
@@ -333,6 +344,13 @@ public actor AgentRuntime {
             }
         }
         guard config.extractMemoryOnSessionEnd, !skip, spoke else { return 0 }
+        guard MemoryExtractor.worthExtracting(turns, explicitRemember: remember) else {
+            if let id, let sessions = deps.stores?.sessions {
+                await persist("memory_mark_extracted_failed") { try await sessions.markEpisodeExtracted(id) }
+            }
+            Log.event(.memory, "memory_extract_skipped", ["turns": .count(turns.count)])
+            return 0
+        }
         guard let written = await extractSession(
             id: id, turns: turns, masker: masker, startedAt: started, endedAt: clock.now, explicitRemember: remember)
         else {
@@ -379,6 +397,10 @@ public actor AgentRuntime {
                 continue
             }
             let remember = turns.contains { $0.role == .user && Self.saysRemember($0.text) }
+            guard MemoryExtractor.worthExtracting(turns, explicitRemember: remember) else {
+                try? await stores.sessions.markEpisodeExtracted(session.id)
+                continue
+            }
             let first = config.ownerName.split(separator: " ").first.map(String.init)
             let masker = Masker(
                 entities: await deps.knownEntities(), session: MaskSession(),
@@ -538,7 +560,9 @@ public actor AgentRuntime {
 
     private func finishTurn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome) async {
         let now = clock.now
-        recentPacks = Array((recentPacks + [run.usedPacks]).suffix(3))
+        let cutoff = now.addingTimeInterval(-Self.stickyWindow)
+        stickyPacks = stickyPacks.filter { $0.value > cutoff }
+        for pack in run.offeredPacks.union(run.usedPacks).subtracting([.core]) { stickyPacks[pack] = now }
         let reply = [run.spoken, run.display].filter { !$0.isEmpty }.joined(separator: "\n")
         await working.append(MemoryTurn(.user, text, at: run.started))
         log.append(MemoryTurn(.user, text, at: run.started))
@@ -593,7 +617,7 @@ public actor AgentRuntime {
 
     /// The owner's words right after a task, read as feedback on it ("no, the other one", "thanks", undo).
     private func noteFeedback(_ text: String, rule: String?) async {
-        guard config.learning, let last = lastTask, clock.now.timeIntervalSince(last.at) < 180,
+        guard learningOn, let last = lastTask, clock.now.timeIntervalSince(last.at) < 180,
               let repo = deps.stores?.learning else { return }
         guard let signal: FeedbackSignal = rule == "agent.undo" ? .undo : FeedbackClassifier.classify(text) else { return }
         lastTask = nil   // one signal per task
@@ -607,7 +631,7 @@ public actor AgentRuntime {
     /// After a turn: a multi-step run that worked becomes (or reinforces) a workflow; a declined confirmation is
     /// recorded as feedback. The task is kept as `lastTask` for the next turn's feedback.
     private func learn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome, taskID: String) async {
-        guard config.learning, let repo = deps.stores?.learning else { return }
+        guard learningOn, let repo = deps.stores?.learning else { return }
         if run.declined { await persist("feedback_failed") { try await repo.addFeedback(taskID: taskID, signal: .declined) } }
         var workflowID: String?
         if outcome.status == .answered, outcome.usedLLM, !run.declined,
@@ -783,7 +807,7 @@ public actor AgentRuntime {
         }
         let notebook = await coreNotebookText()
         var workflows = ""
-        if !slim, config.learning, let repo = deps.stores?.learning {
+        if !slim, learningOn, let repo = deps.stores?.learning {
             let found = await Race.run(timeout: .milliseconds(80), clock: clock) { await WorkflowMemory(repo).recall(text) }
             workflows = WorkflowMemory.render(found ?? [])
         }
@@ -818,6 +842,9 @@ public actor AgentRuntime {
         guard !index.isEmpty else { return base }
         return base + "\n\nMORE TOOLS (call any of these by name directly, no tools.load needed; ? = optional):\n" + index
     }
+
+    /// One cache key per route, not per tool list, so requests keep landing where this route's prompts are cached.
+    static func cacheKey(_ job: Job) -> String { "omi-\(job.rawValue)-v1" }
 
     private func tools(for context: TurnContext) -> [ToolSpec] {
         var specs = context.slim ? self.tools.chatSpecs() : self.tools.specs(for: context.packs)
@@ -861,9 +888,10 @@ public actor AgentRuntime {
             try Task.checkCancellation()
             if let stop = checkTime(run) { return stop }
             context.packs = packs
+            if !context.slim { run.offeredPacks.formUnion(packs) }
             let request = LLMRequest(
                 job: context.job, messages: messages, tools: tools(for: context), cachePrefixEnd: context.cachePrefixEnd,
-                maxOutputTokens: config.maxOutputTokens, taskID: run.taskID,
+                maxOutputTokens: config.maxOutputTokens, taskID: run.taskID, promptCacheKey: Self.cacheKey(context.job),
                 maskedExcerpt: run.audit.line + "\n" + run.audit.maskedExcerpt, costApproved: config.costPreapproved)
             let completion: LLMCompletion
             do {
@@ -965,6 +993,24 @@ public actor AgentRuntime {
         ]
         for m in map where !words.isDisjoint(with: m.words) {
             if let off = LabsTools.offSwitch(for: m.tool) { return "You can turn on \u{201C}\(off)\u{201D} in Settings, Labs." }
+        }
+        return nil
+    }
+
+    /// The first call the owner's plan doesn't cover: a Premium tool, a terminal command that changes things, or a
+    /// "can't" for something Premium does ("message Riya" on Free → WhatsApp).
+    nonisolated static func premiumLock(in calls: [LLMCompletion.ToolCall], text: String) -> LabsTools.PremiumLock? {
+        for call in calls {
+            if let lock = LabsTools.premiumLock(for: call.name) { return lock }
+            if call.name == "shell.run", let lock = LabsTools.lockedFeature("terminal_changes"),
+               let command = (try? JSONValue.parse(call.argumentsJSON))?["command"]?.stringValue,
+               CommandRisk.classify(command) >= .write {
+                return lock
+            }
+            if call.name == ControlTool.reportUnsupported, let tool = toolForUnsupported(text),
+               let lock = LabsTools.premiumLock(for: tool) {
+                return lock
+            }
         }
         return nil
     }
@@ -1244,6 +1290,13 @@ public actor AgentRuntime {
             run.say(question)
             run.emit(.askUser(question: question, options: options))
             return .stop(run.outcome(.needsInput, usedLLM: true))
+        }
+        // A Premium tool on the Free plan: one calm line, the plan card on screen, and no second model round.
+        if let lock = Self.premiumLock(in: calls, text: run.input.text) {
+            run.say(AgentCopy.premiumLocked(run.language))
+            run.emit(.premiumLocked(feature: lock.feature))
+            Log.event(.agent, "premium_locked", ["feature": .identifier(lock.feature)])
+            return .stop(run.outcome(.unsupported, usedLLM: true))
         }
         // "I can't send email" / "I can't set a reminder" while gmail.send / reminders.add is right there: once per turn,
         // send it back with the tool to use.

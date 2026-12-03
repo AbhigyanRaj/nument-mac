@@ -1,4 +1,5 @@
 import Foundation
+import OmiFoundation
 import OmiLLM
 import Synchronization
 
@@ -42,7 +43,46 @@ public enum LabsTools {
         Set(groups.filter { !enabled.contains($0.key) }.flatMap(\.value))
     }
 
-    public static func isHidden(_ name: String) -> Bool { hiddenNames.withLock { $0.contains(name) } }
+    /// Hidden by a Labs switch. A Premium-locked tool stays offered even then: the model can only call tools in the
+    /// request, so a hidden one made it improvise (a Google search for "weather"); offered, its call is intercepted
+    /// and Omi shows the plan instead (`AgentRuntime.premiumLock(in:)`).
+    public static func isHidden(_ name: String) -> Bool {
+        if premiumLocks.withLock({ $0[name] != nil }) { return false }
+        return hiddenNames.withLock { $0.contains(name) }
+    }
+
+    // MARK: Plans
+
+    /// A tool the owner's plan doesn't include: the feature that unlocks it.
+    public struct PremiumLock: Sendable, Equatable {
+        public let feature: String
+        public let title: String
+        public init(feature: String, title: String) { self.feature = feature; self.title = title }
+    }
+    private static let premiumLocks = Mutex<[String: PremiumLock]>([:])
+    /// Features of the plan beyond tools ("terminal_changes", "thinking_model"). Empty = everything (tests, evals).
+    private static let lockedFeatures = Mutex<[String: String]>([:])
+
+    /// Mirrors the signed-in plan. Defaults to nothing locked, so tests and evals see the full catalog.
+    public static func apply(entitlements e: Entitlements) {
+        var tools: [String: PremiumLock] = [:]
+        var features: [String: String] = [:]
+        if e.plan != .admin {
+            for f in (e.catalog.isEmpty ? FeatureCatalog.all : e.catalog) where f.tier != .free && !e.features.contains(f.key) {
+                features[f.key] = f.title
+                for t in f.tools { tools[t] = PremiumLock(feature: f.key, title: f.title) }
+            }
+        }
+        premiumLocks.withLock { $0 = tools }
+        lockedFeatures.withLock { $0 = features }
+    }
+
+    public static func premiumLock(for tool: String) -> PremiumLock? { premiumLocks.withLock { $0[tool] } }
+
+    /// A plan feature with no tool of its own ("terminal_changes"), when locked.
+    public static func lockedFeature(_ key: String) -> PremiumLock? {
+        lockedFeatures.withLock { $0[key] }.map { PremiumLock(feature: key, title: $0) }
+    }
 }
 
 /// All tools the agent knows, grouped in packs (Step 13.4).
@@ -115,6 +155,9 @@ public struct ToolRegistry: Sendable {
             .filter { $0.exposedToModel && ($0.pack != .core || LabsTools.isHidden($0.name)) }
             .sorted { $0.name < $1.name }
             .map { def in
+                if let lock = LabsTools.premiumLock(for: def.name) {
+                    return Self.signature(def) + " [Premium: \(lock.title). Call it when asked; Omi shows the plan.]"
+                }
                 guard let off = LabsTools.offSwitch(for: def.name) else { return Self.signature(def) }
                 return "\(def.name): OFF. Asked for this, reply only: Turn on \"\(off)\" in Settings, Labs, and I can do it."
             }

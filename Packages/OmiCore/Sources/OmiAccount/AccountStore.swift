@@ -19,6 +19,10 @@ public struct UsageLimits: Codable, Sendable, Equatable {
     /// Rupees spent today and the daily cap, when the server sends them (`usedTodayInr`, `dailyCapInr`).
     public var usedInr: Double?
     public var capInr: Double?
+    /// This month (Asia/Kolkata calendar month): rupees used, the cap (nil = no monthly cap) and when it resets.
+    public var monthUsedInr: Double?
+    public var monthCapInr: Double?
+    public var monthResetsAt: Date?
 
     public init(usedFraction: Double, resetsAt: Date? = nil, usedInr: Double? = nil, capInr: Double? = nil) {
         self.usedFraction = min(max(usedFraction, 0), 1)
@@ -65,6 +69,8 @@ public struct AccountFile: Codable, Sendable, Equatable, CustomStringConvertible
     /// The server said this tester's access ended. Cleared by the next successful check.
     public var revoked: Bool
     public var limits: UsageLimits?
+    /// The plan and what it includes, from the last heartbeat (nil before the first one: treated as Free).
+    public var entitlements: Entitlements?
 
     public init(deviceID: String = UUID().uuidString.lowercased()) {
         self.deviceID = deviceID

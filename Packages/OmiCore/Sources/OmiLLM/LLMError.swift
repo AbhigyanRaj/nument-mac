@@ -65,7 +65,7 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
     public var isRetryable: Bool {
         switch self {
         case .http(let status, _, _):
-            if proxyCode == "global_budget" || proxyCode == "daily_limit" { return false }
+            if ["global_budget", "daily_limit", "monthly_limit", "premium_required"].contains(proxyCode ?? "") { return false }
             return [408, 409, 429, 500, 502, 503, 504].contains(status) || status >= 520
         case .streamError: return streamCodeLooksTransient
         case .transport, .timeout, .truncated: return true
@@ -122,7 +122,11 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
         let code: OmiError.Code
         switch self {
         case .http(let status, _, _):
-            if status == 402 || proxyCode == "daily_limit" {
+            if proxyCode == "premium_required" {
+                code = .premiumRequired         // Nument: the plan doesn't include this
+            } else if proxyCode == "monthly_limit" {
+                code = .monthlyLimitReached
+            } else if status == 402 || proxyCode == "daily_limit" {
                 code = .dailyLimitReached       // Nument: today's allowance is used up
             } else if proxyCode == "global_budget" {
                 code = .numentAtCapacity
@@ -182,7 +186,7 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
     static func extractCode(_ body: Data) -> String? {
         guard !body.isEmpty, let value = try? JSONValue.parse(body) else { return nil }
         let raw = value["error"]?["code"]?.stringValue ?? value["code"]?.stringValue ?? value["error"]?.stringValue
-        guard let raw, ["daily_limit", "global_budget", "revoked", "invalid_token", "not_invited"].contains(raw) else { return nil }
+        guard let raw, ["daily_limit", "monthly_limit", "premium_required", "global_budget", "revoked", "invalid_token", "not_invited"].contains(raw) else { return nil }
         return raw
     }
 

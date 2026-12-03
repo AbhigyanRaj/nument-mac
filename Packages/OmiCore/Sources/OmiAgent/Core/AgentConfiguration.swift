@@ -176,6 +176,12 @@ public enum ReplyStyle {
 
 /// Short user-facing lines (Appendix K: plain, no apologies, say what's next). Hindi and Hinglish turns get Hindi in Devanagari.
 enum AgentCopy {
+    /// Spoken when a Premium feature is asked for on the Free plan; the panel shows the plan card.
+    static func premiumLocked(_ l: TurnLanguage) -> String {
+        pick(l, "That's part of Nument Premium. I've put the details on your screen.",
+             "यह Nument Premium का हिस्सा है। डिटेल्स मैंने स्क्रीन पर दिखा दी हैं।")
+    }
+
     static func pick(_ lang: TurnLanguage, _ en: String, _ hi: String) -> String { lang == .english ? en : hi }
 
     static func onIt(_ l: TurnLanguage) -> String { pick(l, "On it.", "अभी करता हूँ।") }

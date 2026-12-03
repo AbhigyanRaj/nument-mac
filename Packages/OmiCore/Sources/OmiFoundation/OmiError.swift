@@ -113,6 +113,10 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
         case numentAtCapacity = "NUM-002"
         /// The tester's access was revoked or the device token is no longer valid (401/403).
         case accessEnded = "NUM-003"
+        /// The owner's plan doesn't include this (proxy 402 premium_required).
+        case premiumRequired = "NUM-004"
+        /// This month's allowance is used up (proxy 402 monthly_limit).
+        case monthlyLimitReached = "NUM-005"
         case internalError = "INT-001"
 
         /// Whether trying the same thing again later can succeed.
@@ -161,6 +165,9 @@ public struct OmiError: Error, Sendable, Equatable, CustomStringConvertible {
             case .providerMisconfigured: return "Nument's AI service had a problem with that. Try again in a minute."
             case .dailyLimitReached: return "You've used today's Nument allowance. It resets at 12:00 AM."
             case .numentAtCapacity: return "Nument is at capacity today. Try again later."
+            case .premiumRequired: return "That's part of Nument Premium. The details are in Settings, Plan."
+            case .monthlyLimitReached:
+                return "You've used this month's Nument allowance. Dictation still works, and Premium has a bigger allowance."
             case .accessEnded: return "Your access to Nument has ended. Contact the Nument team."
             case .llmRateLimited: return "The AI service is busy. Try again in a minute."
             case .llmTimeout: return "That took too long. Try again?"

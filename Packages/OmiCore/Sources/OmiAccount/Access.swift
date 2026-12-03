@@ -62,6 +62,8 @@ public final class AccessController {
     public var onChange: (_ new: AccessState, _ old: AccessState) -> Void = { _, _ in }
     /// Fresh usage numbers arrived (Settings → General).
     public var onLimits: (UsageLimits?) -> Void = { _ in }
+    /// The plan changed (or arrived): re-apply tool locks and settings.
+    public var onEntitlements: (Entitlements) -> Void = { _ in }
 
     public let store: AccountStore
     private let api: NumentAPI
@@ -81,6 +83,45 @@ public final class AccessController {
 
     public var account: AccountFile { store.load() }
     public var limits: UsageLimits? { store.load().limits }
+    /// The signed-in plan (Free until the server says otherwise).
+    public var entitlements: Entitlements { store.load().entitlements ?? .free }
+
+    /// Ask for Premium for `feature`; the admin gets an email. Then check every 30 s for 10 minutes so an approval
+    /// shows up quickly.
+    public func requestPremium(feature: String) async -> Entitlements? {
+        guard let token = store.accessToken else { return nil }
+        let updated = try? await api.requestPremium(token: token, feature: feature)
+        if let updated { apply(updated) }
+        watchForApproval()
+        return updated
+    }
+
+    /// "I want this" on a coming-soon feature.
+    public func want(feature: String) async -> Entitlements? {
+        guard let token = store.accessToken else { return nil }
+        let updated = try? await api.want(token: token, feature: feature)
+        if let updated { apply(updated) }
+        return updated
+    }
+
+    private var approvalWatch: Task<Void, Never>?
+    private func watchForApproval() {
+        approvalWatch?.cancel()
+        approvalWatch = Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self, !Task.isCancelled else { return }
+                await self.check()
+                if self.entitlements.isPaidPlan { return }
+            }
+        }
+    }
+
+    private func apply(_ e: Entitlements) {
+        let changed = store.load().entitlements != e
+        store.update { $0.entitlements = e }
+        if changed { onEntitlements(e) }
+    }
 
     /// One check against the server (concurrent calls share it).
     @discardableResult
@@ -112,6 +153,7 @@ public final class AccessController {
                 if let u = reply.user, u.email != nil || u.id != nil { $0.user = u }
             }
             onLimits(store.load().limits)
+            if let e = reply.entitlements { apply(e) }
             outcome = .ok
         } catch let e as NumentAPIError where e.endsAccess {
             store.update { $0.revoked = true }
@@ -155,6 +197,7 @@ public final class AccessController {
             $0.accessToken = nil
             $0.user = nil
             $0.limits = nil
+            $0.entitlements = nil
             $0.revoked = false
         }
         set(.signedOut)

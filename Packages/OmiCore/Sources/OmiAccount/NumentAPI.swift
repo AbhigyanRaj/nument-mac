@@ -49,7 +49,10 @@ public enum NumentAPIError: Error, Equatable, Sendable {
 public struct HeartbeatReply: Sendable, Equatable {
     public var user: NumentUser?
     public var limits: UsageLimits?
-    public init(user: NumentUser? = nil, limits: UsageLimits? = nil) { self.user = user; self.limits = limits }
+    public var entitlements: Entitlements?
+    public init(user: NumentUser? = nil, limits: UsageLimits? = nil, entitlements: Entitlements? = nil) {
+        self.user = user; self.limits = limits; self.entitlements = entitlements
+    }
 }
 
 /// The Nument backend: sign-in code exchange, heartbeat, analytics. Never logs tokens or bodies.
@@ -149,6 +152,30 @@ public struct NumentAPI: Sendable {
         return SearchResult(source: obj["source"] as? String ?? "", answer: obj["answer"] as? String, results: Array(rows))
     }
 
+    // MARK: Plans
+
+    /// `POST /v1/premium/request {feature}` → the updated plan (an existing pending request is returned, not duplicated).
+    public func requestPremium(token: String, feature: String) async throws -> Entitlements? {
+        try await postAccess("/v1/premium/request", token: token, body: ["feature": feature])
+    }
+
+    /// `POST /v1/interest {feature}`: "I want this" on a coming-soon feature.
+    public func want(token: String, feature: String) async throws -> Entitlements? {
+        try await postAccess("/v1/interest", token: token, body: ["feature": feature])
+    }
+
+    private func postAccess(_ path: String, token: String, body: [String: Any]) async throws -> Entitlements? {
+        var req = URLRequest(url: config.endpoint(path))
+        req.httpMethod = "POST"
+        authorize(&req, token)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(req)
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let access = (obj["access"] as? [String: Any]) ?? obj
+        return (try? JSONSerialization.data(withJSONObject: access)).flatMap(Entitlements.decode)
+    }
+
     // MARK: Analytics
 
     /// `POST /v1/events {device, appVersion, os, events: [...]}` (at most 200 events).
@@ -216,14 +243,23 @@ public struct NumentAPI: Sendable {
         else if let used = num("used") ?? num("usedToday"), let limit = num("limit") ?? num("dailyLimit") ?? num("allowance"), limit > 0 {
             fraction = used / limit
         }
-        var resets: Date?
-        if let s = (l["resetsAt"] ?? l["resetAt"] ?? l["resets_at"]) as? String {
+        func date(_ any: Any?) -> Date? {
+            guard let s = any as? String else { return nil }
             let f = ISO8601DateFormatter()
             f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            resets = f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+            return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
         }
-        return HeartbeatReply(user: user, limits: fraction.map {
+        let resets = date(l["resetsAt"] ?? l["resetAt"] ?? l["resets_at"])
+        // Admin: no daily cap (null) but spending still shows.
+        if fraction == nil, usedInr != nil, l["dailyCapInr"] is NSNull { fraction = 0 }
+        var limits = fraction.map {
             UsageLimits(usedFraction: $0, resetsAt: resets, usedInr: usedInr, capInr: capInr.flatMap { $0 > 0 ? $0 : nil })
-        })
+        }
+        limits?.monthUsedInr = num("usedMonthInr")
+        limits?.monthCapInr = num("monthlyCapInr").flatMap { $0 > 0 ? $0 : nil }
+        limits?.monthResetsAt = date(l["monthResetsAt"])
+        let access = (obj["access"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+            .flatMap(Entitlements.decode)
+        return HeartbeatReply(user: user, limits: limits, entitlements: access)
     }
 }

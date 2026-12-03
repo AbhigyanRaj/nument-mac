@@ -353,6 +353,18 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public static let defaults = SettingsSnapshot()
 
     /// The assistant's name, trimmed; "Omi" when empty.
+    /// Premium-only settings off for a plan without them (wake word, morning brief and nudges, chosen voices, talking
+    /// over Omi on speakers, Polished dictation).
+    public func gated(allowing features: Set<String>) -> SettingsSnapshot {
+        var s = self
+        if !features.contains("wake_word") { s.wakeHeyEnabled = false; s.wakePlainEnabled = false }
+        if !features.contains("proactive") { s.proactiveBriefEnabled = false; s.proactiveNudges = false; s.labsProactive = false }
+        if !features.contains("extra_voices") { s.ttsVoiceEnglish = ""; s.ttsVoiceHinglish = "" }
+        if !features.contains("speaker_bargein") { s.labsSpeakerBargeIn = false }
+        if !features.contains("polished_dictation"), s.dictationLevel == .polished { s.dictationLevel = .balanced }
+        return s
+    }
+
     /// The level dictation actually uses (the older on/off polish switch off means fast).
     public var effectiveDictationLevel: DictationLevel { dictationPolish ? dictationLevel : .fast }
 
@@ -573,8 +585,17 @@ public enum SettingsMigrations {
 @MainActor
 @Observable
 public final class SettingsStore {
-    /// Current values. Mutate through `update(_:)`.
-    public private(set) var snapshot: SettingsSnapshot
+    /// The stored values, before plan gating. Mutate through `update(_:)`.
+    public private(set) var raw: SettingsSnapshot
+    /// Features of the signed-in plan (nil = everything: admin, dev builds, tests).
+    public private(set) var planFeatures: Set<String>?
+    /// Current values as the app should use them: Premium-only settings read as off on Free, without touching what
+    /// the owner chose (it comes back when Premium does).
+    public var snapshot: SettingsSnapshot { planFeatures.map { raw.gated(allowing: $0) } ?? raw }
+
+    public func applyPlan(_ features: Set<String>?) {
+        if planFeatures != features { planFeatures = features }
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -588,7 +609,7 @@ public final class SettingsStore {
         let store = defaults ?? OmiIdentifiers.defaults
         self.defaults = store
         Self.migrate(store, to: schemaVersion, renames: renames)
-        snapshot = Self.read(store)
+        raw = Self.read(store)
     }
 
     public var featureFlags: FeatureFlags { snapshot.featureFlags }
@@ -597,20 +618,20 @@ public final class SettingsStore {
 
     /// Applies a change and persists only the keys that changed.
     public func update(_ change: (inout SettingsSnapshot) -> Void) {
-        var next = snapshot
+        var next = raw
         change(&next)
-        guard next != snapshot else { return }
-        let old = snapshot.values
+        guard next != raw else { return }
+        let old = raw.values
         for (key, value) in next.values where old[key] != value {
             defaults.set(value.defaultsValue, forKey: key)
         }
-        snapshot = next
+        raw = next
     }
 
     /// Re-reads defaults (e.g. after `defaults write` from Terminal).
     public func reload() {
         let fresh = Self.read(defaults)
-        if fresh != snapshot { snapshot = fresh }
+        if fresh != raw { raw = fresh }
     }
 
     /// Removes every stored value so defaults apply again.
@@ -620,7 +641,7 @@ public final class SettingsStore {
     }
 
     public func exportJSON() throws -> Data {
-        try SettingsExport(snapshot: snapshot).jsonData()
+        try SettingsExport(snapshot: raw).jsonData()
     }
 
     /// Imports an export. Unknown keys, secret-looking keys and wrongly typed values are skipped.

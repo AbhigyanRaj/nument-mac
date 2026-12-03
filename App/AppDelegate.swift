@@ -171,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let voice = VoiceCoordinator(panel: panel, capsule: capsule)
                 voice.featuresAllowed = { [weak self] in self?.featuresAllowed ?? true }
                 voice.onBlocked = { [weak self] in self?.showAccessNoticeIfNeeded(force: true) }
+                voice.onPremiumLocked = { [weak self] feature in self?.showPremiumLocked(feature) }
                 voice.onAgentError = { [weak self] code in
                     if code == OmiError.Code.accessEnded.rawValue || code == OmiError.Code.llmAuthFailed.rawValue { self?.account.checkSoon() }
                 }
@@ -444,6 +445,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         account.access.onChange = { [weak self] new, old in self?.accessChanged(new, from: old) }
         account.access.onLimits = { [weak self] _ in self?.refreshAccountRows() }
+        account.access.onEntitlements = { [weak self] _ in self?.applyPlan() }
+        applyPlan()
         NotificationCenter.default.addObserver(forName: .numentSpent, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.account.access.refreshUsageSoon() }
         }
@@ -456,6 +459,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if account.isSignedIn { account.startChecks() }
+    }
+
+    /// The plan the app runs on: dev builds get everything; admin can preview another plan (Settings, Plan).
+    var effectivePlan: Entitlements {
+        let real = Brain.devDirect ? Entitlements.everything : account.access.entitlements
+        guard real.isAdmin, let raw = OmiIdentifiers.defaults.string(forKey: "plan.previewAs"),
+              let p = Entitlements.Plan(rawValue: raw) else { return real }
+        return real.preview(as: p)
+    }
+
+    /// Omi hit a Premium feature: the panel's locked card (full once per feature per day, then a compact chip).
+    func showPremiumLocked(_ feature: String) {
+        let key = "plan.lockShown.\(feature)"
+        let today = Calendar.current.startOfDay(for: Date())
+        let last = OmiIdentifiers.defaults.object(forKey: key) as? Date
+        let full = last.map { $0 < today } ?? true
+        if full { OmiIdentifiers.defaults.set(Date(), forKey: key) }
+        Log.event(.app, "premium_locked_card", ["feature": .identifier(feature), "full": .bool(full)])
+        // Panel card wiring lands with the OmiUI LockedFeatureCard.
+    }
+
+    /// The signed-in plan → tool locks (what Omi offers) and Premium-only settings (wake word, brief, voices).
+    func applyPlan() {
+        let e = effectivePlan
+        LabsTools.apply(entitlements: e)
+        settingsStore.applyPlan(e.plan == .admin ? nil : e.features)
+        Log.event(.app, "plan_applied", ["plan": .identifier(e.plan.rawValue)])
+        refreshAccountRows()
     }
 
     /// Access ended or Nument unreachable past the grace period: everything that listens or acts stops until a later
@@ -528,7 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let a = account.access.account
         m.accountEmail = a.isSignedIn ? (a.user?.email ?? "Signed in") : ""
         switch account.access.state {
-        case .active: m.accountStatus = "Nument tester"
+        case .active: m.accountStatus = effectivePlan.badge()
         case .offline: m.accountStatus = "Offline. Nument keeps working for up to 3 days."
         case .revoked: m.accountStatus = "Access ended"
         case .unreachable: m.accountStatus = "Can't reach Nument"

@@ -16,6 +16,16 @@ public struct Entitlements: Codable, Sendable, Equatable {
         /// Coming-soon animation id ("multi_cursor"), when it has one.
         public var teaser: String?
         public var id: String { key }
+        enum CodingKeys: String, CodingKey { case key, title, blurb, tier, tools, teaser }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            title = try c.decode(String.self, forKey: .title)
+            blurb = (try? c.decodeIfPresent(String.self, forKey: .blurb)) ?? ""
+            tier = try c.decode(Tier.self, forKey: .tier)
+            tools = (try? c.decodeIfPresent([String].self, forKey: .tools)) ?? []
+            teaser = try? c.decodeIfPresent(String.self, forKey: .teaser)
+        }
         public init(key: String, title: String, blurb: String, tier: Tier, tools: [String] = [], teaser: String? = nil) {
             self.key = key; self.title = title; self.blurb = blurb; self.tier = tier; self.tools = tools; self.teaser = teaser
         }
@@ -73,6 +83,42 @@ public struct Entitlements: Codable, Sendable, Equatable {
         self.request = request; self.interests = interests; self.premiumTries = premiumTries
     }
 
+    enum CodingKeys: String, CodingKey {
+        case plan, isAdmin, foundingNumber, premiumUntil, studentEligible, features, catalog, prices, request, interests, premiumTries
+    }
+
+    /// Tolerant: a missing or unknown field falls back to its Free default instead of dropping the whole block.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        plan = (try? c.decodeIfPresent(Plan.self, forKey: .plan)) ?? .free
+        isAdmin = (try? c.decodeIfPresent(Bool.self, forKey: .isAdmin)) ?? false
+        foundingNumber = try? c.decodeIfPresent(Int.self, forKey: .foundingNumber)
+        premiumUntil = try? c.decodeIfPresent(Date.self, forKey: .premiumUntil)
+        studentEligible = (try? c.decodeIfPresent(Bool.self, forKey: .studentEligible)) ?? false
+        features = (try? c.decodeIfPresent(Set<String>.self, forKey: .features))
+            ?? Set(FeatureCatalog.all.filter { $0.tier == .free }.map(\.key))
+        let rows = (try? c.decodeIfPresent([Feature?].self, forKey: .catalog)) ?? nil
+        let parsed = rows?.compactMap { $0 } ?? []
+        catalog = parsed.isEmpty ? FeatureCatalog.all : parsed
+        prices = (try? c.decodeIfPresent(Prices.self, forKey: .prices)) ?? Prices()
+        request = try? c.decodeIfPresent(Request.self, forKey: .request)
+        interests = (try? c.decodeIfPresent(Set<String>.self, forKey: .interests)) ?? []
+        premiumTries = (try? c.decodeIfPresent(Int.self, forKey: .premiumTries)) ?? 0
+    }
+
+    /// The server's `access` block (ISO 8601 dates, with or without fractional seconds).
+    public static func decode(_ data: Data) -> Entitlements? {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { dec in
+            let s = try dec.singleValueContainer().decode(String.self)
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = f.date(from: s) ?? ISO8601DateFormatter().date(from: s) { return date }
+            throw DecodingError.dataCorrupted(.init(codingPath: dec.codingPath, debugDescription: "bad date \(s)"))
+        }
+        return try? d.decode(Entitlements.self, from: data)
+    }
+
     /// Before the first heartbeat, or when the server sends nothing: Free with the built-in catalog.
     public static let free = Entitlements(features: Set(FeatureCatalog.all.filter { $0.tier == .free }.map(\.key)),
                                           catalog: FeatureCatalog.all)
@@ -82,6 +128,17 @@ public struct Entitlements: Codable, Sendable, Equatable {
                                                 catalog: FeatureCatalog.all)
 
     public func allows(_ feature: String) -> Bool { plan == .admin || features.contains(feature) }
+
+    /// Admin's "See the app as …": the same account with another plan's features.
+    public func preview(as p: Plan) -> Entitlements {
+        guard isAdmin, p != .admin else { return self }
+        var e = self
+        e.plan = p
+        let tiers: Set<Tier> = p == .free ? [.free] : [.free, .premium]
+        e.features = Set((catalog.isEmpty ? FeatureCatalog.all : catalog).filter { tiers.contains($0.tier) }.map(\.key))
+        e.premiumUntil = p == .free ? nil : Date().addingTimeInterval(5 * 86_400)
+        return e
+    }
 
     public var isPaidPlan: Bool { plan == .premium || plan == .student || plan == .admin }
 
@@ -106,8 +163,14 @@ public struct Entitlements: Codable, Sendable, Equatable {
         return s > 0 ? Int((s / 86_400).rounded(.up)) : 0
     }
 
-    /// "Free", "Student · 5 days left", "Premium · 1 day left", "Admin".
+    /// "Free", "Student · 5 days left", "Premium · 1 day left", "Admin", plus " · Founding #37" for the first 100.
     public func badge(now: Date = Date()) -> String {
+        let base = planBadge(now: now)
+        guard let n = foundingNumber, plan != .admin else { return base }
+        return base + " · Founding #\(n)"
+    }
+
+    private func planBadge(now: Date) -> String {
         switch plan {
         case .free: return "Free"
         case .admin: return "Admin"

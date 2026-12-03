@@ -168,6 +168,8 @@ final class VoiceCoordinator {
     var onBlocked: (() -> Void)?
     /// A turn failed with this `OmiError` code (the app re-checks Nument access on NUM-003).
     var onAgentError: ((String) -> Void)?
+    /// A Premium feature was asked for on a plan without it: the app shows the locked card (feature key).
+    var onPremiumLocked: ((String) -> Void)?
     var hints: [String] = ["Omi", "Hey Omi", "GitHub", "Claude", "Claude Code", "Codex", "OpenCode", "WhatsApp", "Spotify",
                            "Chrome", "Gmail", "YouTube", "Finder", "Terminal", "Slack", "Notion", "Google Meet"]
     /// Base words plus the owner's own vocabulary (first 100 = Apple's limit; Qwen keeps the first 50).
@@ -1509,6 +1511,9 @@ final class VoiceCoordinator {
                     self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
                     if spoken.isEmpty { voiceOut?.yield(Self.speakable(msg)) }
                 case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
+                case .premiumLocked(let feature):
+                    Telemetry.record("premium_locked_hit", ["feature": .string(feature)])
+                    self.onPremiumLocked?(feature)
                 case .done(let outcome):
                     let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
                     if self.replyCut, !outSpoken.isEmpty, let speech = self.speech {
