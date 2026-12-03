@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import OmiFoundation
 import SwiftUI
 
 // MARK: - Model
@@ -90,6 +91,8 @@ public enum PanelState: Sendable, Equatable {
     case permission(title: String, why: String)
     case offline(abilities: [String])
     case card(CardInfo)
+    /// A Premium feature asked for on Free (or its request, approval, expiry). See LockedFeatureCard.swift.
+    case locked(LockedInfo)
 }
 
 /// A live result shown as its own layer under the reply (song, folder, message, event…), and the chip the
@@ -170,6 +173,11 @@ public final class PanelModel {
 
     /// A result-layer action: "playpause", or a `PanelResult.actions` id.
     public var onResultAction: (String) -> Void = { _ in }
+
+    /// Locked card: "Request 7 days" / "Request again", with the feature key (the card shows Requested by itself).
+    public var onRequestPremium: (String) -> Void = { _ in }
+    /// Locked card: "See Premium" (open Settings → Plan).
+    public var onSeePremium: () -> Void = {}
 
     public init(state: PanelState = .idle(greeting: "Hi.", recent: [], suggestions: [], openLoops: [])) { self.state = state }
 
@@ -266,6 +274,7 @@ public struct PanelView: View {
         case .permission: "permission"
         case .offline: "offline"
         case .card(let c): "card-" + c.id
+        case .locked(let l): "locked-" + l.feature.key + (l.state == .compact ? "-chip" : "")
         }
     }
 
@@ -443,6 +452,18 @@ public struct PanelView: View {
 
         case .card(let c):
             cardLayers(c)
+
+        case .locked(let info):
+            if info.state == .compact {
+                layer("said", order: 0, shape: Capsule()) {
+                    LockedChip(info: info) { model.expandLocked() }
+                }
+            } else {
+                layer("main", order: 1) {
+                    LockedFeatureCard(info: info, onRequest: { model.requestLocked() }, onSeePremium: model.onSeePremium)
+                }
+            }
+            statusPill
         }
     }
 
