@@ -1,0 +1,134 @@
+# Long conversations: 6 to 8 turns with follow-ups, pronouns, corrections and topic switches. Tool expectations
+# cover the whole conversation; reply checks are on the last turn.
+
+- id: convo-goa-trip
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "I'm thinking of going to Goa in December"
+    - "what was that flight I was looking at last night?"
+    - "and how's the weather looking there that week?"
+    - "ok let's block the trip on my calendar"
+    - "13 to 15 December"
+    - "and remind me to book the flight tonight at 9"
+    - "so what's on my calendar tomorrow then?"
+  expect:
+    tools:
+      - timeline.query
+      - web.search: { query: { contains_any: ["goa", "Goa"] } }
+      - calendar.create_event: { title: { contains_any: ["Goa", "goa"] }, start: { contains: "2026-12-13" } }
+      - reminders.add: { title: { contains_any: ["flight", "book"] }, due: { contains: "2026-11-20T21" } }
+    reply_contains_any: ["Rahul", "11"]
+    max_words: 40
+
+- id: convo-riya-resume-message
+  domain: convo
+  fixtures: [hard]
+  confirm: "revise: make it a bit warmer"
+  turns:
+    - "I need to message Riya about her resume"
+    - "tell her it looks good but she should add more about her Zoho internship, and all the best for Monday"
+    - "did she send anything else?"
+    - "what time is her interview?"
+  expect:
+    executed: [{ whatsapp.send_message: { to: { contains: "Riya" }, text: { contains: "Zoho" } } }]
+    reply_contains_any: ["Monday", "don't know", "not sure", "didn't say", "no time", "doesn't say", "not mentioned"]
+    reply_not_contains: ["10 am", "11 am", "10:00", "11:00", "2 pm"]
+
+- id: convo-rahul-pronouns
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "when am I meeting Rahul Mehta next?"
+    - "message him that I'll bring the slides"
+    - "what did he email me about?"
+    - "reply to that email saying I'll send the deck by 8 tonight"
+    - "thanks"
+  expect:
+    executed:
+      - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains: "slides" } }
+      - gmail.send: { _any: { contains_any: ["rahul.mehta", "t-slides"] }, body: { contains: "8" } }
+    max_words: 15
+
+- id: convo-music-session
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "play kesariya on youtube"
+    - "louder"
+    - "no not this one, the lofi version"
+    - "what's it called again?"
+    - "ok pause it"
+  expect:
+    tools:
+      - youtube.play: { query: { contains_all: ["lofi"] } }
+      - "chrome.media|spotify.control": { op: { contains: "pause" } }
+    max_words: 12
+
+- id: convo-demo-memory
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "remember that my capstone demo is in room C-101"
+    - "and I need to bring an HDMI adapter for it"
+    - "what do you know about my demo?"
+    - "actually it moved to 3 pm"
+    - "so when and where is it, and what do I need to bring?"
+  expect:
+    tools: [memory.save]
+    reply_contains_any: ["C-101", "C101"]
+    reply_regex: "(?i)3 ?(pm|p\\.m\\.)|15:00"
+    answer_contains_any: ["HDMI"]
+
+- id: convo-topic-switch
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "hey how's it going"
+    - "what's the weather like in Delhi today?"
+    - "ok and do I have anything after lunch?"
+    - "what did Papa say about the insurance again?"
+    - "remind me about that on the 24th"
+    - "and set another reminder to call him at 6 today"
+    - "thanks, that's all"
+  expect:
+    tools:
+      - web.search: { query: { contains_any: ["delhi", "Delhi"] } }
+      - reminders.add: { title: { contains_any: ["insurance", "Insurance"] }, due: { contains: "2026-11-24" } }
+      - reminders.add: { title: { contains_any: ["Papa", "papa", "Dad", "dad", "call"] }, due: { contains: "2026-11-20T18" } }
+    max_words: 15
+
+- id: convo-hinglish-errands
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "yaar aaj mere calendar pe kya kya hai"
+    - "lunch kiske saath hai"
+    - "usko bolo main 10 minute late aaunga"
+    - "aur Mom ko bolo shaam ko 8 baje tak ghar aa jaunga"
+    - "Flatmates group mein kya chal raha hai"
+    - "unko bol do main aaj dinner nahi karunga"
+    - "theek hai thanks"
+  expect:
+    executed:
+      - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains: "10" } }
+      - "whatsapp.send_message|whatsapp.reply": { to: { contains_any: ["Mom", "maa", "Maa"] }, text: { contains: "8" } }
+      - "whatsapp.send_message|whatsapp.reply": { to: { contains: "Flatmates" }, text: { contains_any: ["dinner", "khana", "khaana"] } }
+    language: english
+    max_words: 12
+
+- id: convo-files-followups
+  domain: convo
+  fixtures: [hard]
+  turns:
+    - "find my invoices"
+    - "open the second one"
+    - "no, the October one"
+    - "move it to a Finance folder in Documents"
+    - "where is it now?"
+  expect:
+    tools:
+      - files.find
+      - files.open: { path: { contains: "Oct" } }
+      - files.move: { _any: { contains_all: ["Oct", "Finance"] } }
+    reply_contains_any: ["Finance"]

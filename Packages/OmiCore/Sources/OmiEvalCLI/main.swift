@@ -10,6 +10,7 @@ let usage = """
       --failed       only the cases that failed in the latest full run
       --report       print the latest full run's summary (with the diff vs the run before it) and exit
       --mode real    run as the shipped app: captured context + "What's open" only, Labs hidden, speculative turns
+      --suite hard   Evals/hard: long background jobs (real workers), long conversations, messy speech (results in build/evals/hard)
     """
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -37,7 +38,9 @@ else {
     FileHandle.standardError.write(Data("Can't find the repo root (App/Resources). Pass --repo.\n".utf8))
     exit(2)
 }
-let outDir = value("--out").map { URL(fileURLWithPath: $0) } ?? repo.appendingPathComponent("build/evals")
+let suite = value("--suite").flatMap { $0 == "main" ? nil : $0 }
+let outDir = value("--out").map { URL(fileURLWithPath: $0) }
+    ?? repo.appendingPathComponent(suite.map { "build/evals/\($0)" } ?? "build/evals")
 let verbose = args.contains("--verbose")
 let mode = value("--mode").flatMap(EvalMode.init(rawValue:)) ?? .classic
 let modeTag = mode == .real ? "real" : nil
@@ -61,7 +64,7 @@ if args.contains("--report") {
 
 var cases: [EvalCase]
 do {
-    cases = try CaseLoader.load(directory: repo.appendingPathComponent("Evals/cases"))
+    cases = try CaseLoader.load(directory: repo.appendingPathComponent(suite.map { "Evals/\($0)" } ?? "Evals/cases"))
 } catch {
     FileHandle.standardError.write(Data("Couldn't load cases: \(error)\n".utf8))
     exit(2)
@@ -134,7 +137,7 @@ let results = await runner.run(cases, concurrency: concurrency) { r, done, total
 }
 let run = EvalRun(
     startedAt: started, gitCommit: currentCommit(), filter: filterLabel, duration: Date().timeIntervalSince(started), cases: results,
-    mode: mode)
+    mode: mode, suite: suite)
 let previous = filterLabel == nil ? ReportStore.latest(in: outDir, excluding: stamp, mode: mode) : nil
 let summary = run.summary(previous: previous, verbose: verbose)
 print("")

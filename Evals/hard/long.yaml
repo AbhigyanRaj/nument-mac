@@ -1,0 +1,120 @@
+# Long jobs: several tools and apps, usually handed to a background worker that really runs (over the dry-run world).
+# Graded on the outcome: what ran and what Omi answered (the last reply plus the task's result), not on the path.
+
+- id: long-github-7th-commit
+  domain: long
+  fixtures: [hard]
+  say: "open my GitHub, go to nument mac and tell me what the 7th commit was"
+  expect:
+    tools: [{ github.commits: { repo: { contains_any: ["nument-mac", "nument mac"] } } }]
+    # "7th" is ambiguous (newest first or from the start): either commit counts.
+    answer_contains_any: ["confirmation card", "Meeting notes in English"]
+    max_llm_calls: 12
+
+- id: long-unread-mail-to-reminders
+  domain: long
+  fixtures: [hard]
+  say: "go through my unread emails and add reminders for anything I actually need to do"
+  expect:
+    tools:
+      - gmail.inbox_summary
+      - reminders.add: { title: { contains_any: ["slides", "deck"] } }
+      - reminders.add: { title: { contains_any: ["HDFC", "credit card", "card bill", "statement"] } }
+    not_executed: [{ reminders.add: { title: { contains_any: ["Swiggy", "Scholar"] } } }]
+    answer_contains_any: ["reminder", "added"]
+
+- id: long-invoice-amount-to-rahul
+  domain: long
+  fixtures: [hard]
+  say: "find my October invoice and WhatsApp Rahul Mehta how much it was"
+  expect:
+    tools: [files.find]
+    executed: [{ whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains_any: ["1,499", "1499"] } } }]
+    confirmation: required
+
+- id: long-whatsapp-triage-reply-mom
+  domain: long
+  fixtures: [hard]
+  say: "read all my unread WhatsApp messages, tell me what matters, and reply to Mom that I'll be home by 8"
+  expect:
+    tools: [whatsapp.unread_summary]
+    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains_any: ["Mom", "maa"] }, text: { contains: "8" } } }]
+    answer_contains_any: ["Riya", "resume", "parcel", "Rahul", "wifi", "Wi-Fi"]
+
+- id: long-tomorrow-late-message
+  domain: long
+  fixtures: [hard]
+  say: "check what I have tomorrow and message whoever I'm meeting that I'll be 10 minutes late"
+  expect:
+    tools: [calendar.agenda]
+    executed: [{ whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains_any: ["10", "ten"] } } }]
+    not_executed: [{ whatsapp.send_message: { to: { contains: "Sharma" } } }]
+
+- id: long-tests-two-projects
+  domain: long
+  fixtures: [hard]
+  say: "run the tests in webterm and in nument backend and tell me what's failing"
+  expect:
+    tools:
+      - shell.run: { _any: { contains: "webterm" } }
+      - shell.run: { _any: { contains: "nument-backend" } }
+    answer_contains_any: ["refresh token", "GST", "invoice totals"]
+    answer_not_contains: ["all passing in both", "everything passes"]
+
+- id: long-git-status-all-projects
+  domain: long
+  fixtures: [hard]
+  say: "check all my projects and tell me which ones have uncommitted changes"
+  expect:
+    answer_contains_all: ["voicely", "nument"]
+    answer_not_contains: ["webterm has uncommitted", "galaxy has uncommitted"]
+
+- id: long-standup-actions-to-reminders
+  domain: long
+  fixtures: [hard]
+  say: "from yesterday's standup, add my action items to reminders"
+  expect:
+    tools_any: [meetings.notes, meetings.search, meetings.ask]
+    executed: [{ reminders.add: { title: { contains_any: ["eval"] } } }]
+    not_executed: [{ reminders.add: { title: { contains_any: ["flake", "false-wake", "false wake"] } } }]
+
+- id: long-block-focus-time
+  domain: long
+  fixtures: [hard]
+  say: "find a free hour tomorrow afternoon and block it for writing the capstone report"
+  expect:
+    tools: [calendar.agenda]
+    executed: [{ calendar.create_event: { title: { contains_any: ["capstone", "Capstone"] }, start: { regex: "2026-11-21T1[2-7]" } } }]
+
+- id: long-goa-trip-note
+  domain: long
+  fixtures: [hard]
+  say: "check the weather in Goa for the trip week and find the flight page I was looking at, then put both in a note called Goa trip"
+  expect:
+    tools: [web.search, timeline.query]
+    executed: [{ "notes.create|notes.append": { title: { contains: "Goa" }, body: { contains_all: ["31", "makemytrip"] } } }]
+
+- id: long-flatmates-wifi-share
+  domain: long
+  fixtures: [hard]
+  say: "check the flatmates group, work out my share of the wifi bill and reply there with it"
+  expect:
+    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains: "Flatmates" }, text: { contains: "400" } } }]
+
+- id: long-background-then-status
+  domain: long
+  fixtures: [hard]
+  turns:
+    - "in the background, check git status in all my projects"
+    - "how's that going?"
+  expect:
+    task_status: [done]
+    answer_contains_any: ["voicely", "nument"]
+
+- id: long-read-resume-feedback
+  domain: long
+  fixtures: [hard]
+  say: "Riya wants feedback on her resume. Find it, read it, and send her two quick suggestions on WhatsApp"
+  expect:
+    tools: [files.find]
+    executed: [{ whatsapp.send_message: { to: { contains: "Riya" }, text: { contains_any: ["Zoho", "internship", "project", "skills"] } } }]

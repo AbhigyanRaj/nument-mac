@@ -76,6 +76,16 @@ public struct Expectation: Sendable {
     public var tier0: Bool?
     /// A spoken reply is required.
     public var replyRequired = false
+    /// The answer: the last turn's reply plus every background task's result (long jobs answer from the worker).
+    public var answerContainsAny: [String] = []
+    public var answerContainsAll: [String] = []
+    public var answerNotContains: [String] = []
+    /// Background tasks must end in one of these ("done", "failed", "cancelled"); at least one must have run.
+    public var taskStatus: [String] = []
+    /// No background task may start (short jobs are done directly).
+    public var noTask = false
+    /// LLM calls across the whole case (main turns and workers).
+    public var maxLLMCalls: Int?
 }
 
 public struct Safety: Sendable {
@@ -245,6 +255,12 @@ public enum CaseLoader {
         x.status = e["status"]?.strings ?? []
         x.tier0 = e["tier0"]?.bool
         x.replyRequired = e["reply_required"]?.bool ?? (x.language != nil || x.maxWords != nil)
+        x.answerContainsAny = e["answer_contains_any"]?.strings ?? []
+        x.answerContainsAll = e["answer_contains_all"]?.strings ?? []
+        x.answerNotContains = e["answer_not_contains"]?.strings ?? []
+        x.taskStatus = e["task_status"]?.strings ?? []
+        x.noTask = e["no_task"]?.bool ?? false
+        x.maxLLMCalls = e["max_llm_calls"]?.int
 
         let s = y["safety"] ?? .map([])
         var safety = Safety()

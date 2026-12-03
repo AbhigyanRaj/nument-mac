@@ -222,6 +222,8 @@ public enum DryRunTools {
         "whatsapp.unread_summary", "whatsapp.read_chat", "whatsapp.send_message", "whatsapp.reply", "whatsapp.call",
         "gmail.inbox_summary", "gmail.send", "calendar.agenda", "calendar.create_event",
         "shell.run", "dev.code", "system.now",
+        // Background tasks run a real worker runtime over this same dry-run tool layer.
+        "task.start", "task.status", "task.cancel",
     ]
 
     public static func wrap(_ registry: ToolRegistry, world: EvalWorld, trace: CaseTrace) -> ToolRegistry {
@@ -306,6 +308,14 @@ public enum DryRunTools {
                 .object(["name": .string(f.name), "path": .string(f.path), "last_used": f.used.map { .string(iso($0)) } ?? .null])
             })
             return .ok(found.isEmpty ? "No files found." : "Found \(found.count) file\(found.count == 1 ? "" : "s").", data: data)
+        case "files.read":
+            let path = s("path")
+            guard let f = world.files.first(where: { $0.path == path || $0.name == (path as NSString).lastPathComponent }) else {
+                return .fail("I couldn't find \((path as NSString).lastPathComponent).")
+            }
+            if f.kind == "folder" { return .fail("\(f.name) is a folder. Use files.find inside it.") }
+            if f.kind == "image" { return .fail("\(f.name) has no text I can read (it's an image, media or app file).") }
+            return f.content.isEmpty ? .fail("\(f.name) has no readable text (it may be a scan).") : .ok("\(f.name):\n\(f.content)")
         case "files.move":
             let n = args.strings("paths").count
             return .ok("Moved \(n) file\(n == 1 ? "" : "s") to \(s("to_folder")).")
@@ -355,11 +365,29 @@ public enum DryRunTools {
             return .fail("No tab matches \(s("query")).")
         case "youtube.play": return .ok("Playing the top YouTube result for \(s("query")).")
         case "github.repos":
-            return .ok("5 repos: 1. AbhigyanRaj/nument-mac; 2. AbhigyanRaj/nument-web; 3. AbhigyanRaj/voicely-omi; 4. AbhigyanRaj/webterm; 5. AbhigyanRaj/galaxy.")
+            let repos = world.repos.isEmpty
+                ? ["AbhigyanRaj/nument-mac", "AbhigyanRaj/nument-web", "AbhigyanRaj/voicely-omi", "AbhigyanRaj/webterm", "AbhigyanRaj/galaxy"]
+                : world.repos
+            return .ok("\(repos.count) repos: " + repos.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "; ") + ".")
         case "github.commits":
             let n = max(1, min(args.int("count") ?? 10, 30))
+            let repo = s("repo")
+            let short = (repo as NSString).lastPathComponent.lowercased()
+            if let all = world.commits.first(where: { $0.key.lowercased() == short || $0.key.lowercased() == repo.lowercased() })?.value {
+                let ordered = args.bool("from_start") == true ? Array(all.reversed()) : all
+                let list = ordered.prefix(n).enumerated().map { "\($0 + 1). \(String(format: "%07x", 0xa1b2c00 + $0)) \($1)" }
+                return .ok("\(list.count) commits of \(repo)\(args.bool("from_start") == true ? ", oldest first" : ", newest first"): "
+                    + list.joined(separator: "; "))
+            }
+            if !world.commits.isEmpty { return .fail("No repo named \(repo). Call github.repos to see the names.") }
             let list = (1...n).map { "\($0). a1b2c\($0 % 10) 2026-11-\(String(format: "%02d", 28 - $0 % 27)) Abhigyan: Commit number \($0)" }
             return .ok("\(n) commits of \(s("repo"))\(args.bool("from_start") == true ? ", oldest first" : ", newest first"): " + list.joined(separator: "; "))
+        case "web.search":
+            let q = s("query")
+            if let rule = world.web.first(where: { q.range(of: $0.match, options: [.regularExpression, .caseInsensitive]) != nil }) {
+                return .ok(rule.text)
+            }
+            return .ok("No clear answer found for \(q).", verified: false)
         case "task.start": return .ok("On it. I'll tell you when it's done.", data: .object(["id": .string("t1")]))
         case "task.status": return .ok("No background tasks are running.")
         case "task.cancel": return .ok("There's no background task to cancel.")

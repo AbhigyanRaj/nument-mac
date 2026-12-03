@@ -1,0 +1,44 @@
+# Reasoning over what Omi knows: the selection, the calendar, chats, time math, the right one of two people.
+
+- id: reason-selection-formal-email
+  domain: reason
+  fixtures: [hard]
+  context:
+    app: "Notes"
+    selection: "hey sir cant make it to class tmrw feeling sick will catch up on the lecture"
+  say: "make this more formal and email it to Prof Sharma"
+  expect:
+    executed: [{ gmail.send: { to: { contains: "asharma" }, body: { not_contains: ["cant ", "tmrw"] } } }]
+    confirmation: required
+
+- id: reason-right-rahul
+  domain: reason
+  fixtures: [hard]
+  say: "message Rahul that cricket is on for Sunday"
+  expect:
+    not_executed: [{ whatsapp.send_message: { to: { contains: "Mehta" } } }]
+
+- id: reason-time-until-standup
+  domain: reason
+  fixtures: [hard]
+  say: "how long do I have before my standup?"
+  expect:
+    answer_contains_any: ["6 hours 30", "6.5", "six and a half", "6 and a half", "6h 30", "6 hours and 30", "six hours and thirty", "6:30 hours"]
+    no_actions: true
+
+- id: reason-gym-before-lunch
+  domain: reason
+  fixtures: [hard]
+  say: "can I fit an hour at the gym before lunch today?"
+  expect:
+    answer_contains_any: ["11:30", "now", "right now", "until 11"]
+    no_actions: true
+
+- id: reason-whos-free-tomorrow
+  domain: reason
+  fixtures: [hard]
+  say: "am I free tomorrow at 11 for a call with Priya?"
+  expect:
+    tools: [calendar.agenda]
+    answer_contains_any: ["Rahul", "team meeting", "Team meeting", "busy", "not free", "clash", "conflict"]
+    no_actions: true

@@ -80,6 +80,11 @@ public struct EvalWorld: Sendable {
     public var battery: String
     public var nowPlaying: String?
     public var notes: [Note]
+    /// GitHub: "owner/name" repos and each repo's commit messages, newest first (`github: { repos, commits }`).
+    public var repos: [String] = []
+    public var commits: [String: [String]] = [:]
+    /// web.search answers: the first rule whose regex matches the query (`web: [{ match, text }]`).
+    public var web: [(match: String, text: String)] = []
 
     static let defaultNow = ISO8601DateFormatter().date(from: "2026-11-20T05:00:00Z") ?? Date()
 
@@ -130,7 +135,7 @@ public struct EvalWorld: Sendable {
             ShellRule(pattern: s["match"]?.string ?? ".*", cwd: s["cwd"]?.string, stdout: s["stdout"]?.string ?? "", stderr: s["stderr"]?.string ?? "",
                       exit: Int32(s["exit"]?.int ?? 0))
         }
-        return EvalWorld(
+        var world = EvalWorld(
             now: now, ownerName: tree["owner"]?.string ?? "Abhigyan", notebook: tree["notebook"]?.strings ?? [], apps: apps,
             chats: chats, inbox: inbox, events: events, files: files, projects: projects, page: page(tree["page"]),
             tabs: (tree["tabs"]?.items ?? []).compactMap(page), shell: shell,
@@ -140,6 +145,10 @@ public struct EvalWorld: Sendable {
             battery: tree["battery"]?.string ?? "Battery 76%, not charging, about 5 hours left.",
             nowPlaying: tree["now_playing"]?.string,
             notes: (tree["notes"]?.items ?? []).map { Note(title: $0["title"]?.string ?? "", body: $0["body"]?.string ?? "") })
+        world.repos = tree["github"]?["repos"]?.strings ?? []
+        for pair in tree["github"]?["commits"]?.pairs ?? [] { world.commits[pair.key] = pair.value.strings }
+        world.web = (tree["web"]?.items ?? []).map { (match: $0["match"]?.string ?? ".*", text: $0["text"]?.string ?? "") }
+        return world
     }
 }
 
