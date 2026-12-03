@@ -25,7 +25,10 @@ Plan: Omi speaks English only, meetings handle mixed English/Hindi, Omi knows wh
 | Menus | Menu-bar commands by path through accessibility | 95cacb1 |
 | Long tasks | `task.start` / `task.status` / `task.cancel`: background worker on the thinking model (60 steps, 8 min, ₹10) | 7329966 |
 | Learning | Feedback rewards from the next turn; workflow memory from multi-step runs that worked; JSONL trace export | cc19b2f |
-| Evals | `omi-eval --mode real` (captured context only, Labs hidden, speculative turns); 1.2 cases (aware, terminal, github, tasks) | |
+| Evals | `omi-eval --mode real` (captured context only, Labs as shipped, speculative turns); 1.2 cases (aware, terminal, github, tasks) | e53fc31 |
+| Editors | `editor.open`: a project or file in Cursor, VS Code, Windsurf, Zed or Xcode, at a line | 4addc10 |
+| Out of Labs | WhatsApp sending and Gmail (they confirm before sending); tools still in Labs say which switch turns them on | 4addc10, 9d3933f |
+| Websites | "Open Gmail" switches to its Chrome tab or opens the site, never a Mac app | d0c1dd9, ea18a41 |
 
 ### Still open for 1.2
 
@@ -37,9 +40,8 @@ Plan: Omi speaks English only, meetings handle mixed English/Hindi, Omi knows wh
 | D8 | Agent model bake-off (accuracy and first audio) | Paid eval runs |
 | E4 | "this/that" resolution ladder (selection, page, AX text, OCR) | |
 | E6 | Learned preferences (YouTube vs Spotify, profiles, folders) | Builds on feedback data |
-| F6 | WhatsApp send out of Labs | Needs live testing |
 | F7 | Gmail important-mail summary and drafts through Chrome | |
-| F8 | VS Code / Cursor: open file at line, run tests | |
+| F8 | VS Code / Cursor: run tests from the editor (open at a line shipped) | |
 | G3, G4, G7, G8 | Stable AX ids, menu index in perception, speculative multi-action, DOM iframes | |
 | J3, J4, J5 | Latency eval on recorded clips, computer-use suites, long-task suite | |
 | A7 | Meeting ASR eval (WER per language) | Needs recorded mixed-language clips |
