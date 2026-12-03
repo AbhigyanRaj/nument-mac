@@ -209,6 +209,23 @@ struct PlanSnapshotTests {
                  size: NSSize(width: 1000, height: 1400), "plan-requested.png")
     }
 
+    @Test func setupTour() throws {
+        for page in 0..<TourCopy.pages {
+            let m = OnboardingModel()
+            m.name = "Abhigyan"
+            m.step = .tour
+            m.tourPage = page
+            m.tourPosterTime = TourScenes.poster(page)
+            if page == 3 { m.foundingNumber = 12 }
+            try host(OnboardingView(model: m, passive: true), size: NSSize(width: OnboardingView.size.width, height: OnboardingView.size.height),
+                     "setup-tour-\(page + 1).png")
+        }
+        let m = OnboardingModel()
+        m.step = .tour; m.tourPage = 3; m.tourPosterTime = 4.4; m.premiumRequested = true
+        try host(OnboardingView(model: m, passive: true), size: NSSize(width: OnboardingView.size.width, height: OnboardingView.size.height),
+                 "setup-tour-4-requested.png")
+    }
+
     @Test func lockedCardStates() throws {
         let web = FeatureCatalog.all.first { $0.key == "web_answers" }!
         let wa = FeatureCatalog.all.first { $0.key == "whatsapp" }!

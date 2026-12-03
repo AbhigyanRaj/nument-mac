@@ -115,6 +115,7 @@ struct Hero: View {
     private var sceneKey: String {
         switch model.step {
         case .signIn, .consent, .name, .language, .done: "window"
+        case .tour: "tour\(model.tourPage)"
         default: "\(model.step.rawValue)"
         }
     }
@@ -127,6 +128,7 @@ struct Hero: View {
         case .keys: KeysScene(option: model.optionDown, control: model.controlDown,
                               optionFelt: model.optionFelt, controlFelt: model.controlFelt, assistant: model.assistant)
         case .chrome: ChromeScene(chrome: model.chrome)
+        case .tour: TourScene(page: model.tourPage, t: model.tourPosterTime)
         }
     }
 }

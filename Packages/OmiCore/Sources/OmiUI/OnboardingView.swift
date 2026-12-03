@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor @Observable
 public final class OnboardingModel {
     /// Sign-in first (invite-only tester build), then the analytics consent, then the personal steps.
-    public enum Step: Int, CaseIterable, Sendable { case signIn, consent, name, language, permissions, teach, keys, chrome, done }
+    public enum Step: Int, CaseIterable, Sendable { case signIn, consent, name, language, permissions, teach, keys, chrome, tour, done }
     public var step: Step = .signIn {
         didSet {
             guard step != oldValue else { return }
@@ -133,8 +133,22 @@ public final class OnboardingModel {
         return t.isEmpty ? "Omi" : t
     }
 
-    public func next() { if let n = Step(rawValue: step.rawValue + 1) { step = n } }
-    public func back() { if let p = Step(rawValue: step.rawValue - 1) { step = p } }
+    public func next() { if let n = Step(rawValue: step.rawValue + 1) { if n == .tour { tourPage = 0 }; step = n } }
+    public func back() {
+        if step == .tour, tourPage > 0 { tourPage -= 1; return }
+        if let p = Step(rawValue: step.rawValue - 1) { if p == .tour { tourPage = TourCopy.pages - 1 }; step = p }
+    }
+
+    // "What you can do": four pages inside the tour step.
+    public var tourPage = 0
+    /// Founding member number, shown on the Premium page.
+    public var foundingNumber: Int?
+    /// "Request 7 days free" on the Premium page (the admin gets an email).
+    public var onRequestPremium: () -> Void = {}
+    public var premiumRequested = false
+    func tourNext() { if tourPage + 1 < TourCopy.pages { tourPage += 1 } else { next() } }
+    /// Snapshots: draw the tour scene at this time instead of animating.
+    public var tourPosterTime: Double?
     /// Esc: back one step, or close the window on the first. Never back past sign-in or consent once done.
     public func escape() {
         if step == .signIn || (step == .name && consentAgreed) { close() } else { back() }
@@ -146,6 +160,7 @@ public final class OnboardingModel {
     public var eyebrow: String {
         switch step {
         case .signIn: "Welcome to Nument"
+        case .tour: "What you can do \u{00B7} \(tourPage + 1) of \(TourCopy.pages)"
         case .done: "All set"
         default: "Step \(step.rawValue) of \(Self.numberedSteps)"
         }
@@ -163,6 +178,7 @@ public final class OnboardingModel {
         case .teach: "Read these three lines aloud, so only your voice can wake me."
         case .keys: "Now try your keys. Tap option, then control."
         case .chrome: "Want me in Chrome too? It's optional. You can skip it."
+        case .tour: TourCopy.line(assistant: assistant)
         case .done: firstName.isEmpty ? "You're all set. Tap option, or just say Hey \(assistant)."
             : "You're all set, \(firstName). Tap option, or just say Hey \(assistant)."
         }
@@ -186,7 +202,7 @@ public struct OnboardingView: View {
             Paper.surface
             // Left column: x 56, y 96.
             StepColumn(model: model, passive: passive)
-                .id(model.step)
+                .id(model.step == .tour ? 100 + model.tourPage : model.step.rawValue)
                 .transition(stepTransition)
                 .frame(width: 372, alignment: .topLeading)
                 .padding(.leading, 56).padding(.top, 96)
@@ -299,6 +315,7 @@ private struct StepColumn: View {
         case .teach: return "Teach \(a) your voice"
         case .keys: return "Try your two keys"
         case .chrome: return "\(a) in Chrome"
+        case .tour: return TourCopy.title(model.tourPage, assistant: a)
         case .done: return "Say \u{201C}Hey \(a)\u{201D}\nwhenever you need me."
         }
     }
@@ -317,6 +334,7 @@ private struct StepColumn: View {
                 + Text(" to talk and ") + Text("\u{2303} Control").foregroundStyle(Paper.ink).font(Paper.ui(13, .medium))
                 + Text(" to dictate. They light up when \(a) feels them.")
         case .chrome: Text("Optional. \(a) can read pages, switch tabs and play videos for you.")
+        case .tour: Text(TourCopy.body(model.tourPage, assistant: a))
         case .done: Text("I\u{2019}ll sit in your menu bar. Right-click it for settings.")
         }
     }
@@ -355,6 +373,7 @@ private struct StepColumn: View {
         case .teach: TeachControls(model: model)
         case .keys: EmptyView()
         case .chrome: ChromeControls(model: model)
+        case .tour: tourControls
         case .done: doneControls
         }
     }
@@ -406,6 +425,21 @@ private struct StepColumn: View {
 
     private var rule: some View { Rectangle().fill(Paper.hairline).frame(height: 1) }
 
+    private var tourControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.tourPage == TourCopy.pages - 1 {
+                if model.premiumRequested { RequestedPill() }
+                if let n = model.foundingNumber {
+                    HStack(spacing: 8) {
+                        FoundingBadge(number: n)
+                        Text("Premium at \u{20B9}99 a month, for life, when payments open.").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+                    }
+                }
+            }
+            TourDots(page: model.tourPage)
+        }
+    }
+
     private var doneControls: some View {
         HStack(spacing: 8) {
             PaperSwitch(isOn: $model.sendErrorReports, label: "Send anonymous error reports")
@@ -431,6 +465,7 @@ private struct StepColumn: View {
         case .name: pill("Continue", enabled: model.hasName) { model.next() }
         case .permissions: pill("Continue", enabled: model.requiredPermissionsGranted) { model.next() }
         case .keys: pill(model.optionFelt || model.controlFelt ? "Works" : "Continue") { model.next() }
+        case .tour: pill(model.tourPage + 1 < TourCopy.pages ? "Next" : "Continue") { model.tourNext() }
         case .done: pill("Done") { model.finish(model.name) }
         default: pill("Continue") { model.next() }
         }
@@ -444,6 +479,9 @@ private struct StepColumn: View {
         case .teach where !model.enrolled.allSatisfy({ $0 }): quiet("Skip for now") { model.next() }
         case .permissions where !model.requiredPermissionsGranted: quiet("Not working?") { help.toggle() }
         case .keys where !(model.optionFelt && model.controlFelt): quiet("Not working?") { help.toggle() }
+        case .tour where model.tourPage + 1 < TourCopy.pages: quiet("Skip") { model.next() }
+        case .tour where !model.premiumRequested:
+            quiet("Request 7 days free") { withAnimation(.spring(duration: 0.4, bounce: 0.2)) { model.premiumRequested = true }; model.onRequestPremium() }
         default: EmptyView()
         }
     }
