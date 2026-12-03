@@ -1465,14 +1465,15 @@ final class VoiceCoordinator {
             var spoken = "", display = ""
             var steps: [StepItem] = []
             var tools: [String: String] = [:]   // step id → tool, for the result layer
+            var locked = false                  // a Premium card is on screen: the reply is spoken, the card stays
             self?.ackSent = false
             self?.replyCut = false
             defer { voiceOut?.finish() }
             for await e in await runtime.commitTurn(text: said, source: source, live: live) {
                 guard let self else { return }
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); self.replyInProgress = spoken; voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display)
-                case .displayDelta(let t): display += Self.noDash(t); self.panel.model.state = .answer(said: said, reply: spoken, details: display)
+                case .spokenDelta(let t): spoken += Self.noDash(t); self.replyInProgress = spoken; voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); if !locked { self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display) }
+                case .displayDelta(let t): display += Self.noDash(t); if !locked { self.panel.model.state = .answer(said: said, reply: spoken, details: display) }
                 case .stepStarted(let s):
                     self.runningSteps += 1; self.lastStepActivity = .now
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
@@ -1487,18 +1488,18 @@ final class VoiceCoordinator {
                             out.yield(ackHinglish ? "Haan, ek sec. " : "On it. ")
                         }
                     }
-                    if !self.pendingConfirm { self.panel.model.state = .working(said: said, steps: steps, footer: "") }   // keep the confirm card
+                    if !self.pendingConfirm, !locked { self.panel.model.state = .working(said: said, steps: steps, footer: "") }   // keep the confirm card
                 case .stepProgress(let id, let line):
                     self.lastStepActivity = .now
                     if let i = steps.firstIndex(where: { $0.id == id }) { steps[i].text = line }
-                    if !self.pendingConfirm { self.panel.model.state = .working(said: said, steps: steps, footer: "") }
+                    if !self.pendingConfirm, !locked { self.panel.model.state = .working(said: said, steps: steps, footer: "") }
                 case .stepFinished(let s):
                     self.runningSteps = max(0, self.runningSteps - 1); self.lastStepActivity = .now
                     if let i = steps.firstIndex(where: { $0.id == s.id }) {
                         steps[i].status = s.status == .done ? .done : (s.status == .failed ? .failed : .warning)
                         if let sum = s.summary { steps[i].text = sum }
                     }
-                    if !self.pendingConfirm { self.panel.model.state = .working(said: said, steps: steps, footer: "") }
+                    if !self.pendingConfirm, !locked { self.panel.model.state = .working(said: said, steps: steps, footer: "") }
                 case .confirmationNeeded: break   // PanelConfirmations shows the card
                 case .askUser(let q, let options):
                     self.panel.model.state = .choice(question: q, options: options.map { ChoiceOption($0, detail: "") })
@@ -1513,6 +1514,7 @@ final class VoiceCoordinator {
                 case .nudge(let line): display += (display.isEmpty ? "" : "\n") + line
                 case .premiumLocked(let feature):
                     Telemetry.record("premium_locked_hit", ["feature": .string(feature)])
+                    locked = true
                     self.onPremiumLocked?(feature)
                 case .done(let outcome):
                     let outSpoken = Self.noDash(outcome.spoken), outDisplay = Self.noDash(outcome.display)
@@ -1528,7 +1530,9 @@ final class VoiceCoordinator {
                     voiceOut?.finish()
                     let full = outSpoken.isEmpty ? spoken : outSpoken
                     if !full.isEmpty { self.lastSpokenReply = full; self.lastSpokenReplyAt = Date() }
-                    if !steps.isEmpty, outcome.status != .failed {
+                    if locked {
+                        // keep the locked card
+                    } else if !steps.isEmpty, outcome.status != .failed {
                         self.panel.model.state = .done(summary: outSpoken.isEmpty ? "Done." : outSpoken, steps: steps, undoLabel: nil, cost: nil)
                     } else if !outSpoken.isEmpty {
                         self.panel.model.state = .answer(said: said, reply: outSpoken, details: outDisplay.isEmpty ? nil : outDisplay)

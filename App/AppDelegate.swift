@@ -91,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openLoops: [])
         panel.model.onCancel = { [weak panel] in panel?.hide() }
         panel.model.onOpenSettings = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show() }
+        panel.model.onRequestPremium = { [weak self] key in self?.requestPremium(key) }
+        panel.model.onSeePremium = { [weak self, weak panel] in panel?.hide(); self?.settingsWindow.show(page: .plan) }
         panel.model.onResultAction = { [weak self, weak panel] action in
             guard let panel else { return }
             switch action {
@@ -444,8 +446,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         account.access.onChange = { [weak self] new, old in self?.accessChanged(new, from: old) }
-        account.access.onLimits = { [weak self] _ in self?.refreshAccountRows() }
+        account.access.onLimits = { [weak self] _ in self?.refreshAccountRows(); self?.applyPlan() }
         account.access.onEntitlements = { [weak self] _ in self?.applyPlan() }
+        let plan = settingsWindow.model.plan
+        plan.seeAs = OmiIdentifiers.defaults.string(forKey: "plan.previewAs").flatMap(Entitlements.Plan.init(rawValue:))
+        plan.onRequestPremium = { [weak self] key in self?.requestPremium(key) }
+        plan.onWant = { [weak self] key in
+            Log.event(.app, "coming_soon_want", ["feature": .identifier(key)])
+            Task { @MainActor in _ = await self?.account.access.want(feature: key); self?.applyPlan() }
+        }
+        plan.onSeeAs = { [weak self] p in
+            if let p, p != .admin { OmiIdentifiers.defaults.set(p.rawValue, forKey: "plan.previewAs") }
+            else { OmiIdentifiers.defaults.removeObject(forKey: "plan.previewAs") }
+            self?.applyPlan()
+        }
         applyPlan()
         NotificationCenter.default.addObserver(forName: .numentSpent, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.account.access.refreshUsageSoon() }
@@ -477,7 +491,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let full = last.map { $0 < today } ?? true
         if full { OmiIdentifiers.defaults.set(Date(), forKey: key) }
         Log.event(.app, "premium_locked_card", ["feature": .identifier(feature), "full": .bool(full)])
-        // Panel card wiring lands with the OmiUI LockedFeatureCard.
+        let e = effectivePlan
+        guard let panel, let f = e.feature(feature) else { return }
+        let pending = account.access.entitlements.request?.status == .pending
+        panel.model.showLocked(feature: f, state: pending ? .requested : (full ? .offer : .compact), prices: e.prices,
+                               studentEligible: e.studentEligible, foundingNumber: e.foundingNumber)
+        if !panel.isVisible { panel.show() }
+    }
+
+    /// "Request 7 days" on the locked card or the Plan page: the admin gets an email; the app watches for approval.
+    func requestPremium(_ feature: String) {
+        Log.event(.app, "premium_requested", ["feature": .identifier(feature)])
+        Telemetry.record("premium_requested", ["feature": .string(feature)])
+        Task { @MainActor [weak self] in _ = await self?.account.access.requestPremium(feature: feature); self?.applyPlan() }
+    }
+
+    /// Free → Premium (approved) or Premium → Free (week over): the panel shows the celebration or the recap once.
+    private var lastPlan: Entitlements.Plan?
+    private func notePlanChange(_ real: Entitlements) {
+        defer { lastPlan = real.plan }
+        guard let was = lastPlan, was != real.plan, !real.isAdmin, let panel else { return }
+        let key = real.request?.feature ?? "web_answers"
+        guard let f = real.feature(key) ?? real.feature("web_answers") else { return }
+        if real.plan == .premium || real.plan == .student {
+            let days = real.premiumUntil.map { max(1, Int(ceil($0.timeIntervalSinceNow / 86_400))) } ?? 7
+            panel.model.showLocked(feature: f, state: .approved(days: days), prices: real.prices,
+                                   studentEligible: real.studentEligible, foundingNumber: real.foundingNumber)
+            Log.event(.app, "premium_approved_shown", ["days": .int(Int64(days))])
+        } else if real.plan == .free, was == .premium || was == .student {
+            panel.model.showLocked(feature: f, state: .expired(recap: [:]), prices: real.prices,
+                                   studentEligible: real.studentEligible, foundingNumber: real.foundingNumber)
+            Log.event(.app, "premium_expired_shown", [:])
+        }
     }
 
     /// The signed-in plan → tool locks (what Omi offers) and Premium-only settings (wake word, brief, voices).
@@ -485,6 +530,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let e = effectivePlan
         LabsTools.apply(entitlements: e)
         settingsStore.applyPlan(e.plan == .admin ? nil : e.features)
+        let real = Brain.devDirect ? Entitlements.everything : account.access.entitlements
+        let pm = settingsWindow.model.plan
+        pm.entitlements = real
+        if let l = account.access.limits {
+            pm.today = l.capInr.map { PlanUsage(used: l.usedInr ?? l.usedFraction * $0, cap: $0, note: "Resets at midnight") }
+            pm.month = l.monthCapInr.map { PlanUsage(used: l.monthUsedInr ?? 0, cap: $0, note: "Resets on the 1st") }
+        }
+        notePlanChange(real)
         Log.event(.app, "plan_applied", ["plan": .identifier(e.plan.rawValue)])
         refreshAccountRows()
     }
