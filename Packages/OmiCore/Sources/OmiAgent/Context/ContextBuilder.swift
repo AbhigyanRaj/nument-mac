@@ -122,15 +122,18 @@ public struct ContextInput: Sendable {
     public var compact: Bool
     /// Workflows that worked for similar requests (`WorkflowMemory.render`); agent turns only.
     public var workflows: String
+    /// Known code projects ("voicely-omi: ~/Desktop/voicely-omi; …"), agent turns only: "all my projects" needs no search.
+    public var projects: String
 
     public init(
         systemPrompt: String, ownerName: String, coreNotebook: String = "", sessionSummary: String = "", memories: String = "",
         live: LiveContext = LiveContext(), now: Date, timeZone: TimeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current,
         turns: [MemoryTurn] = [], userText: String, language: TurnLanguage = .english, compact: Bool = false,
-        workflows: String = ""
+        workflows: String = "", projects: String = ""
     ) {
         self.compact = compact
         self.workflows = workflows
+        self.projects = projects
         self.systemPrompt = systemPrompt
         self.ownerName = ownerName
         self.coreNotebook = coreNotebook
@@ -194,6 +197,9 @@ public struct ContextBuilder: Sendable {
         if !world.isEmpty {
             let text = mask(Self.clip(world.joined(separator: "\n"), tokens: input.compact ? budgets.worldCompact : budgets.world))
             dynamic.append("## What's open\n" + UntrustedContent.wrap(text, source: "screen:open-apps"))
+        }
+        if !input.compact, !input.projects.isEmpty {
+            dynamic.append("## Code projects\n" + mask(Self.clip(input.projects, tokens: 150)))
         }
         if !input.compact, !input.workflows.isEmpty {
             dynamic.append("## What worked before\n" + mask(Self.clip(input.workflows, tokens: budgets.workflows)))

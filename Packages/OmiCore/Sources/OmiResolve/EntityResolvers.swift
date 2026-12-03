@@ -208,6 +208,9 @@ public struct ProjectResolver: Sendable {
     public let policy: DecisionPolicy
     private let entries: [(project: ProjectCandidate, names: [EntityNameScorer.Prepared], aliasKeys: Set<String>)]
 
+    /// Every known project, for "all my projects".
+    public var all: [ProjectCandidate] { entries.map(\.project) }
+
     public init(projects: [ProjectCandidate], learnedAliases: [Alias] = [], policy: DecisionPolicy = .entities) {
         self.policy = policy
         var learned: [String: [String]] = [:]

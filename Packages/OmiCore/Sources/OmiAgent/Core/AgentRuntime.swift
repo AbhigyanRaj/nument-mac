@@ -774,13 +774,20 @@ public actor AgentRuntime {
             let found = await Race.run(timeout: .milliseconds(80), clock: clock) { await WorkflowMemory(repo).recall(text) }
             workflows = WorkflowMemory.render(found ?? [])
         }
+        var projects = ""
+        if !slim, let lookup = deps.services.projects {
+            let home = NSHomeDirectory()
+            let found = await Race.run(timeout: .milliseconds(60), clock: clock) { await lookup()?.all ?? [] }
+            projects = (found ?? []).prefix(12).map { "\($0.name): \($0.path.replacingOccurrences(of: home, with: "~"))" }
+                .joined(separator: "; ")
+        }
         var packs = ToolRegistry.preselect(text: text, frontmostApp: live.frontmostApp).union(loadedPacks)
         packs.formUnion(connectorPacks)
         let input = ContextInput(
             systemPrompt: systemPrompt, ownerName: config.ownerName, coreNotebook: notebook,
             sessionSummary: await working.render(), memories: memories, live: live, now: clock.now,
             timeZone: config.timeZone, turns: await working.turns, userText: text, language: language, compact: slim,
-            workflows: workflows)
+            workflows: workflows, projects: projects)
         let built = (slim ? chatBuilder : builder).build(input, masker: masker)
         if ProcessInfo.processInfo.environment["OMI_DUMP_CONTEXT"] == "1" {
             for m in built.messages { FileHandle.standardError.write(Data("--- \(m.role)\n\(m.parts.map { "\($0)" }.joined(separator: "\n"))\n".utf8)) }
@@ -844,7 +851,7 @@ public actor AgentRuntime {
             let request = LLMRequest(
                 job: context.job, messages: messages, tools: tools(for: context), cachePrefixEnd: context.cachePrefixEnd,
                 maxOutputTokens: config.maxOutputTokens, taskID: run.taskID,
-                maskedExcerpt: run.audit.line + "\n" + run.audit.maskedExcerpt)
+                maskedExcerpt: run.audit.line + "\n" + run.audit.maskedExcerpt, costApproved: config.costPreapproved)
             let completion: LLMCompletion
             do {
                 if let prefetchedStream = firstStream {

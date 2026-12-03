@@ -22,6 +22,8 @@ public struct AgentConfiguration: Sendable {
     public var maxSteps: Int = 15
     /// Spend per task (₹).
     public var maxCostINR: Double = 5
+    /// Model calls go ahead without the ledger's per-task approval (background workers; `maxCostINR` still stops them).
+    public var costPreapproved = false
     /// "On it." after this long.
     public var longTaskNotice: Duration = .seconds(5)
     /// Interactive budget; afterwards the task continues in the background.
@@ -74,6 +76,8 @@ public struct AgentConfiguration: Sendable {
         c.agentJob = .hard
         c.maxSteps = 60
         c.maxCostINR = 10
+        // The ledger's per-task cap (₹5) would stop a worker halfway: its own ₹10 budget is the limit.
+        c.costPreapproved = true
         c.maxTaskDuration = .seconds(480)
         c.interactiveBudget = .seconds(480)
         c.longTaskNotice = .seconds(480)
