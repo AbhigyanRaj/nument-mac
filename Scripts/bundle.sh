@@ -27,13 +27,15 @@ missing() { if [ $REQUIRE_ALL = 1 ]; then echo "error: $1" >&2; exit 1; else ech
 # Chrome extension (loaded unpacked from a stable copy the app makes in Application Support).
 if [ -d Extension/chrome/dist ]; then ditto Extension/chrome/dist "$APP/Contents/Resources/ChromeExtension"
 else missing "Extension/chrome/dist missing (cd Extension/chrome && bun run build)"; fi
-# Default voice (Phonon): only the files its bundle.json lists, copied in so a fresh install speaks right away.
-PHONON_SRC=${OMI_PHONON_SRC:-"$HOME/Library/Application Support/Nument/models/phonon-31m-en"}
-# A developer Mac that ran the pre-Nument Omi build has the voice there instead.
-[ -f "$PHONON_SRC/bundle.json" ] || [ -n "${OMI_PHONON_SRC:-}" ] || PHONON_SRC="$HOME/Library/Application Support/Omi/models/phonon-31m-en"
-if [ -f "$PHONON_SRC/bundle.json" ]; then
-  mkdir -p "$APP/Contents/Resources/Models/phonon-31m-en"
-  python3 - "$PHONON_SRC" "$APP/Contents/Resources/Models/phonon-31m-en" <<'PY'
+# Default voice (Phonon, 163 MB): not packed by default. The app downloads it on first launch (ModelProvisioner,
+# GitHub release models-1), which keeps the DMG ~45 MB. OMI_BUNDLE_PHONON=1 packs it in (offline dev builds).
+if [ "${OMI_BUNDLE_PHONON:-0}" = "1" ]; then
+  PHONON_SRC=${OMI_PHONON_SRC:-"$HOME/Library/Application Support/Nument/models/phonon-31m-en"}
+  # A developer Mac that ran the pre-Nument Omi build has the voice there instead.
+  [ -f "$PHONON_SRC/bundle.json" ] || [ -n "${OMI_PHONON_SRC:-}" ] || PHONON_SRC="$HOME/Library/Application Support/Omi/models/phonon-31m-en"
+  if [ -f "$PHONON_SRC/bundle.json" ]; then
+    mkdir -p "$APP/Contents/Resources/Models/phonon-31m-en"
+    python3 - "$PHONON_SRC" "$APP/Contents/Resources/Models/phonon-31m-en" <<'PY'
 import json, os, shutil, sys
 src, dst = sys.argv[1], sys.argv[2]
 for f in json.load(open(os.path.join(src, "bundle.json")))["files"]:
@@ -42,7 +44,8 @@ for f in json.load(open(os.path.join(src, "bundle.json")))["files"]:
     shutil.copy2(s, d)
 shutil.copy2(os.path.join(src, "bundle.json"), os.path.join(dst, "bundle.json"))
 PY
-else missing "Phonon voice bundle not found at $PHONON_SRC (set OMI_PHONON_SRC)"; fi
+  else missing "Phonon voice bundle not found at $PHONON_SRC (set OMI_PHONON_SRC)"; fi
+fi
 # Qwen3-ASR engine (transcribe.cpp), dlopened by OmiASR/QwenGGUF.swift. Built by Scripts/build-qwen-asr.sh.
 QWEN_LIB=build/qwen-asr/lib
 if [ -f "$QWEN_LIB/libtranscribe.dylib" ]; then

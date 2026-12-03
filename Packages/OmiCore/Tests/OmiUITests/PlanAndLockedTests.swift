@@ -221,6 +221,20 @@ struct PlanSnapshotTests {
         }
     }
 
+    @Test func setupVoicesPreparing() throws {
+        for preparing in [true, false] {
+            let m = OnboardingModel()
+            m.name = "Abhigyan"
+            m.step = .language
+            m.voices = [.init(id: "phonon:Juniper", name: "Juniper", detail: "Warm, natural"),
+                        .init(id: "phonon:Harper", name: "Harper", detail: "Bright, friendly"),
+                        .init(id: "phonon:Miles", name: "Miles", detail: "Calm, lower")]
+            m.chosenVoice = "phonon:Juniper"
+            m.voicesPreparing = preparing
+            try host(OnboardingView(model: m, passive: true), size: OnboardingView.size, "setup-voices-\(preparing ? "preparing" : "ready").png")
+        }
+    }
+
     @Test func lockedCardStates() throws {
         let web = FeatureCatalog.all.first { $0.key == "web_answers" }!
         let wa = FeatureCatalog.all.first { $0.key == "whatsapp" }!

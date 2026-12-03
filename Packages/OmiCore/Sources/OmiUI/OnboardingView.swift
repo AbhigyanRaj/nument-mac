@@ -66,6 +66,8 @@ public final class OnboardingModel {
     }
     public var speaksHindi = false
     public var voices: [VoiceOption] = []
+    /// The default voice is still downloading (first launch): the picker shows "Getting voices ready" and can't preview.
+    public var voicesPreparing = false
     public var chosenVoice = ""
     public var chooseVoice: (String) -> Void = { _ in }
     /// Hindi voices (Supertonic F1 / M1).
@@ -672,8 +674,21 @@ private struct LanguageControls: View {
                 ForEach(model.voices) { v in
                     VoiceRow(name: v.name, detail: v.detail.lowercased(), chosen: model.chosenVoice == v.id,
                              playing: model.previewing == v.id,
-                             select: { model.chosenVoice = v.id; model.chooseVoice(v.id); model.previewVoice(v.id) },
-                             play: { model.previewVoice(v.id) })
+                             select: {
+                                 model.chosenVoice = v.id; model.chooseVoice(v.id)
+                                 if !model.voicesPreparing { model.previewVoice(v.id) }
+                             },
+                             play: { if !model.voicesPreparing { model.previewVoice(v.id) } })
+                }
+                .opacity(model.voicesPreparing ? 0.45 : 1)
+                if model.voicesPreparing {
+                    HStack(spacing: 7) {
+                        ProgressView().controlSize(.mini)
+                        Text("Getting voices ready. You can keep going.").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+                    .transition(.opacity)
                 }
                 if model.speaksHindi, !model.hindiVoices.isEmpty {
                     HindiRow(model: model).transition(.opacity.combined(with: .offset(y: -6)))
@@ -682,6 +697,7 @@ private struct LanguageControls: View {
             .frame(width: 380)
         }
         .animation(.easeOut(duration: 0.22), value: model.speaksHindi)
+        .animation(.easeOut(duration: 0.22), value: model.voicesPreparing)
     }
 }
 

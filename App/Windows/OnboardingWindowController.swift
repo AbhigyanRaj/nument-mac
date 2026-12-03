@@ -422,6 +422,12 @@ final class OnboardingWindowController {
         }
         updateMeter()
         if model.step == .chrome { ChromeSetup.refresh(model.chrome) }
+        // The default voice downloads on first launch; the voice picker waits for it instead of previewing Apple's voice.
+        let preparing = !ModelProvisioner.phononReady
+        if model.voicesPreparing != preparing {
+            model.voicesPreparing = preparing
+            if !preparing { sound.prewarm(voice: narratorVoice) }
+        }
     }
 
     static func openPane(_ anchor: String) {

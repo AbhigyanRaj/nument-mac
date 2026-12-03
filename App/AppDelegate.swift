@@ -331,8 +331,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if OnboardingWindowController.isComplete, featuresAllowed { voice.start() }
                 self.voice = voice
-                // Fresh install: the voice ships inside the app; the hearing model downloads in the background.
-                ModelProvisioner.ensurePhonon()
+                // Fresh install: the default voice (131 MB) and the hearing model download in the background; until
+                // the voice is ready Omi speaks with Apple's voice, then switches to it on its own.
+                if !ModelProvisioner.ensurePhonon() {
+                    Task { @MainActor [weak voice] in
+                        if await ModelProvisioner.provisionPhonon() { voice?.applySettings(prefsStore.snapshot) }
+                    }
+                }
                 if !ModelProvisioner.qwenInstalled {
                     Task { @MainActor [weak voice] in
                         voice?.showNotice("Downloading the speech model (850 MB) so I hear you better. You can keep using me.")
