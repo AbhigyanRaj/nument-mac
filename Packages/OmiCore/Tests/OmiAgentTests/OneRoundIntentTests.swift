@@ -80,3 +80,21 @@ import Testing
     @Test(arguments: ["ok send it to Papa", "yes tell Riya I agree", "cool, play lofi", "", "ok ok ok ok ok"])
     func requests(_ text: String) { #expect(!AgentRuntime.isAcknowledgement(text)) }
 }
+
+@Suite struct TurnShapeTests {
+    @Test(arguments: ["how long do I have before my standup?", "can I fit an hour at the gym before lunch today?", "am I free tomorrow at 11?"])
+    func quickQuestions(_ text: String) { #expect(AgentRuntime.isQuickQuestion(text)) }
+
+    @Test(arguments: ["what's my next meeting? tell whoever's in it I'm late", "go through my unread emails and add reminders",
+                      "check all my projects and tell me which have changes", "open my GitHub and tell me the 7th commit"])
+    func notQuickQuestions(_ text: String) { #expect(!AgentRuntime.isQuickQuestion(text)) }
+
+    @Test func wrongCantsPointAtTheTool() {
+        #expect(AgentRuntime.toolForUnsupported("make this more formal and email it to Prof Sharma") == "gmail.send")
+        #expect(AgentRuntime.toolForUnsupported("and set another reminder to call him at 6 today") == "reminders.add")
+        #expect(AgentRuntime.toolForUnsupported("set an alarm for 6") == nil)
+        #expect(AgentRuntime.toolForUnsupported("delete that email") == nil)
+        #expect(AgentRuntime.toolForUnsupported("send an SMS to Rahul") == nil)
+        #expect(AgentRuntime.toolForUnsupported("remind me when Rahul replies") == nil)
+    }
+}

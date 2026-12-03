@@ -146,15 +146,13 @@ import Testing
     }
 
     @Test func loopDetectorStopsRepeatedCalls() async throws {
-        let h = try Harness.make([
-            .events(call("test.lookup", #"{"q":"x"}"#)), .events(call("test.lookup", #"{"q":"x"}"#, id: "c2")),
-            .events(text("never")),
-        ])
+        // A read may be repeated (re-checking a list after a change) up to four times; the fifth is a loop.
+        let h = try Harness.make((1...5).map { .events(call("test.lookup", #"{"q":"x"}"#, id: "c\($0)")) } + [.events(text("never"))])
         let events = await h.run("find x")
-        #expect(h.log.entries.count == 1)
+        #expect(h.log.entries.count == 4)
         #expect(events.outcome?.status == .needsInput)
         #expect(events.spoken.contains("circles"))
-        #expect(h.provider.callCount == 2)
+        #expect(h.provider.callCount == 5)
     }
 
     @Test func stepLimit() async throws {

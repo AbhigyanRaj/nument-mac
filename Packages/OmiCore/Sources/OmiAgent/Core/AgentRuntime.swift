@@ -14,6 +14,10 @@ final class TurnRun: @unchecked Sendable {
     let language: TurnLanguage
     let started: Date
     var taskID: String?
+    /// Packs of the tools this turn ran (kept in view for the next turn).
+    var usedPacks: Set<ToolPack> = []
+    /// A "can't do that" for something a listed tool does went back once.
+    var unsupportedDeferred = false
     var spoken = ""
     var display = ""
     var steps: [AgentStep] = []
@@ -91,12 +95,17 @@ public actor AgentRuntime {
     private var taint = TaintTracker()
     /// This turn is only "ok", "cool", "theek hai" and Omi hadn't asked anything: it authorizes nothing.
     private var bareAcknowledgement = false
+    /// This turn is a short question (no background task for it).
+    private var quickQuestion = false
     private var nudged = false
     /// The last finished task, for feedback from the next turn.
     private var lastTask: (id: String, workflowID: String?, at: Date)?
     private var explicitRemember = false
     private var doNotRemember = false
     private var loadedPacks: Set<ToolPack> = []
+    /// Packs the last three turns used: a follow-up ("no, the lofi one" after "louder") keeps those tools in view.
+    private var recentPacks: [Set<ToolPack>] = []
+    private var lastTurnPacks: Set<ToolPack> { recentPacks.reduce(into: []) { $0.formUnion($1) } }
     /// This turn's registry: the static catalog plus the connector packs in play (nil outside a turn).
     private var turnTools: ToolRegistry?
     /// Connector packs available this turn (loadable by `tools.load`).
@@ -476,6 +485,7 @@ public actor AgentRuntime {
         taint.addOwner(text)
         let omiAsked = await working.turns.last { $0.role == .assistant }?.text.contains("?") ?? false
         bareAcknowledgement = Self.isAcknowledgement(text) && !omiAsked
+        quickQuestion = Self.isQuickQuestion(text)
         if Self.saysRemember(text) { explicitRemember = true }
         if let id = sessionID, let turns = deps.stores?.turns {
             await persist("turn_append_failed") {
@@ -526,6 +536,7 @@ public actor AgentRuntime {
 
     private func finishTurn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome) async {
         let now = clock.now
+        recentPacks = Array((recentPacks + [run.usedPacks]).suffix(3))
         let reply = [run.spoken, run.display].filter { !$0.isEmpty }.joined(separator: "\n")
         await working.append(MemoryTurn(.user, text, at: run.started))
         log.append(MemoryTurn(.user, text, at: run.started))
@@ -781,7 +792,7 @@ public actor AgentRuntime {
             projects = (found ?? []).prefix(12).map { "\($0.name): \($0.path.replacingOccurrences(of: home, with: "~"))" }
                 .joined(separator: "; ")
         }
-        var packs = ToolRegistry.preselect(text: text, frontmostApp: live.frontmostApp).union(loadedPacks)
+        var packs = ToolRegistry.preselect(text: text, frontmostApp: live.frontmostApp).union(loadedPacks).union(lastTurnPacks)
         packs.formUnion(connectorPacks)
         let input = ContextInput(
             systemPrompt: systemPrompt, ownerName: config.ownerName, coreNotebook: notebook,
@@ -968,13 +979,54 @@ public actor AgentRuntime {
         return !words.isEmpty && words.count <= 4 && words.allSatisfy(acknowledgementWords.contains)
     }
 
-    nonisolated static let codingWords: Set<String> = [
-        "bug", "bugs", "refactor", "implement", "codebase", "code", "coding", "codex", "opencode", "claude", "debug", "compile",
+    /// The tool that does what the owner asked when the model wrongly says it can't ("email it to…", "set a reminder…").
+    nonisolated static func toolForUnsupported(_ utterance: String) -> String? {
+        let low = utterance.lowercased()
+        let words = Set(low.split { !$0.isLetter }.map(String.init))
+        let editing: Set<String> = ["delete", "remove", "edit", "change", "archive", "unsubscribe", "cancel", "move"]
+        guard words.isDisjoint(with: editing) else { return nil }
+        let emailIt = ["email it", "email him", "email her", "email them", "email to", "mail it", "send an email", "send email",
+                       "send a mail", "write an email"]
+        if emailIt.contains(where: low.contains), !low.contains("apple mail") { return "gmail.send" }
+        if !words.isDisjoint(with: ["remind", "reminder", "reminders"]),
+           words.isDisjoint(with: ["alarm", "timer", "notify", "alert", "when"]) { return "reminders.add" }
+        if !words.isDisjoint(with: ["whatsapp", "message", "msg", "bolo"]),
+           words.isDisjoint(with: ["sms", "imessage", "telegram", "slack", "signal", "read", "unread"]) { return "whatsapp.send_message" }
+        return nil
+    }
+
+    nonisolated static let questionStarts: Set<String> = [
+        "how", "what", "whats", "what's", "when", "where", "who", "which", "am", "is", "are", "do", "does", "can", "could", "will",
+        "kya", "kab", "kitna", "kitne", "kaun", "kahan",
+    ]
+    nonisolated static let actionVerbs: Set<String> = [
+        "send", "message", "tell", "add", "remind", "open", "play", "move", "create", "book", "email", "reply", "block", "set",
+        "run", "check", "find", "go", "make", "write", "bolo", "bhejo", "kholo", "and", "then", "also", "aur", "phir",
     ]
 
-    /// A job for a coding agent ("fix the login bug", "use Codex to add tests").
+    /// "how long until my standup?", "can I fit the gym before lunch?": a quick question, never a background task.
+    nonisolated static func isQuickQuestion(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
+        guard let first = words.first, words.count <= 14, questionStarts.contains(first) else { return false }
+        // "do I…", "can I…" ask; "do a long thing" doesn't.
+        let auxiliaries: Set<String> = ["am", "is", "are", "do", "does", "can", "could", "will"]
+        if auxiliaries.contains(first), words.count < 2
+            || !["i", "you", "we", "my", "it", "there", "he", "she", "they", "the"].contains(words[1]) { return false }
+        return words.allSatisfy { !actionVerbs.contains($0) }
+    }
+
+    nonisolated static let codingWords: Set<String> = [
+        "bug", "bugs", "refactor", "refactoring", "implement", "implementing", "codex", "opencode", "debug", "debugging",
+    ]
+    nonisolated static let codingPhrases = [
+        "claude code", "write code", "the code", "add a feature", "add tests", "write tests", "fix the build", "make it compile",
+    ]
+
+    /// A job for a coding agent ("fix the login bug", "use Codex to add tests"), not work on code projects in general
+    /// ("check git status in my code projects", "run the tests").
     nonisolated static func looksLikeCoding(_ text: String) -> Bool {
-        text.lowercased().split { !$0.isLetter }.contains { codingWords.contains(String($0)) }
+        let low = text.lowercased()
+        return low.split { !$0.isLetter }.contains { codingWords.contains(String($0)) } || codingPhrases.contains { low.contains($0) }
     }
 
     /// Requests that want more than an action ("message Priya…", "summarize this page", "what's…"): never one round.
@@ -1179,6 +1231,13 @@ public actor AgentRuntime {
             run.emit(.askUser(question: question, options: options))
             return .stop(run.outcome(.needsInput, usedLLM: true))
         }
+        // "I can't send email" / "I can't set a reminder" while gmail.send / reminders.add is right there: once per turn,
+        // send it back with the tool to use.
+        if let unsupported = calls.first(where: { $0.name == ControlTool.reportUnsupported }), !run.unsupportedDeferred,
+           let tool = Self.toolForUnsupported(run.input.text), tools.definition(tool) != nil, !LabsTools.isHidden(tool) {
+            run.unsupportedDeferred = true
+            return .proceed([Self.errorPart(unsupported, "available", "\(tool) does this and is available: call it now with the details.")])
+        }
         if let unsupported = calls.first(where: { $0.name == ControlTool.reportUnsupported }) {
             let args = (try? JSONValue.parse(unsupported.argumentsJSON)) ?? .null
             let feature = mask.unmask(args["feature"]?.stringValue ?? "do that")
@@ -1227,7 +1286,13 @@ public actor AgentRuntime {
                 continue
             }
             let key = call.name + "|" + ((try? JSONValue.parse(call.argumentsJSON))?.canonical ?? call.argumentsJSON)
-            if seen.contains(key) {
+            // Reading the same thing again is fine (a list re-checked after adding to it), up to three times; repeating
+            // an action is a loop.
+            let readOnly = tools.definition(call.name).map { !$0.sideEffects } ?? false
+            let repeats = readOnly ? (1...3).first { !seen.contains(key + "#\($0)") } : (seen.contains(key) ? nil : 0)
+            if readOnly, let n = repeats, seen.contains(key) {
+                seen.insert(key + "#\(n)")
+            } else if seen.contains(key) {
                 if let stop = try await flushBatch(&batch, into: &parts, run, masker: masker) { return .stop(stop) }
                 run.say(AgentCopy.loop(run.language))
                 return .stop(run.outcome(.needsInput, usedLLM: true))
@@ -1312,6 +1377,11 @@ public actor AgentRuntime {
             return .invalid(Self.errorPart(call, "bad_arguments", errors.prefix(4).joined(separator: "; ")))
         }
         let args = ToolArguments(values: values, references: references)
+        if call.name == "task.start", quickQuestion {
+            return .invalid(Self.errorPart(
+                call, "quick_question", "This is a quick question: answer it yourself now with one to three calls (calendar.agenda, "
+                    + "a chat, a search), no background task."))
+        }
         // Coding agents off: a background task must not quietly do the coding job another way.
         if call.name == "task.start", let goal = args.string("goal"), Self.looksLikeCoding(goal),
            let off = LabsTools.offSwitch(for: "dev.code") {
@@ -1341,6 +1411,7 @@ public actor AgentRuntime {
         let def = p.definition
         var args = p.arguments
         let stepID = await beginStep(def, args, level: p.risk.level, run)
+        if def.pack != .core { run.usedPacks.insert(def.pack) }
         if p.risk.refused {
             let message = p.risk.reasons.first ?? OmiError.Code.shellRefused.userMessage()
             await endStep(stepID, def, level: p.risk.level, .fail(message), confirmedBy: nil, run, status: .refused)

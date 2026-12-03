@@ -150,11 +150,12 @@ public struct ToolRegistry: Sendable {
         let words = Self.words(lower)
         func any(_ list: [String]) -> Bool { Self.matches(lower: lower, words: words, list) }
         var packs: Set<ToolPack> = [.core]
-        if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread"]) { packs.insert(.gmail) }
+        if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread", "bill", "statement", "due", "order", "delivery",
+                "booking", "ticket"]) { packs.insert(.gmail) }
         if any(["apple mail", "mail app"]) { packs.insert(.mail) }   // Gmail stays the default for "mail"
         if any(["meeting", "meetings", "calendar", "event", "schedule", "free", "agenda", "kal", "tomorrow", "today",
                 "remind", "invite", "busy", "join", "zoom", "meet"]) { packs.insert(.calendar) }
-        if any(["reminders", "reminder", "todo", "todos", "to-do", "to do", "grocery", "groceries", "checklist"]) {
+        if any(["reminders", "reminder", "remind", "remind me", "yaad dila", "todo", "todos", "to-do", "to do", "grocery", "groceries", "checklist"]) {
             packs.insert(.reminders)
         }
         if any(["volume", "awaaz", "awaz", "louder", "quieter", "softer", "loud", "quiet", "tez", "dheere", "dheema", "mute", "unmute", "battery", "screenshot", "dark", "light mode", "display", "brightness",
@@ -186,11 +187,12 @@ public struct ToolRegistry: Sendable {
                 "reply", "group", "forward", "sister", "brother", "didi", "bhai*", "dad", "mummy", "ping", "wish", "padh*"]) {
             packs.insert(.whatsapp)
         }
-        if any(["chrome", "page", "tab", "tabs", "youtube", "website", "site", "browser", "video", "article", "link", "gist",
+        if any(["chrome", "page", "tab", "tabs", "youtube", "you tube", "yt", "website", "site", "browser", "video", "article", "link", "gist",
                 "profile", "profiles", "incognito", "new window"]) {
             packs.insert(.chrome)
         }
-        if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal"]) { packs.insert(.timeline) }
+        if any(["copied", "copy", "clipboard", "opened", "visited", "was i", "earlier", "yesterday", "kal", "last night", "looking at",
+                "was looking", "i saw", "viewed", "history", "browsing"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
         if any(["shortcut", "shortcuts"]) { packs.insert(.shortcuts) }
         if any(["remind", "reminder", "reminders", "yaad dila", "notify", "let me know", "tell me when", "ping me when", "alert me",
