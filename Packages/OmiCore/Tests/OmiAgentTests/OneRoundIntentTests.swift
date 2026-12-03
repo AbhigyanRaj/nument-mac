@@ -17,6 +17,8 @@ import Testing
         ("search for mechanical keyboards", "web.open_or_search", "Searched Google."),
         ("volume 80", "system.set_volume", "Volume 80."),
         ("open gmail", "apps.open", "Switched to your Gmail tab."),
+        ("pause the video", "chrome.media", "Paused."),
+        ("next song", "spotify.control", "Next track."),
     ])
     func endsWhenTheActionIsTheWholeRequest(_ say: String, _ tool: String, _ summary: String) {
         #expect(AgentRuntime.oneRoundLine(calls: [tool], steps: [done(tool, summary)], utterance: say) == summary)
@@ -32,6 +34,7 @@ import Testing
         ("switch to my Gmail tab", "apps.open", "Opened Google Chrome."),
         ("open gmail", "apps.open", "Opened Google Chrome."),
         ("open chrome in my college profile", "apps.open", "Opened Google Chrome."),
+        ("no, the other one, the lofi version", "chrome.media", "Paused."),
     ])
     func goesBackToTheModelWhenTheRequestWantsMore(_ say: String, _ tool: String, _ summary: String) {
         #expect(AgentRuntime.oneRoundLine(calls: [tool], steps: [done(tool, summary)], utterance: say) == nil)

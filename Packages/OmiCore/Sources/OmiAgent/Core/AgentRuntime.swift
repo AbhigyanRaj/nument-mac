@@ -965,9 +965,14 @@ public actor AgentRuntime {
                                  "dikha", "dikhao", "chalu", "reveal", "visit", "join"]
         let play: Set<String> = ["play", "put", "start", "chala", "chalao", "chalado", "laga", "lagao", "lagado", "baja", "bajao",
                                  "suna", "sunao", "resume"]
+        // Media controls end the turn only when asked for ("pause", "next song"), not as a first step of
+        // "no, the other one, the lofi version" (pause, then play the right one).
+        let control: Set<String> = ["pause", "stop", "resume", "play", "next", "previous", "prev", "skip", "back", "forward",
+                                    "rewind", "seek", "mute", "unmute", "continue", "replay", "restart", "ruk", "roko", "rok",
+                                    "band", "agla", "agle", "pichla", "pichle", "louder", "softer", "volume"]
         return ["apps.open": open, "files.open": open, "files.reveal": open, "links.open": open, "chrome.open": open,
                 "chrome.switch_tab": open, "web.open_or_search": open.union(["search", "google", "look"]), "calendar.join_meeting": open,
-                "youtube.play": play, "spotify.play": play]
+                "youtube.play": play, "spotify.play": play, "chrome.media": control, "spotify.control": control]
     }()
 
     /// The reply for a step made only of one-round actions, each done and verified, when the request asked for
