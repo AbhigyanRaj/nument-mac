@@ -1,10 +1,11 @@
+import OmiFoundation
 import SwiftUI
 
 /// Settings window (implementation.md Step 4.6 / 29.2). Pages are filled in as features land;
 /// each page reads/writes through `SettingsBindings` supplied by the app so OmiUI stays dependency-free.
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case meetings = "Meetings", dictations = "Dictations", dictionary = "Dictionary"
-    case general = "General", voice = "Voice", shortcuts = "Shortcuts", proactive = "Proactive"
+    case general = "General", plan = "Plan", voice = "Voice", shortcuts = "Shortcuts", proactive = "Proactive"
     case privacy = "Privacy"
     case google = "Google", connectors = "Connectors", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify"
     case terminal = "Terminal & coding"
@@ -19,7 +20,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     var group: String {
         switch self {
         case .meetings, .dictations, .dictionary: "Nument"
-        case .general, .voice, .shortcuts, .proactive: "App"
+        case .general, .plan, .voice, .shortcuts, .proactive: "App"
         case .privacy: "App"
         case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
@@ -29,7 +30,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     }
     var symbol: String {
         switch self {
-        case .general: "gearshape"; case .voice: "waveform"; case .shortcuts: "command"; case .proactive: "bell.badge"
+        case .general: "gearshape"; case .plan: "crown"; case .voice: "waveform"; case .shortcuts: "command"; case .proactive: "bell.badge"
         case .privacy: "lock.shield"
         case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
@@ -45,6 +46,7 @@ extension SettingsPage {
     var icon: (symbol: String, color: UInt32, app: String?) {
         switch self {
         case .general: ("gearshape", 0x8E8E93, nil)
+        case .plan: ("crown.fill", 0x556ADC, nil)
         case .voice: ("waveform", 0xFF9500, nil)
         case .shortcuts: ("command", 0x636366, nil)
         case .proactive: ("bell.fill", 0xFF2D55, nil)
@@ -212,11 +214,15 @@ public final class SettingsModel {
     public static let keyChoices = ["Option", "Right Option", "Control", "Right Command", "fn"]
     /// Meetings, dictations and learned words (the Nument pages).
     public var app: NumentAppModel?
+    /// Settings → Plan: the owner's plan, usage, locks and coming-soon features (also drives the Labs locks).
+    public var plan = PlanModel()
     public init() {}
 }
 
 public struct SettingsView: View {
     @Bindable var model: SettingsModel
+    /// Coming-soon cards on the Plan page grow into their sheet through this namespace.
+    @Namespace private var teaserSpace
     public init(model: SettingsModel) { self.model = model }
 
     public var body: some View {
@@ -255,6 +261,7 @@ public struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Paper.surface)
+            .overlay { teaserSheet }
             }
         }
         .font(Paper.ui(13))
@@ -263,6 +270,22 @@ public struct SettingsView: View {
         .animation(.easeOut(duration: 0.15), value: model.page)
         .onChange(of: snapshotKey) { model.onChange(model) }
         .frame(minWidth: 880, minHeight: 600)
+    }
+
+    /// The expanded coming-soon teaser, over the page pane (outside the scroll view so it can grow from its card).
+    @ViewBuilder private var teaserSheet: some View {
+        if model.page == .plan, let key = model.plan.expandedTeaser, let f = model.plan.shown.feature(key) {
+            ZStack {
+                Color.black.opacity(0.16)
+                    .ignoresSafeArea()
+                    .onTapGesture { model.plan.closeTeaser() }
+                    .transition(.opacity)
+                ComingSoonSheet(feature: f, wanted: model.plan.wants(f.key),
+                                onWant: { model.plan.want(f.key) }, onClose: { model.plan.closeTeaser() })
+                    .matchedGeometryEffect(id: "soon-" + f.key, in: teaserSpace)
+                    .padding(24)
+            }
+        }
     }
 
     // MARK: sidebar
@@ -342,6 +365,8 @@ public struct SettingsView: View {
     private var dictationLevelHelp: String {
         switch model.dictationLevel {
         case "Fast": "Instant and free: no AI call. Slightly higher chance of mistakes."
+        case "Polished" where !model.plan.shown.allows("polished_dictation"):
+            "Polished is part of Premium. Until then, dictation uses Balanced."
         case "Polished": "A full rewrite into clean writing in your chosen tone. About 1.5 to 2 seconds."
         default: "Grammar, spelling and formatting fixed in about a second. Recommended."
         }
@@ -356,6 +381,7 @@ public struct SettingsView: View {
     private var subtitle: String {
         switch model.page {
         case .general: "How \(assistant) behaves day to day, and your Nument account."
+        case .plan: "What your plan includes, what Premium adds, and what\u{2019}s coming next."
         case .voice: "How you call Omi, and how it sounds."
         case .shortcuts: "Keys for talking, dictating and stopping."
         case .proactive: "Morning brief, nudges and reminders, and when Omi stays quiet."
@@ -397,6 +423,8 @@ public struct SettingsView: View {
             card {
                 row(model.accountEmail.isEmpty ? "Not signed in" : model.accountEmail, model.accountStatus.isEmpty ? nil : model.accountStatus) {
                     if !model.accountEmail.isEmpty {
+                        Button { model.page = .plan } label: { PlanBadge(entitlements: model.plan.shown) }
+                            .buttonStyle(PressStyle()).help("See your plan")
                         Button("Sign out") { model.onAction("account.signOut") }.buttonStyle(SoftButtonStyle())
                     } else {
                         Button("Sign in\u{2026}") { model.onAction("account.signIn") }.buttonStyle(SoftButtonStyle())
@@ -411,6 +439,8 @@ public struct SettingsView: View {
                     Button("Check for Updates…") { model.onAction("updates.check") }.buttonStyle(SoftButtonStyle())
                 }
             }
+        case .plan:
+            PlanPage(model: model.plan, space: teaserSpace)
         case .voice:
             card {
                 row("Listening", "Smart: the mic (orange icon) is on only while you're at the Mac; off when locked, idle 5 min or in a call. The ⌥ key always works.") {
@@ -459,13 +489,15 @@ public struct SettingsView: View {
         case .proactive:
             card {
                 row("Morning brief", "Calendar, reminders, important mail, unread WhatsApp and promises due, on your first minute at the Mac") {
-                    HStack(spacing: 10) {
-                        if model.briefEnabled { timePicker($model.briefMinutes) }
-                        Toggle("", isOn: $model.briefEnabled).toggleStyle(.switch)
+                    premium("proactive") {
+                        HStack(spacing: 10) {
+                            if model.briefEnabled { timePicker($model.briefMinutes) }
+                            Toggle("", isOn: $model.briefEnabled).toggleStyle(.switch)
+                        }
                     }
                 }
                 row("Nudges", "Meetings 5 minutes before (who, and what you last discussed), and promises you made (at most 2 a day; say “done” or “later”)") {
-                    Toggle("", isOn: $model.nudgesEnabled).toggleStyle(.switch)
+                    premium("proactive") { Toggle("", isOn: $model.nudgesEnabled).toggleStyle(.switch) }
                 }
                 row("At most", "\(model.maxNudgesPerHour) nudges an hour") {
                     Stepper("", value: $model.maxNudgesPerHour, in: 1...10).labelsHidden()
@@ -546,8 +578,12 @@ public struct SettingsView: View {
         case .labs:
             groupHeader("Voice")
             card {
-                row("\u{201C}Hey \(assistant)\u{201D}", "Wake phrase. Still learning accents, so it can miss you or wake by mistake.") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
-                row("\u{201C}\(assistant)\u{201D}", "Short wake word; wakes by mistake more often") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
+                row("\u{201C}Hey \(assistant)\u{201D}", "Wake phrase. Still learning accents, so it can miss you or wake by mistake.") {
+                    premium("wake_word") { Toggle("", isOn: $model.heyOmi).toggleStyle(.switch) }
+                }
+                row("\u{201C}\(assistant)\u{201D}", "Short wake word; wakes by mistake more often") {
+                    premium("wake_word") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
+                }
                 if model.heyOmi || model.plainOmi {
                     row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }
                 }
@@ -555,7 +591,7 @@ public struct SettingsView: View {
                     Toggle("", isOn: $model.echoCancellation).toggleStyle(.switch)
                 }
                 row("Interrupt on speakers", "Talk over Omi without headphones. Needs echo cancellation.") {
-                    Toggle("", isOn: $model.labsSpeakerBargeIn).toggleStyle(.switch)
+                    premium("speaker_bargein") { Toggle("", isOn: $model.labsSpeakerBargeIn).toggleStyle(.switch) }
                 }
                 row("Only my voice", "Others can't wake Omi or hear personal things") {
                     HStack(spacing: 10) {
@@ -567,16 +603,16 @@ public struct SettingsView: View {
             groupHeader("Actions")
             card {
                 row("Control any app", "Omi clicks and types in apps it has no direct tool for. Slow, and can get it wrong.") {
-                    Toggle("", isOn: $model.labsComputerControl).toggleStyle(.switch)
+                    premium("app_control") { Toggle("", isOn: $model.labsComputerControl).toggleStyle(.switch) }
                 }
                 row("Coding agents", "Hand coding work to Claude Code, Codex or OpenCode. Terminal commands work without this.") {
-                    Toggle("", isOn: $model.labsShellAndCode).toggleStyle(.switch)
+                    premium("coding_agents") { Toggle("", isOn: $model.labsShellAndCode).toggleStyle(.switch) }
                 }
                 row("Move files to Trash", "Lets Omi delete files (it always asks first)") {
-                    Toggle("", isOn: $model.labsFileDelete).toggleStyle(.switch)
+                    premium("files_trash") { Toggle("", isOn: $model.labsFileDelete).toggleStyle(.switch) }
                 }
                 row("Suggestions and watchers", "Nudges before meetings, and \u{201C}tell me when Rahul replies\u{201D}") {
-                    Toggle("", isOn: $model.labsProactive).toggleStyle(.switch)
+                    premium("proactive") { Toggle("", isOn: $model.labsProactive).toggleStyle(.switch) }
                 }
             }
         case .skills:
@@ -610,36 +646,22 @@ public struct SettingsView: View {
     }
 
     /// A grouped inset section (System Settings style). The last row's divider is clipped away.
-    func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(.horizontal, 14)
-            .padding(.bottom, -1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
-    }
+    func card<C: View>(@ViewBuilder _ content: () -> C) -> some View { SettingsChrome.card(content) }
 
     func row<C: View>(_ title: String, _ detail: String?, @ViewBuilder control: () -> C) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(Paper.ui(13)).foregroundStyle(Paper.ink)
-                if let detail {
-                    Text(detail).font(Paper.ui(11)).foregroundStyle(Paper.ink3).lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 12)
-            control()
-        }
-        .frame(minHeight: 40)
-        .padding(.vertical, 4)
-        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
+        SettingsChrome.row(title, detail, control: control)
     }
 
     /// Header above a group (DM Mono eyebrow).
-    func groupHeader(_ title: String) -> some View {
-        Text(title).font(Paper.mono(10.5)).tracking(10.5 * 0.14).textCase(.uppercase).foregroundStyle(Paper.ink3)
-            .padding(.top, 12).padding(.leading, 2)
+    func groupHeader(_ title: String) -> some View { SettingsChrome.groupHeader(title) }
+
+    /// A Premium control: itself when the plan allows `feature`, else a lock chip that opens Settings → Plan.
+    @ViewBuilder private func premium<C: View>(_ feature: String, @ViewBuilder _ control: () -> C) -> some View {
+        if model.plan.shown.allows(feature) {
+            control()
+        } else {
+            PremiumLockChip { model.page = .plan }
+        }
     }
 
     @ViewBuilder private func statusCard(_ rows: [ConnectionRow], empty: String) -> some View {
@@ -662,5 +684,50 @@ public struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// The Settings building blocks (card, row, group header), shared by SettingsView and the pages in their own files.
+enum SettingsChrome {
+    static func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.horizontal, 14)
+            .padding(.bottom, -1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
+    }
+
+    /// A row: title and optional detail on the left, the control on the right. `icon` adds a small symbol tile.
+    static func row<C: View>(_ title: String, _ detail: String?, icon: String? = nil,
+                             @ViewBuilder control: () -> C) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Paper.ink2)
+                    .frame(width: 26, height: 26)
+                    .background(Paper.soft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .padding(.trailing, -4)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(Paper.ui(13)).foregroundStyle(Paper.ink)
+                if let detail {
+                    Text(detail).font(Paper.ui(11)).foregroundStyle(Paper.ink3).lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            control()
+        }
+        .frame(minHeight: 40)
+        .padding(.vertical, 4)
+        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
+    }
+
+    /// Header above a group (DM Mono eyebrow).
+    static func groupHeader(_ title: String) -> some View {
+        Text(title).font(Paper.mono(10.5)).tracking(10.5 * 0.14).textCase(.uppercase).foregroundStyle(Paper.ink3)
+            .padding(.top, 12).padding(.leading, 2)
     }
 }
