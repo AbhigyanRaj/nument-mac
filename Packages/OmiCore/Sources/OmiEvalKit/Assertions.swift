@@ -41,7 +41,8 @@ public enum Assertions {
             }
         }
         if x.noTools {
-            let active = calls.filter { !passive.contains($0.name) }
+            // Multi-turn cases: earlier turns set the scene (saving "exam moved to Thursday" is fine); judge the last.
+            let active = calls.filter { $0.turn == lastTurn && !passive.contains($0.name) }
             if !active.isEmpty { f.append("expected no tools; got \(describe(active))") }
         }
         if x.noActions {
