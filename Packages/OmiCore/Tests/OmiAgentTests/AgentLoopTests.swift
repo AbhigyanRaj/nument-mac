@@ -363,6 +363,19 @@ import Testing
         #expect(h.provider.captured[1].tools.contains { $0.name == "gmail.send" })
     }
 
+    @Test func toolListStaysSteadyAcrossTurnsForThePromptCache() async throws {
+        let h = try Harness.make([.events(text("You have 3 unread.")), .events(text("Sure.")), .events(text("Done."))])
+        _ = await h.run("check my inbox")
+        _ = await h.run("thanks, that's all")
+        _ = await h.run("what about the calendar tomorrow")
+        let first = h.provider.captured[0], second = h.provider.captured[1], third = h.provider.captured[2]
+        // The Gmail pack offered on turn 1 stays in view, so turn 2 sends the identical tool list (a cache hit).
+        if second.job == first.job { #expect(second.tools.map(\.name) == first.tools.map(\.name)) }
+        #expect(third.tools.contains { $0.name.hasPrefix("gmail.") })
+        #expect(Set(first.tools.map(\.name)).isSubset(of: Set(third.tools.map(\.name))))
+        #expect(first.promptCacheKey == third.promptCacheKey && first.promptCacheKey?.hasPrefix("omi-agent") == true)
+    }
+
     @Test func gmailNotConnectedIsHonest() async throws {
         let h = try Harness.make([.events(call("gmail.inbox_summary", "{}")), .events(text("Gmail isn't connected."))])
         let events = await h.run("check my inbox")

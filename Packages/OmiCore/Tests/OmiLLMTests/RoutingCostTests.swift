@@ -9,7 +9,7 @@ import Testing
         let table = try routingTableFromRepo()
         let router = Router(table: table, clock: ManualClock())
         let expected: [Job: (String, String?)] = [
-            .agent: ("gpt-6-luna", "gemini-3.8-flash"), .chat: ("gemini-3.5-flash-lite", "gpt-6-luna"),
+            .agent: ("gpt-6-luna", "gemini-3.8-flash"), .chat: ("gpt-6-luna", "gemini-3.5-flash-lite"),
             .vision: ("gemini-3.8-flash", "gpt-6.1-sol"), .hard: ("gpt-6.1-sol", "gemini-4-argon"),
             .polish: ("gemini-2.5-flash-lite", "gpt-6-luna"), .summarize: ("gpt-6-luna", "gemini-3.8-flash"),
             .extractMemory: ("gpt-6-luna", "gemini-3.8-flash"), .classify: ("gpt-6-luna", nil),

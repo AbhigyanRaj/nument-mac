@@ -94,15 +94,15 @@
     },
     "chat": {
       "primary": {
-        "model": "gemini-3.5-flash-lite",
-        "effort": "minimal"
-      },
-      "fallback": {
         "model": "gpt-6-luna",
         "effort": "none"
       },
+      "fallback": {
+        "model": "gemini-3.5-flash-lite",
+        "effort": "minimal"
+      },
       "maxOutputTokens": 800,
-      "note": "small talk / general questions (AgentRuntime ChatRouting; core tools only). Flash-Lite streams the first sentence ~330 ms sooner than Luna (p50 698 vs 1,032 ms)"
+      "note": "small talk / general questions (AgentRuntime ChatRouting; core tools only). Luna: prompt caching makes it ~3x cheaper per call than Flash-Lite (Dec 2026 cost pass); Flash-Lite stays the fallback"
     },
     "vision": {
       "primary": {

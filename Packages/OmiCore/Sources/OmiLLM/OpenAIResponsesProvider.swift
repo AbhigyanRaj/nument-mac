@@ -50,6 +50,8 @@ public struct OpenAIResponsesProvider: LLMProvider {
         var body = JSONObject()
         body["model"] = .string(model.rawValue)
         body["input"] = .array(inputItems(request.messages))
+        // Sorted by name: a stable prefix for the cache, and the order the evals are tuned on (core tools first
+        // made the model skip chrome.read_page for "summarize this page", Dec 2026).
         let tools = request.tools.sorted { $0.name < $1.name }
         if !tools.isEmpty {
             body["tools"] = .array(
@@ -71,6 +73,9 @@ public struct OpenAIResponsesProvider: LLMProvider {
         }
         if let key = request.promptCacheKey {
             body["prompt_cache_key"] = .string(key)
+            // Keep the cached prefix for a day, not ~10 minutes: most Omi turns come after a pause (gateway accepts it
+            // for Luna and Sol, Dec 2026).
+            body["prompt_cache_retention"] = "24h"
         }
         if let format = request.responseFormat {
             body["text"] = [

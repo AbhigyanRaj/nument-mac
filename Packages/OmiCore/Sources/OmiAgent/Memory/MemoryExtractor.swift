@@ -19,6 +19,33 @@ public struct MemoryExtractor: Sendable {
         self.writer = writer ?? MemoryWriter(store: store)
     }
 
+    // MARK: Worth a call?
+
+    /// Words that hint the owner said something about themselves, their people or their plans.
+    static let personalCues: Set<String> = [
+        "i", "i'm", "im", "i've", "ive", "i'll", "i'd", "me", "my", "mine", "myself", "we", "our", "us",
+        "remember", "birthday", "anniversary", "prefer", "favourite", "favorite", "love", "hate", "usually", "always",
+        "never", "wife", "husband", "mom", "mum", "dad", "papa", "maa", "sister", "brother", "friend", "boss", "girlfriend",
+        "boyfriend", "deadline", "exam", "appointment", "meeting", "tomorrow", "tonight", "kal", "yaad",
+        "mera", "meri", "mere", "mujhe", "main", "mai", "hum", "hamara", "hamari", "humara",
+        "मेरा", "मेरी", "मेरे", "मुझे", "मैं", "हम", "हमारा", "हमारी", "याद", "कल",
+    ]
+
+    /// False for a short session of plain commands and small talk ("open FaceTime", "how are you?"): nothing to
+    /// remember, so no extraction call (about a third of sessions). Anything longer, or personal, is extracted.
+    public static func worthExtracting(_ turns: [MemoryTurn], explicitRemember: Bool) -> Bool {
+        if explicitRemember { return true }
+        let said = turns.filter { $0.role == .user }.map(\.text)
+        guard !said.isEmpty else { return false }
+        if said.count > 3 { return true }
+        for text in said {
+            let words = text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’") }
+                .map { $0.replacingOccurrences(of: "’", with: "'") }
+            if words.count > 12 || words.contains(where: personalCues.contains) { return true }
+        }
+        return false
+    }
+
     // MARK: Wire format (what the model returns)
 
     struct Wire: Codable, Sendable {
