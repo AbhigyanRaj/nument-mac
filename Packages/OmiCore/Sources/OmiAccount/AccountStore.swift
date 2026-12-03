@@ -41,11 +41,10 @@ public struct UsageLimits: Codable, Sendable, Equatable {
             f.dateFormat = "h:mm a"
             reset = f.string(from: resetsAt)
         }
-        if let usedInr, let capInr, capInr > 0 {
-            return "Today: \(Self.rupees(usedInr)) of \(Self.rupees(capInr)) · resets \(reset)"
-        }
-        let pct = Int((usedFraction * 100).rounded())
-        return "Today: \(pct)% of your daily allowance · resets \(reset)"
+        // Percent only: owners see how much of today's allowance is used, never rupees.
+        var fraction = usedFraction
+        if let usedInr, let capInr, capInr > 0 { fraction = min(max(usedInr / capInr, 0), 1) }
+        return "Today: \(Int((fraction * 100).rounded()))% of your daily allowance used · resets \(reset)"
     }
 
     /// ₹0, ₹0.004 → "under ₹0.01", ₹0.42, ₹15.

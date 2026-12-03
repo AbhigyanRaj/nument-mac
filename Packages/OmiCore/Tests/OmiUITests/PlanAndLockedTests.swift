@@ -215,15 +215,10 @@ struct PlanSnapshotTests {
             m.name = "Abhigyan"
             m.step = .tour
             m.tourPage = page
-            m.tourPosterTime = TourScenes.poster(page)
-            if page == 3 { m.foundingNumber = 12 }
+            m.tourPosterTime = TeaserScenes.poster(TourCopy.ids[page])
             try host(OnboardingView(model: m, passive: true), size: NSSize(width: OnboardingView.size.width, height: OnboardingView.size.height),
                      "setup-tour-\(page + 1).png")
         }
-        let m = OnboardingModel()
-        m.step = .tour; m.tourPage = 3; m.tourPosterTime = 4.4; m.premiumRequested = true
-        try host(OnboardingView(model: m, passive: true), size: NSSize(width: OnboardingView.size.width, height: OnboardingView.size.height),
-                 "setup-tour-4-requested.png")
     }
 
     @Test func lockedCardStates() throws {

@@ -128,7 +128,7 @@ struct Hero: View {
         case .keys: KeysScene(option: model.optionDown, control: model.controlDown,
                               optionFelt: model.optionFelt, controlFelt: model.controlFelt, assistant: model.assistant)
         case .chrome: ChromeScene(chrome: model.chrome)
-        case .tour: TourScene(page: model.tourPage, t: model.tourPosterTime)
+        case .tour: EmptyView()
         }
     }
 }

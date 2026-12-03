@@ -139,13 +139,8 @@ public final class OnboardingModel {
         if let p = Step(rawValue: step.rawValue - 1) { if p == .tour { tourPage = TourCopy.pages - 1 }; step = p }
     }
 
-    // "What you can do": four pages inside the tour step.
+    // Coming soon: four pages inside the tour step.
     public var tourPage = 0
-    /// Founding member number, shown on the Premium page.
-    public var foundingNumber: Int?
-    /// "Request 7 days free" on the Premium page (the admin gets an email).
-    public var onRequestPremium: () -> Void = {}
-    public var premiumRequested = false
     func tourNext() { if tourPage + 1 < TourCopy.pages { tourPage += 1 } else { next() } }
     /// Snapshots: draw the tour scene at this time instead of animating.
     public var tourPosterTime: Double?
@@ -160,7 +155,7 @@ public final class OnboardingModel {
     public var eyebrow: String {
         switch step {
         case .signIn: "Welcome to Nument"
-        case .tour: "What you can do \u{00B7} \(tourPage + 1) of \(TourCopy.pages)"
+        case .tour: "Coming soon"
         case .done: "All set"
         default: "Step \(step.rawValue) of \(Self.numberedSteps)"
         }
@@ -201,16 +196,23 @@ public struct OnboardingView: View {
         ZStack(alignment: .topLeading) {
             Paper.surface
             // Left column: x 56, y 96.
-            StepColumn(model: model, passive: passive)
-                .id(model.step == .tour ? 100 + model.tourPage : model.step.rawValue)
-                .transition(stepTransition)
-                .frame(width: 372, alignment: .topLeading)
-                .padding(.leading, 56).padding(.top, 96)
-            // Right hero: 330×400, 36 from the right, 70 from the top.
-            Hero(model: model)
-                .frame(width: 330, height: 400)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .offset(x: Self.size.width - 36 - 330, y: 70)
+            if model.step == .tour {
+                // Coming soon: one full page per feature, the teaser large and the words centred.
+                TourPage(model: model)
+                    .id(100 + model.tourPage)
+                    .transition(stepTransition)
+            } else {
+                StepColumn(model: model, passive: passive)
+                    .id(model.step.rawValue)
+                    .transition(stepTransition)
+                    .frame(width: 372, alignment: .topLeading)
+                    .padding(.leading, 56).padding(.top, 96)
+                // Right hero: 330×400, 36 from the right, 70 from the top.
+                Hero(model: model)
+                    .frame(width: 330, height: 400)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .offset(x: Self.size.width - 36 - 330, y: 70)
+            }
             SetupProgress(filled: model.progress)
                 .frame(maxWidth: .infinity).padding(.top, 18)
             footer
@@ -373,7 +375,7 @@ private struct StepColumn: View {
         case .teach: TeachControls(model: model)
         case .keys: EmptyView()
         case .chrome: ChromeControls(model: model)
-        case .tour: tourControls
+        case .tour: EmptyView()
         case .done: doneControls
         }
     }
@@ -425,21 +427,6 @@ private struct StepColumn: View {
 
     private var rule: some View { Rectangle().fill(Paper.hairline).frame(height: 1) }
 
-    private var tourControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if model.tourPage == TourCopy.pages - 1 {
-                if model.premiumRequested { RequestedPill() }
-                if let n = model.foundingNumber {
-                    HStack(spacing: 8) {
-                        FoundingBadge(number: n)
-                        Text("Premium at \u{20B9}99 a month, for life, when payments open.").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
-                    }
-                }
-            }
-            TourDots(page: model.tourPage)
-        }
-    }
-
     private var doneControls: some View {
         HStack(spacing: 8) {
             PaperSwitch(isOn: $model.sendErrorReports, label: "Send anonymous error reports")
@@ -465,7 +452,6 @@ private struct StepColumn: View {
         case .name: pill("Continue", enabled: model.hasName) { model.next() }
         case .permissions: pill("Continue", enabled: model.requiredPermissionsGranted) { model.next() }
         case .keys: pill(model.optionFelt || model.controlFelt ? "Works" : "Continue") { model.next() }
-        case .tour: pill(model.tourPage + 1 < TourCopy.pages ? "Next" : "Continue") { model.tourNext() }
         case .done: pill("Done") { model.finish(model.name) }
         default: pill("Continue") { model.next() }
         }
@@ -479,9 +465,6 @@ private struct StepColumn: View {
         case .teach where !model.enrolled.allSatisfy({ $0 }): quiet("Skip for now") { model.next() }
         case .permissions where !model.requiredPermissionsGranted: quiet("Not working?") { help.toggle() }
         case .keys where !(model.optionFelt && model.controlFelt): quiet("Not working?") { help.toggle() }
-        case .tour where model.tourPage + 1 < TourCopy.pages: quiet("Skip") { model.next() }
-        case .tour where !model.premiumRequested:
-            quiet("Request 7 days free") { withAnimation(.spring(duration: 0.4, bounce: 0.2)) { model.premiumRequested = true }; model.onRequestPremium() }
         default: EmptyView()
         }
     }

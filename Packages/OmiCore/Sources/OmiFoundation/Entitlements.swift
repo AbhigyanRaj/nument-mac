@@ -163,11 +163,11 @@ public struct Entitlements: Codable, Sendable, Equatable {
         return s > 0 ? Int((s / 86_400).rounded(.up)) : 0
     }
 
-    /// "Free", "Student · 5 days left", "Premium · 1 day left", "Admin", plus " · Founding #37" for the first 100.
+    /// "Free", "Student · 5 days left", "Premium · 1 day left", "Admin", plus " · Founding member" for the first 100.
     public func badge(now: Date = Date()) -> String {
         let base = planBadge(now: now)
         guard let n = foundingNumber, plan != .admin else { return base }
-        return base + " · Founding #\(n)"
+        return base + " · Founding member"
     }
 
     private func planBadge(now: Date) -> String {

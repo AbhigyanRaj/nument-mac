@@ -237,9 +237,6 @@ struct PlanHero: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .topTrailing) {
-            if e.isPaidPlan || e.foundingNumber != nil { PastelWash() }
-        }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
@@ -262,25 +259,6 @@ struct PlanHero: View {
                 "Everything in Premium."
             }
         }
-    }
-}
-
-/// A soft pastel glow in the hero's corner for paid and founding owners.
-struct PastelWash: View {
-    var body: some View {
-        // Radial gradients rather than blurred circles: the same softness, no offscreen blur pass.
-        Canvas(rendersAsynchronously: false) { ctx, size in
-            for (hex, x, y, r, a) in [(UInt32(0xA5BBFC), 0.86, 0.05, 170.0, 0.34), (0xF5BDBD, 0.45, -0.1, 140.0, 0.30),
-                                      (0xFAD966, 1.0, 0.75, 130.0, 0.20)] {
-                let c = CGPoint(x: size.width * x, y: size.height * y)
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
-                         with: .radialGradient(Gradient(colors: [Color(hex: hex).opacity(a), Color(hex: hex).opacity(0)]),
-                                               center: c, startRadius: 0, endRadius: r))
-            }
-        }
-        .frame(width: 360, height: 190)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -316,10 +294,10 @@ struct UsageBar: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// "₹1.20 of ₹5", "₹3.40 used".
+    /// "24% used", or "No limit" for admins. Never rupees: owners see how much of the allowance is left, not our cost.
     static func amount(_ u: PlanUsage) -> String {
-        guard let cap = u.cap else { return Rupees.string(u.used, decimals: true) + " used" }
-        return Rupees.string(u.used, decimals: true) + " of " + Rupees.string(cap)
+        guard let f = u.fraction else { return "No limit" }
+        return "\(Int((f * 100).rounded()))% used"
     }
 }
 
@@ -408,7 +386,6 @@ struct PremiumCard: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .topTrailing) { if on { PastelWash() } }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
@@ -430,10 +407,8 @@ struct PremiumCard: View {
     }
 
     @ViewBuilder private func control(_ e: Entitlements) -> some View {
-        if e.plan == .admin {
-            Badge("All on", tone: .green)
-        } else if e.isPaidPlan {
-            Badge(e.plan == .student ? "Student is on" : "Premium is on", tone: .green)
+        if e.isPaidPlan {
+            EmptyView()          // the title already says it is on
         } else if model.requestPending {
             RequestedPill()
         } else {
@@ -469,8 +444,8 @@ struct PremiumCard: View {
         let gst = p.gst == "extra" ? " + GST" : ""
         if e.plan == .admin { return nil }
         let later = e.isPaidPlan ? "After your week: " : "Later: "
-        if let n = e.foundingNumber {
-            return later + "\(Rupees.string(p.foundingMonthly))/month\(gst) for life, as Founding member #\(n). Others pay \(Rupees.string(p.premiumMonthly))."
+        if e.foundingNumber != nil {
+            return later + "\(Rupees.string(p.foundingMonthly))/month\(gst) for life, as a founding member. Others pay \(Rupees.string(p.premiumMonthly))."
         }
         if e.plan == .student {
             return later + "\(Rupees.string(p.studentMonthly))/month\(gst) with your student price."
@@ -525,25 +500,20 @@ public struct PlanBadge: View {
     public var body: some View {
         HStack(spacing: 5) {
             Badge(entitlements.badge(), tone: entitlements.isPaidPlan ? .indigo : .gray)
-            if let n = entitlements.foundingNumber { Badge("Founding #\(n)", tone: .orange) }
+            if entitlements.foundingNumber != nil { Badge("Founding member", tone: .gray) }
         }
     }
 }
 
-/// "Founding member #37": a warm pastel badge with a star.
+/// "Founding member": a quiet outlined label, no icon.
 struct FoundingBadge: View {
     let number: Int
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "star.fill").font(.system(size: 9.5, weight: .bold)).foregroundStyle(Color(hex: 0xB7791F))
-            Text("Founding member #\(number)").font(Paper.ui(11.5, .semibold)).foregroundStyle(Color(hex: 0x7A4E0E))
-        }
-        .padding(.horizontal, 11).frame(height: 26)
-        .background(LinearGradient(colors: [Color(hex: 0xFFF1C9), Color(hex: 0xFFE0C2)], startPoint: .leading, endPoint: .trailing),
-                    in: Capsule())
-        .overlay(Capsule().strokeBorder(Color(hex: 0xE9B65B).opacity(0.45), lineWidth: 1))
-        .help("One of Nument\u{2019}s first 100 members")
-        .accessibilityLabel("Founding member number \(number)")
+        Text("Founding member").font(Paper.ui(11.5, .medium)).foregroundStyle(Paper.ink2)
+            .padding(.horizontal, 10).frame(height: 24)
+            .overlay(Capsule().strokeBorder(Paper.ink4.opacity(0.6), lineWidth: 1))
+            .help("One of Nument\u{2019}s first 100 members (#\(number))")
+            .accessibilityLabel("Founding member")
     }
 }
 

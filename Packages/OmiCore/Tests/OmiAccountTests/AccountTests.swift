@@ -209,9 +209,9 @@ let info = DeviceInfo(appVersion: "1.0.0", build: "7", os: "macOS 26.1.0", model
         cal.timeZone = TimeZone(identifier: "Asia/Kolkata")!
         let midnight = cal.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 0))!
         let l = UsageLimits(usedFraction: 0.4, resetsAt: midnight)
-        #expect(l.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: 40% of your daily allowance · resets 12:00 AM")
+        #expect(l.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: 40% of your daily allowance used · resets 12:00 AM")
         let r = UsageLimits(usedFraction: 0.028, resetsAt: midnight, usedInr: 0.42, capInr: 15)
-        #expect(r.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: ₹0.42 of ₹15 · resets 12:00 AM")
+        #expect(r.summary(timeZone: TimeZone(identifier: "Asia/Kolkata")!) == "Today: 3% of your daily allowance used · resets 12:00 AM")
         #expect(UsageLimits.rupees(0.004) == "under ₹0.01")
         #expect(UsageLimits.rupees(0) == "₹0")
         #expect(UsageLimits(usedFraction: 1.7).usedFraction == 1)
