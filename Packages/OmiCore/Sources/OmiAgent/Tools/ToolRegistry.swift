@@ -154,7 +154,8 @@ public struct ToolRegistry: Sendable {
                 "booking", "ticket"]) { packs.insert(.gmail) }
         if any(["apple mail", "mail app"]) { packs.insert(.mail) }   // Gmail stays the default for "mail"
         if any(["meeting", "meetings", "calendar", "event", "schedule", "free", "agenda", "kal", "tomorrow", "today",
-                "remind", "invite", "busy", "join", "zoom", "meet"]) { packs.insert(.calendar) }
+                "remind", "invite", "busy", "join", "zoom", "meet", "standup", "stand-up", "stand up", "lecture", "lunch",
+                "appointment"]) { packs.insert(.calendar) }
         if any(["reminders", "reminder", "remind", "remind me", "yaad dila", "todo", "todos", "to-do", "to do", "grocery", "groceries", "checklist"]) {
             packs.insert(.reminders)
         }

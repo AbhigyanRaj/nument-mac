@@ -89,6 +89,14 @@ import Testing
                       "check all my projects and tell me which have changes", "open my GitHub and tell me the 7th commit"])
     func notQuickQuestions(_ text: String) { #expect(!AgentRuntime.isQuickQuestion(text)) }
 
+    @Test(arguments: ["in the background, check git status in all my projects", "check all my projects and tell me which have changes",
+                      "go through my unread emails and add reminders for anything I need to do"])
+    func longJobs(_ text: String) { #expect(AgentRuntime.isLongJob(text)) }
+
+    @Test(arguments: ["summarize the flatmates group", "Flatmates group mein kya chal raha hai", "how long do I have before my standup?",
+                      "do a long thing"])
+    func notLongJobs(_ text: String) { #expect(!AgentRuntime.isLongJob(text)) }
+
     @Test func wrongCantsPointAtTheTool() {
         #expect(AgentRuntime.toolForUnsupported("make this more formal and email it to Prof Sharma") == "gmail.send")
         #expect(AgentRuntime.toolForUnsupported("and set another reminder to call him at 6 today") == "reminders.add")

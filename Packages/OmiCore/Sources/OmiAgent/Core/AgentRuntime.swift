@@ -97,6 +97,7 @@ public actor AgentRuntime {
     private var bareAcknowledgement = false
     /// This turn is a short question (no background task for it).
     private var quickQuestion = false
+    private var longJob = false
     private var nudged = false
     /// The last finished task, for feedback from the next turn.
     private var lastTask: (id: String, workflowID: String?, at: Date)?
@@ -486,6 +487,7 @@ public actor AgentRuntime {
         let omiAsked = await working.turns.last { $0.role == .assistant }?.text.contains("?") ?? false
         bareAcknowledgement = Self.isAcknowledgement(text) && !omiAsked
         quickQuestion = Self.isQuickQuestion(text)
+        longJob = Self.isLongJob(text)
         if Self.saysRemember(text) { explicitRemember = true }
         if let id = sessionID, let turns = deps.stores?.turns {
             await persist("turn_append_failed") {
@@ -1015,6 +1017,18 @@ public actor AgentRuntime {
         return words.allSatisfy { !actionVerbs.contains($0) }
     }
 
+    /// "in the background, …", "check all my projects and tell me…", "go through my unread emails and add reminders":
+    /// worth a background task. "summarize the flatmates group" isn't.
+    nonisolated static func isLongJob(_ text: String) -> Bool {
+        let lower = " " + text.lowercased() + " "
+        if ["background", "meanwhile", "jab tak", "while i "].contains(where: lower.contains) { return true }
+        let words = lower.split { !$0.isLetter && $0 != "'" }
+        guard words.count >= 8 else { return false }
+        let joins = [" and ", " then ", "after that", " phir ", " aur ", ", "]
+        let scope = ["all my", "every", " each ", "go through", "saare", " sab "]
+        return joins.contains(where: lower.contains) || scope.contains(where: lower.contains)
+    }
+
     nonisolated static let codingWords: Set<String> = [
         "bug", "bugs", "refactor", "refactoring", "implement", "implementing", "codex", "opencode", "debug", "debugging",
     ]
@@ -1377,10 +1391,12 @@ public actor AgentRuntime {
             return .invalid(Self.errorPart(call, "bad_arguments", errors.prefix(4).joined(separator: "; ")))
         }
         let args = ToolArguments(values: values, references: references)
-        if call.name == "task.start", quickQuestion {
+        // Workers have no task runner (they get "already working on this"); in a normal turn, only long jobs go to the background.
+        if call.name == "task.start", deps.services.backgroundTasks != nil, quickQuestion || !longJob {
             return .invalid(Self.errorPart(
-                call, "quick_question", "This is a quick question: answer it yourself now with one to three calls (calendar.agenda, "
-                    + "a chat, a search), no background task."))
+                call, quickQuestion ? "quick_question" : "not_a_long_job",
+                "Do this now yourself with one to five calls (calendar.agenda, a chat, a search, the terminal) and answer; "
+                    + "background tasks are only for long multi-step jobs."))
         }
         // Coding agents off: a background task must not quietly do the coding job another way.
         if call.name == "task.start", let goal = args.string("goal"), Self.looksLikeCoding(goal),
