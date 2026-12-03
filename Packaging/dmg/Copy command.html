@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Nument</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; background: #FFFFFF; -webkit-font-smoothing: antialiased; }
+body { display: grid; place-items: center; font: 400 14px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #1F1F1F; }
+main { width: 520px; max-width: calc(100vw - 48px); text-align: center; }
+h1 { font: 400 30px "New York", ui-serif, Georgia, serif; letter-spacing: -0.02em; }
+.sub { margin-top: 10px; color: #6B6B6B; }
+.cmd { margin-top: 28px; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 18px; border-radius: 12px;
+       background: #F5F5F6; border: 1px solid #E6E6E8; text-align: left; }
+code { flex: 1; font: 500 14px ui-monospace, "SF Mono", Menlo, monospace; user-select: all; -webkit-user-select: all; }
+.p { color: #A0A0A6; font: 400 14px ui-monospace, "SF Mono", Menlo, monospace; margin-right: -4px; }
+button { min-width: 84px; height: 34px; border: 0; border-radius: 8px; background: #1F1F1F; color: #FFF; font: 500 13px -apple-system, sans-serif; cursor: pointer; }
+button:hover { background: #333; }
+button:focus { outline: none; }
+button.done { background: #556ADC; }
+.next { margin-top: 18px; color: #8A8A8A; font-size: 13px; line-height: 1.6; }
+.next kbd { font: inherit; color: #555; }
+</style></head>
+<body><main>
+<h1>Install Nument</h1>
+<p class="sub">Copy this line, then paste it in Terminal.</p>
+<div class="cmd"><span class="p">$</span><code id="c">xattr -cr /Applications/Nument.app</code><button id="b" autofocus>Copy</button></div>
+<p class="next" id="n">Open Terminal with <kbd>&#8984; Space</kbd>, type Terminal, paste with <kbd>&#8984; V</kbd> and press Return.<br>Then open Nument from Applications.</p>
+</main>
+<script>
+const line = 'xattr -cr /Applications/Nument.app';
+const b = document.getElementById('b');
+function fallback() {
+  const t = document.createElement('textarea'); t.value = line; t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} t.remove(); return ok;
+}
+b.addEventListener('click', async () => {
+  let ok = false;
+  try { await navigator.clipboard.writeText(line); ok = true; } catch (e) { ok = fallback(); }
+  if (ok) { b.textContent = 'Copied'; b.classList.add('done'); setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 2500); }
+  else { const r = document.createRange(); r.selectNodeContents(document.getElementById('c')); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = 'Press ⌘C'; }
+});
+</script>
+</body></html>
