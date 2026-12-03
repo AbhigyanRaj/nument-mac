@@ -72,15 +72,25 @@ final class OmiCursorOverlay {
         }
     }
 
-    /// Indigo for the main cursor; other executors get their own colour so parallel work is easy to follow.
+    /// Sky blue for the main cursor; other executors get their own pastel so parallel work is easy to follow.
     static func tint(for id: String) -> NSColor {
         let palette: [NSColor] = [
-            NSColor(srgbRed: 0.31, green: 0.27, blue: 0.90, alpha: 1),   // indigo
-            NSColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 1),   // teal
-            NSColor(srgbRed: 0.85, green: 0.35, blue: 0.10, alpha: 1),   // orange
+            NSColor(srgbRed: 0.47, green: 0.76, blue: 0.96, alpha: 1),   // sky
+            NSColor(srgbRed: 0.98, green: 0.85, blue: 0.40, alpha: 1),   // butter
+            NSColor(srgbRed: 0.45, green: 0.78, blue: 0.50, alpha: 1),   // mint
+            NSColor(srgbRed: 0.96, green: 0.74, blue: 0.74, alpha: 1),   // blush
+            NSColor(srgbRed: 0.27, green: 0.36, blue: 0.95, alpha: 1),   // blue
+            NSColor(srgbRed: 0.93, green: 0.45, blue: 0.50, alpha: 1),   // coral
         ]
         if id == "omi" { return palette[0] }
         return palette[1 + abs(id.hashValue) % (palette.count - 1)]
+    }
+
+    /// Label colour on a tint: a deep shade of the tint on light pastels, white on strong colours.
+    static func ink(on tint: NSColor) -> NSColor {
+        let c = tint.usingColorSpace(.sRGB) ?? tint
+        let luma = 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent
+        return luma > 0.6 ? c.blended(withFraction: 0.78, of: .black) ?? .black : .white
     }
 
     /// Global top-left point (CGEvent space) → AppKit screen point (bottom-left of the main display).
@@ -143,40 +153,33 @@ final class CursorView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let tip = CursorPanel.tipOffset
-        // Arrow pointer, tip at `tip`.
+        // A very soft shadow keeps the flat shapes readable on busy screens.
+        NSGraphicsContext.current?.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = CGSize(width: 0, height: -0.5)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.16)
+        shadow.set()
+        tint.setFill()
+
+        // Small notched triangle, tip at `tip`.
         let arrow = NSBezierPath()
-        let pts: [CGPoint] = [(0, 0), (0, 19), (4.6, 14.8), (8.2, 22.6), (11.4, 21.2), (7.9, 13.6), (14, 13.6)].map {
-            CGPoint(x: tip.x + $0.0, y: tip.y + $0.1)
-        }
+        let pts: [CGPoint] = [(0, 0), (15, 6), (7.5, 7.5), (6, 15)].map { CGPoint(x: tip.x + $0.0, y: tip.y + $0.1) }
         arrow.move(to: pts[0])
         for p in pts.dropFirst() { arrow.line(to: p) }
         arrow.close()
-        NSGraphicsContext.current?.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 3
-        shadow.shadowOffset = CGSize(width: 0, height: -1)
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
-        shadow.set()
-        tint.setFill()
         arrow.fill()
-        NSGraphicsContext.current?.restoreGraphicsState()
-        NSColor.white.setStroke()
-        arrow.lineWidth = 1.6
-        arrow.stroke()
 
-        // Name tag just below-right of the arrow.
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
+        // Flat name tag just below-right of the arrow.
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
+                                                    .foregroundColor: OmiCursorOverlay.ink(on: tint)]
         let text = label as NSString
         let size = text.size(withAttributes: attrs)
-        let maxWidth = bounds.width - tip.x - 18
-        let pill = CGRect(x: tip.x + 12, y: tip.y + 20, width: min(size.width + 16, maxWidth), height: size.height + 7)
-        let path = NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2)
-        tint.setFill()
-        path.fill()
-        NSColor.white.withAlphaComponent(0.9).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-        text.draw(with: CGRect(x: pill.minX + 8, y: pill.minY + 3.5, width: pill.width - 16, height: size.height),
+        let maxWidth = bounds.width - tip.x - 14
+        let pill = CGRect(x: tip.x + 8, y: tip.y + 16, width: min(size.width + 20, maxWidth), height: size.height + 8)
+        NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+        NSGraphicsContext.current?.restoreGraphicsState()
+        text.draw(with: CGRect(x: pill.minX + 10, y: pill.minY + 4, width: pill.width - 20, height: size.height),
                   options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin], attributes: attrs)
     }
 
