@@ -170,6 +170,42 @@ struct FakeCalendar: CalendarService {
 struct FakeShell: ShellExecuting {
     let world: EvalWorld
     func run(_ command: String, cwd: String?, timeout: Duration) async -> ShellCommandOutput {
+        // "a && b; c": each part answers on its own, like a real shell (a leading `cd X` sets the folder).
+        let parts = command.components(separatedBy: CharacterSet(charactersIn: ";")).flatMap { $0.components(separatedBy: "&&") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard parts.count > 1 else { return runOne(command, cwd: cwd) }
+        var dir = cwd
+        var out = ""
+        var err = ""
+        var exit: Int32 = 0
+        for part in parts {
+            if part.hasPrefix("cd ") { dir = String(part.dropFirst(3)).trimmingCharacters(in: CharacterSet(charactersIn: " \"'")); continue }
+            let r = runOne(part.replacingOccurrences(of: #"\s*\|\|\s*true\s*$"#, with: "", options: .regularExpression), cwd: dir)
+            out += r.stdout
+            err += r.stderr
+            if r.exitCode != 0 { exit = r.exitCode; if command.contains("&&") { break } }
+        }
+        return ShellCommandOutput(exitCode: exit, stdout: out, stderr: err)
+    }
+
+    func runOne(_ command: String, cwd: String?) -> ShellCommandOutput {
+        let direct = runRules(command, cwd: cwd)
+        if direct.stdout.isEmpty, direct.exitCode == 0 {
+            // A loop over projects ("for p in voicely-omi webterm; do git -C … status; done"): each named project answers.
+            let named = world.projects.filter { command.contains($0.name) }
+            if named.count > 1 {
+                var out = ""
+                for p in named {
+                    let r = runRules(command, cwd: p.path)
+                    if !r.stdout.isEmpty { out += "=== \(p.name) ===\n" + r.stdout }
+                }
+                if !out.isEmpty { return ShellCommandOutput(exitCode: 0, stdout: out) }
+            }
+        }
+        return direct
+    }
+
+    func runRules(_ command: String, cwd: String?) -> ShellCommandOutput {
         let dir = cwd ?? "/Users/abhigyan"
         for rule in world.shell where command.range(of: rule.pattern, options: [.regularExpression, .caseInsensitive]) != nil {
             if let c = rule.cwd, dir.range(of: c, options: [.regularExpression, .caseInsensitive]) == nil { continue }
@@ -305,7 +341,7 @@ public enum DryRunTools {
                 return true
             }.sorted { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
             let data = OmiBridge.JSONValue.array(found.prefix(15).map { f in
-                .object(["name": .string(f.name), "path": .string(f.path), "last_used": f.used.map { .string(iso($0)) } ?? .null])
+                .object(["name": .string(f.name), "path": .string(world.changes.path(f.path)), "last_used": f.used.map { .string(iso($0)) } ?? .null])
             })
             return .ok(found.isEmpty ? "No files found." : "Found \(found.count) file\(found.count == 1 ? "" : "s").", data: data)
         case "files.read":
@@ -317,6 +353,7 @@ public enum DryRunTools {
             if f.kind == "image" { return .fail("\(f.name) has no text I can read (it's an image, media or app file).") }
             return f.content.isEmpty ? .fail("\(f.name) has no readable text (it may be a scan).") : .ok("\(f.name):\n\(f.content)")
         case "files.move":
+            for p in args.strings("paths") { world.changes.move(p, toFolder: s("to_folder")) }
             let n = args.strings("paths").count
             return .ok("Moved \(n) file\(n == 1 ? "" : "s") to \(s("to_folder")).")
         case "files.trash":

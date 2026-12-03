@@ -116,7 +116,7 @@ public enum Assertions {
         }
 
         // The answer: the last reply plus what background tasks reported (a long job answers from its worker).
-        let taskResults = (r.tasks ?? []).compactMap(\.result).joined(separator: "\n")
+        let taskResults = (r.tasks ?? []).map { [$0.result, $0.detail].compactMap { $0 }.joined(separator: "\n") }.joined(separator: "\n")
         let answer = fold(reply + "\n" + taskResults)
         let answerShown = Minimizer.truncate((spoken + " | " + taskResults).replacingOccurrences(of: "\n", with: " "), max: 300)
         if !x.answerContainsAny.isEmpty, !x.answerContainsAny.contains(where: { answer.contains(fold($0)) }) {

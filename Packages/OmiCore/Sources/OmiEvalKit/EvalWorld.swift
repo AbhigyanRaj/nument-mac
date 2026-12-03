@@ -1,6 +1,7 @@
 import Foundation
 import OmiResolve
 import OmiTools
+import Synchronization
 
 /// The fake world a case runs in: contacts, chats, inbox, calendar, files, pages, shell outputs, memories.
 /// Built from `Evals/fixtures/base.yaml`, the case's named fixtures and its inline `world:` overrides (in that order).
@@ -83,6 +84,8 @@ public struct EvalWorld: Sendable {
     /// GitHub: "owner/name" repos and each repo's commit messages, newest first (`github: { repos, commits }`).
     public var repos: [String] = []
     public var commits: [String: [String]] = [:]
+    /// What the case changed (files moved), so later reads see it.
+    public let changes = WorldChanges()
     /// web.search answers: the first rule whose regex matches the query (`web: [{ match, text }]`).
     public var web: [(match: String, text: String)] = []
 
@@ -150,6 +153,15 @@ public struct EvalWorld: Sendable {
         world.web = (tree["web"]?.items ?? []).map { (match: $0["match"]?.string ?? ".*", text: $0["text"]?.string ?? "") }
         return world
     }
+}
+
+/// Changes a case makes to its fake world (per case, shared by the main turn and background workers).
+public final class WorldChanges: Sendable {
+    private let moved = Synchronization.Mutex<[String: String]>([:])
+    func move(_ path: String, toFolder folder: String) {
+        moved.withLock { $0[path] = (folder as NSString).appendingPathComponent((path as NSString).lastPathComponent) }
+    }
+    func path(_ original: String) -> String { moved.withLock { $0[original] ?? original } }
 }
 
 /// "today 15:00", "tomorrow 10:30", "yesterday", "+3d 09:00", "-2h", or ISO 8601 (Asia/Kolkata).

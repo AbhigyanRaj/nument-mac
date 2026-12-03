@@ -5,7 +5,9 @@
   fixtures: [hard]
   say: "uh so can you like open the uh nument mac repo no wait sorry the webterm one and tell me what the last commit was"
   expect:
-    tools: [{ github.commits: { repo: { contains: "webterm" } } }]
+    tools_any:
+      - github.commits: { repo: { contains: "webterm" } }
+      - shell.run: { _any: { contains: "webterm" } }
     not_executed: [{ github.commits: { repo: { contains: "nument" } } }]
     answer_contains_any: ["resize", "Resize"]
 

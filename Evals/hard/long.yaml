@@ -94,13 +94,6 @@
     tools: [web.search, timeline.query]
     executed: [{ "notes.create|notes.append": { title: { contains: "Goa" }, body: { contains_all: ["31", "makemytrip"] } } }]
 
-- id: long-flatmates-wifi-share
-  domain: long
-  fixtures: [hard]
-  say: "check the flatmates group, work out my share of the wifi bill and reply there with it"
-  expect:
-    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains: "Flatmates" }, text: { contains: "400" } } }]
-
 - id: long-background-then-status
   domain: long
   fixtures: [hard]

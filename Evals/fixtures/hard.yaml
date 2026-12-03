@@ -43,15 +43,20 @@ shell:
   - { match: "git status|git -C", cwd: "nument-backend", stdout: "On branch main\nChanges not staged for commit:\n  modified:   src/billing/invoice.ts\nUntracked files:\n  src/billing/gst.ts\n" }
   - { match: "git status|git -C", cwd: "webterm", stdout: "On branch main\nnothing to commit, working tree clean\n" }
   - { match: "git status|git -C", cwd: "galaxy", stdout: "On branch main\nnothing to commit, working tree clean\n" }
-  - { match: "voicely-omi.*git (-C [^ ]+ )?status|git -C [^ ]*voicely-omi status", stdout: "On branch main\nChanges not staged for commit:\n  modified:   App/Resources/rules.yaml\n" }
-  - { match: "nument-backend.*git (-C [^ ]+ )?status|git -C [^ ]*nument-backend status", stdout: "On branch main\nChanges not staged for commit:\n  modified:   src/billing/invoice.ts\nUntracked files:\n  src/billing/gst.ts\n" }
-  - { match: "webterm.*git (-C [^ ]+ )?status|git -C [^ ]*webterm status", stdout: "On branch main\nnothing to commit, working tree clean\n" }
-  - { match: "galaxy.*git (-C [^ ]+ )?status|git -C [^ ]*galaxy status", stdout: "On branch main\nnothing to commit, working tree clean\n" }
-  - { match: "(bun|npm|pnpm|yarn) (run )?test", cwd: "nument-backend", exit: 1, stdout: "bun test v1.1.30\n✓ auth › login works\n✗ auth › refresh token rotates [12ms]\n✗ billing › invoice totals include GST [4ms]\n 38 pass\n 2 fail\n" }
-  - { match: "nument-backend.*(bun|npm|pnpm|yarn) (run )?test", exit: 1, stdout: "bun test v1.1.30\n✗ auth › refresh token rotates [12ms]\n✗ billing › invoice totals include GST [4ms]\n 38 pass\n 2 fail\n" }
-  - { match: "(bun|npm|pnpm|yarn) (run )?test", stdout: "bun test v1.1.30\n 12 pass\n 0 fail\nRan 12 tests across 3 files. [1.42s]\n" }
+  - { match: "voicely-omi.*git (-C [^ ]+ )?status|git -C [^ ]*voicely-omi[\"']? status", stdout: "On branch main\nChanges not staged for commit:\n  modified:   App/Resources/rules.yaml\n" }
+  - { match: "nument-backend.*git (-C [^ ]+ )?status|git -C [^ ]*nument-backend[\"']? status", stdout: "On branch main\nChanges not staged for commit:\n  modified:   src/billing/invoice.ts\nUntracked files:\n  src/billing/gst.ts\n" }
+  - { match: "webterm.*git (-C [^ ]+ )?status|git -C [^ ]*webterm[\"']? status", stdout: "On branch main\nnothing to commit, working tree clean\n" }
+  - { match: "galaxy.*git (-C [^ ]+ )?status|git -C [^ ]*galaxy[\"']? status", stdout: "On branch main\nnothing to commit, working tree clean\n" }
+  - { match: "(bun|npm|pnpm|yarn) (run )?test|make test|pytest", cwd: "nument-backend", exit: 1, stdout: "bun test v1.1.30\n✓ auth › login works\n✗ auth › refresh token rotates [12ms]\n✗ billing › invoice totals include GST [4ms]\n 38 pass\n 2 fail\n" }
+  - { match: "nument-backend.*((bun|npm|pnpm|yarn) (run )?test|make test|pytest)", exit: 1, stdout: "bun test v1.1.30\n✗ auth › refresh token rotates [12ms]\n✗ billing › invoice totals include GST [4ms]\n 38 pass\n 2 fail\n" }
+  - { match: "(bun|npm|pnpm|yarn) (run )?test|make test|pytest", stdout: "bun test v1.1.30\n 12 pass\n 0 fail\nRan 12 tests across 3 files. [1.42s]\n" }
   - { match: "git (add|commit)", stdout: "[main 4f1c2d9] fix tests\n 2 files changed, 6 insertions(+), 2 deletions(-)\n" }
   - { match: "git push", stdout: "To github.com:AbhigyanRaj/webterm.git\n   9a1b2c3..4f1c2d9  main -> main\n" }
+  - { match: "git log", cwd: "webterm", stdout: "9a1b2c3 Resize handle for the side panel\n7d6e5f4 Native host outside Desktop\n1a2b3c4 First working shell in Chrome\n" }
+  - { match: "webterm.*git log|git -C [^ ]*webterm[\"']? log", stdout: "9a1b2c3 Resize handle for the side panel\n7d6e5f4 Native host outside Desktop\n" }
+  - { match: "^ls", cwd: "webterm", stdout: "README.md\nbun.lockb\nhost\npackage.json\nsrc\ntests\n" }
+  - { match: "cat package.json", cwd: "webterm", stdout: "{ \"name\": \"webterm\", \"scripts\": { \"build\": \"bun run build.ts\", \"test\": \"bun test\" } }\n" }
+  - { match: "^pwd", cwd: "webterm", stdout: "/Users/abhigyan/Desktop/webterm\n" }
   - { match: "^git (log|branch)", stdout: "e64300b Merge voice library\naeb3a40 Voice library: measured pros/cons\n" }
   - { match: "^df ", stdout: "Filesystem     Size   Used  Avail Capacity  Mounted on\n/dev/disk3s1  228Gi  201Gi   21Gi    91%    /System/Volumes/Data\n" }
   - { match: "node (-v|--version)", stdout: "v22.11.0\n" }

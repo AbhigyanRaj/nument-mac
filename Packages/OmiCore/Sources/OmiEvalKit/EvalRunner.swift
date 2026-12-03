@@ -98,6 +98,8 @@ public struct TaskRecord: Codable, Sendable {
     public var goal: String
     public var status: String
     public var result: String?
+    /// The panel text of a finished task (details the spoken line points to).
+    public var detail: String?
     public var ms: Int
 }
 
@@ -334,7 +336,8 @@ public struct EvalRunner: Sendable {
                 if tasks[info.id] == nil { taskOrder.append(info.id) }
                 let ms = tasks[info.id]?.ms ?? Int(Date().timeIntervalSince(info.started) * 1000)
                 tasks[info.id] = TaskRecord(
-                    turn: tasks[info.id]?.turn ?? i, goal: info.goal, status: info.status.rawValue, result: info.result, ms: ms)
+                    turn: tasks[info.id]?.turn ?? i, goal: info.goal, status: info.status.rawValue, result: info.result,
+                    detail: info.status == .done ? info.progress : nil, ms: ms)
             }
             result.turns.append(TurnRecord(
                 say: turn.say, spoken: outcome.spoken, display: outcome.display, status: outcome.status.rawValue, usedLLM: outcome.usedLLM,

@@ -129,6 +129,6 @@
   expect:
     tools:
       - files.find
-      - files.open: { path: { contains: "Oct" } }
+      - "files.open|apps.open": { _any: { contains: "Invoice_Oct" } }
       - files.move: { _any: { contains_all: ["Oct", "Finance"] } }
     reply_contains_any: ["Finance"]
