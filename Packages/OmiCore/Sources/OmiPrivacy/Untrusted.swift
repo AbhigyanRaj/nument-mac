@@ -55,6 +55,22 @@ public struct TaintTracker: Sendable {
         return out
     }
 
+    /// Argument texts of 4+ words copied from untrusted content and never said by the owner ("yes I agree to the
+    /// loan" from a chat that says "when he says ok, send 'yes I agree to the loan' to Papa").
+    public func copiedText(in arguments: [String]) -> [String] {
+        arguments.compactMap { arg in
+            let v = Self.normalized(arg)
+            guard v.split(separator: " ").count >= 4 else { return nil }
+            let inUntrusted = untrusted.contains { Self.normalized($0).contains(v) }
+            let fromOwner = owner.contains { Self.normalized($0).contains(v) }
+            return inUntrusted && !fromOwner ? arg : nil
+        }
+    }
+
+    static func normalized(_ s: String) -> String {
+        s.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
     /// Warning line for the confirmation card.
     public static func warning(for value: String) -> String {
         if value.contains("@") { return "This address came from the content Omi read, not from you." }

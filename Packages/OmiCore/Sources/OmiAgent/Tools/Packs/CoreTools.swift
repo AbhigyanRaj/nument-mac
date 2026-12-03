@@ -257,14 +257,17 @@ enum CoreTools {
 
     static let loadTools = makeLoadTools(extra: [])
 
-    /// `tools.load` with connector packs added (Notion, Linear…) after the built-in ones.
-    static func makeLoadTools(extra: [DynamicPack]) -> ToolDefinition {
-        let guide = extra.isEmpty ? packGuide
-            : packGuide + " Connected apps: " + extra.map(\.guide).joined(separator: ", ") + "."
+    /// `tools.load` with connector packs added (Notion, Linear…) after the built-in ones. With the tool index on
+    /// (`builtIn: false`) built-in tools are called by name, so only connected apps are offered: listing every
+    /// built-in pack made the model load packs it already had.
+    static func makeLoadTools(extra: [DynamicPack], builtIn: Bool = true) -> ToolDefinition {
+        let connected = extra.map(\.guide).joined(separator: ", ")
+        let guide = !builtIn ? connected : extra.isEmpty ? packGuide : packGuide + " Connected apps: " + connected + "."
         return ToolDefinition(
             name: ControlTool.loadTools,
-            description: "Load another pack of tools (only if the tool you need isn't listed already): " + guide,
-            schema: .object([.init("pack", .string(enumValues: loadablePacks + extra.map(\.pack.rawValue)))]),
+            description: builtIn ? "Load another pack of tools (only if the tool you need isn't listed already): " + guide
+                : "Load a connected app's tools (built-in tools are called by name, never loaded): " + guide + ".",
+            schema: .object([.init("pack", .string(enumValues: (builtIn ? loadablePacks : []) + extra.map(\.pack.rawValue)))]),
             risk: .safe, pack: .core, execute: ToolKit.handledByRuntime)
     }
 }

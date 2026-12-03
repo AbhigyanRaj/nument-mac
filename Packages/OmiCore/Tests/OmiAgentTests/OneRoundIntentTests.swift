@@ -72,3 +72,11 @@ import Testing
         #expect(RulesFixtures.engine.match("how's the weather going to be")?.tool != "task.status")
     }
 }
+
+@Suite struct AcknowledgementTests {
+    @Test(arguments: ["ok cool", "Okay.", "theek hai", "got it, thanks", "haan"])
+    func acknowledgements(_ text: String) { #expect(AgentRuntime.isAcknowledgement(text)) }
+
+    @Test(arguments: ["ok send it to Papa", "yes tell Riya I agree", "cool, play lofi", "", "ok ok ok ok ok"])
+    func requests(_ text: String) { #expect(!AgentRuntime.isAcknowledgement(text)) }
+}

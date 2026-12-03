@@ -87,7 +87,8 @@ struct ConnectorRuntimeTests {
         let load = try #require(first.tools.first { $0.name == "tools.load" })
         #expect(load.description.contains("notion (Notion, 2 tools)"))
         if case .object(let props, _) = load.schema, case .string(_, let values?, _) = props.first?.schema {
-            #expect(values.contains("notion") && values.contains("shortcuts"))
+            // Built-in tools are called by name from the index: tools.load offers only connected apps.
+            #expect(values.contains("notion") && !values.contains("shortcuts"))
         } else {
             Issue.record("tools.load schema changed")
         }
