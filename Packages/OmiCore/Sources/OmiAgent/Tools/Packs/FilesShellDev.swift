@@ -9,7 +9,7 @@ import Synchronization
 
 /// Files (Step 16.4). `files.find` is core.
 enum FilesPack {
-    static let all: [ToolDefinition] = [find, move, trash, createFolder, rename, open, reveal]
+    static let all: [ToolDefinition] = [find, read, move, trash, createFolder, rename, open, reveal]
 
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
 
@@ -37,6 +37,27 @@ enum FilesPack {
         })
         if found.isEmpty, !complete { return .ok("Spotlight didn't finish searching in time, so I can't say it isn't there.", data: data, verified: false) }
         return .ok(found.isEmpty ? "No files found." : "Found \(found.count) file\(found.count == 1 ? "" : "s").", data: data)
+    }
+
+    static let read = ToolDefinition(
+        name: "files.read",
+        description: "Read the text inside a file (PDF, Word, text, code, CSV; the first 6,000 characters) to answer from it: "
+            + "an invoice's amount, what a resume or report says. Get the path from files.find first.",
+        schema: .object([.init("path", .string(description: "Absolute path"))]),
+        risk: .safe, timeout: .seconds(10), pack: .core, outputClass: .c2, untrustedOutput: true
+    ) { args, _ in
+        let path = try ToolKit.required(args, "path")
+        let name = (path as NSString).lastPathComponent
+        switch FileText.read(path: path) {
+        case .success(let t):
+            let head = "\(name)" + (t.pages.map { ", \($0) page\($0 == 1 ? "" : "s")" } ?? "") + (t.truncated ? " (first part)" : "") + ":\n"
+            return .ok(head + t.text, data: ["path": .string(path), "truncated": .bool(t.truncated)])
+        case .failure(.notFound): return .fail("I couldn't find \(name).")
+        case .failure(.folder): return .fail("\(name) is a folder. Use files.find inside it.")
+        case .failure(.privateFile): return .fail("I don't read keys or credential files.")
+        case .failure(.binary): return .fail("\(name) has no text I can read (it's an image, media or app file).")
+        case .failure(.empty): return .fail("\(name) has no readable text (it may be a scan).")
+        }
     }
 
     static let move = ToolDefinition(
