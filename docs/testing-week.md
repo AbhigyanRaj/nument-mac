@@ -5,8 +5,9 @@ called **Omi** (you can rename it in setup). This build is invite-only.
 
 ## Install (2 minutes)
 1. Drag **Nument** into **Applications** (the window you're looking at).
-2. **First time only:** open Applications, **right-click Nument → Open**, then click **Open** in the warning.
-   (This tester build isn't notarized by Apple yet, so a plain double-click is blocked the first time.)
+2. **First time only:** open Terminal (⌘ Space, type Terminal), paste `xattr -cr /Applications/Nument.app` and press
+   Return. Then open Nument from Applications. (Nument isn't notarized by Apple yet, so macOS blocks the first open
+   without this line. Updates install on their own after that.)
 3. Nument lives in the menu bar (▮▮▮ icon, top right), not in the Dock.
 
 ## First open (about 3 minutes)
