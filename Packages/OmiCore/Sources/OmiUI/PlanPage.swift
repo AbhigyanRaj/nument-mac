@@ -126,22 +126,16 @@ struct PlanPage: View {
         let e = model.shown
         let catalog = e.catalogOrBuiltIn
         VStack(alignment: .leading, spacing: 14) {
-            if model.entitlements.isAdmin { seeAsCard }
             PlanHero(entitlements: e, today: model.today, month: model.month, previewing: model.seeAs != nil)
-            if e.premiumTries > 0 && !e.isPaidPlan { triesCallout(e.premiumTries) }
-            if e.plan != .admin { PlanOffer(model: model, entitlements: e) }
-
-            SettingsChrome.groupHeader("Free \u{00B7} always included")
-            FeatureGrid(features: catalog.filter { $0.tier == .free }) { _ in true }
-
-            SettingsChrome.groupHeader(e.isPaidPlan ? "Premium \u{00B7} on" : "Premium")
-            FeatureGrid(features: catalog.filter { $0.tier == .premium }) { e.allows($0) }
+            PremiumCard(model: model, entitlements: e, premium: catalog.filter { $0.tier == .premium })
+            FreeIncluded(features: catalog.filter { $0.tier == .free })
 
             HStack(alignment: .firstTextBaseline) {
                 SettingsChrome.groupHeader("Coming soon")
                 Spacer()
                 Text("Tap one to see it. Ask for the ones you want.").font(Paper.ui(11)).foregroundStyle(Paper.ink3)
             }
+            .padding(.top, 6)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 12) {
                 ForEach(catalog.filter { $0.tier == .soon }) { f in
                     ZStack {
@@ -157,78 +151,49 @@ struct PlanPage: View {
                 }
             }
 
-            Text("Prices are in rupees; GST is added at checkout. Payments open after launch. Free stays free.")
-                .font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).padding(.top, 4)
+            if model.entitlements.isAdmin { seeAsCard.padding(.top, 10) }
         }
     }
 
+    /// Admin only, at the bottom: see the app as another plan.
     private var seeAsCard: some View {
         SettingsChrome.card {
-            SettingsChrome.row("See the app as", "Preview what each plan sees, here and in Omi. Only admins see this.",
-                               icon: "eye") {
+            SettingsChrome.row("See the app as", "Admin only. Preview what each plan sees, here and in Omi.", icon: "eye") {
                 Picker("", selection: Binding(get: { model.seeAs ?? .admin }, set: { model.setSeeAs($0) })) {
-                    ForEach(Entitlements.Plan.allCases, id: \.self) { p in Text(p.rawValue.capitalized).tag(p) }
+                    ForEach(Entitlements.Plan.allCases, id: \.self) { p in Text(PlanHero.name(p)).tag(p) }
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 290)
             }
         }
     }
-
-    private func triesCallout(_ n: Int) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(Paper.accent)
-                .frame(width: 30, height: 30).background(Paper.surface, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text("You asked for \(n) Premium \(n == 1 ? "thing" : "things") this week")
-                    .font(Paper.ui(13, .medium)).foregroundStyle(Paper.ink)
-                Text("Request 7 days of Premium and Omi does them for you.").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(Paper.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Paper.accent.opacity(0.14), lineWidth: 1))
-    }
 }
 
-/// Features in two columns inside a Settings card: icon, title, blurb, then a check (included) or a lock.
-struct FeatureGrid: View {
+/// What Free always includes, as small chips with a check.
+struct FreeIncluded: View {
     let features: [Entitlements.Feature]
-    let isOn: (String) -> Bool
-
     var body: some View {
-        SettingsChrome.card {
-            Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 0) {
-                ForEach(Array(stride(from: 0, to: features.count, by: 2)), id: \.self) { i in
-                    GridRow {
-                        cell(features[i])
-                        if i + 1 < features.count { cell(features[i + 1]) } else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Eyebrow("Always free")
+                Text("No limits on time, just a daily allowance.").font(Paper.ui(11.5)).foregroundStyle(Paper.ink3)
+            }
+            FlowLayout(spacing: 7, lineSpacing: 7) {
+                ForEach(features) { f in
+                    HStack(spacing: 6) {
+                        Image(systemName: FeatureCopy.icon(f.key)).font(.system(size: 10, weight: .medium)).foregroundStyle(Paper.ink3)
+                        Text(f.title).font(Paper.ui(12)).foregroundStyle(Paper.ink2)
                     }
+                    .padding(.horizontal, 10).frame(height: 26)
+                    .background(Paper.soft, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Paper.hairline, lineWidth: 1))
+                    .help(f.blurb)
                 }
             }
         }
-    }
-
-    private func cell(_ f: Entitlements.Feature) -> some View {
-        let on = isOn(f.key)
-        return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: FeatureCopy.icon(f.key)).font(.system(size: 11, weight: .medium))
-                .foregroundStyle(on ? Paper.ink2 : Paper.ink3)
-                .frame(width: 26, height: 26)
-                .background(Paper.soft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(f.title).font(Paper.ui(12.5, .medium)).foregroundStyle(on ? Paper.ink : Paper.ink2).lineLimit(1)
-                Text(f.blurb).font(Paper.ui(11)).foregroundStyle(Paper.ink3).lineSpacing(1)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 6)
-            Group { if on { IncludedMark() } else { LockMark() } }.padding(.top, 4)
-        }
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .overlay(alignment: .bottom) { Rectangle().fill(Paper.hairline).frame(height: 1) }
-        .accessibilityElement(children: .combine)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
     }
 }
 
@@ -287,12 +252,12 @@ struct PlanHero: View {
 
     static func line(_ e: Entitlements) -> String {
         switch e.plan {
-        case .free: "Dictation, Omi, your Mac, mail, calendar, files, music and meetings. Free for good."
+        case .free: "Dictation, Omi and your Mac. Free for good."
         case .admin: "Everything Nument can do, with no limits."
         case .premium, .student:
             if let d = e.daysLeft() {
-                d == 0 ? "Your Premium week ends today. You go back to Free, and keep everything you made."
-                    : "Everything in Premium for \(d) more \(d == 1 ? "day" : "days"). Then you go back to Free, and keep everything you made."
+                d == 0 ? "Your Premium week ends today. Then back to Free; you keep everything you made."
+                    : "Premium for \(d) more \(d == 1 ? "day" : "days"). Then back to Free; you keep everything you made."
             } else {
                 "Everything in Premium."
             }
@@ -372,90 +337,149 @@ enum Rupees {
     static func string(_ v: Int) -> String { string(Double(v)) }
 }
 
-// MARK: - The Premium offer: prices, anchoring, Request
+// MARK: - Premium: what it adds, Request, prices
 
-struct PlanOffer: View {
+/// One card: six highlights, Request (or the plan's state), one price line, and the full list on demand.
+struct PremiumCard: View {
     @Bindable var model: PlanModel
     let entitlements: Entitlements
+    let premium: [Entitlements.Feature]
+    @State private var showAll = false
+
+    static let highlights = ["whatsapp", "web_answers", "app_control", "email_send", "polished_dictation", "wake_word"]
+    static let short: [String: String] = ["whatsapp": "WhatsApp", "web_answers": "Live web answers", "app_control": "Omi cursor",
+                                          "email_send": "Send email", "polished_dictation": "Polished writing",
+                                          "wake_word": "\u{201C}Omi\u{201D} wake word"]
 
     var body: some View {
         let e = entitlements
-        let p = e.prices
-        let gst = p.gst == "extra" ? " + GST" : ""
-        VStack(alignment: .leading, spacing: 14) {
+        let on = e.isPaidPlan
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Eyebrow(e.foundingNumber != nil ? "Your founding price" : (e.isPaidPlan ? "After your free week" : "Premium"))
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(Rupees.string(e.foundingNumber != nil ? p.foundingMonthly : p.premiumMonthly))
-                            .font(Paper.title(34)).tracking(-0.8).foregroundStyle(Paper.ink)
-                        Text("/month" + gst).font(Paper.ui(12.5)).foregroundStyle(Paper.ink3)
-                        if e.foundingNumber != nil {
-                            Text(Rupees.string(p.premiumMonthly)).font(Paper.ui(13)).strikethrough().foregroundStyle(Paper.ink4)
-                                .padding(.leading, 4)
-                        }
+                VStack(alignment: .leading, spacing: 5) {
+                    Eyebrow("Premium")
+                    Text(Self.title(e)).font(Paper.title(24)).tracking(-0.5).foregroundStyle(Paper.ink)
+                    Text(Self.subtitle(e)).font(Paper.ui(12.5)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
+                    if e.premiumTries > 0 && !on {
+                        Text("You asked for \(e.premiumTries) Premium \(e.premiumTries == 1 ? "thing" : "things") this week.")
+                            .font(Paper.ui(12, .medium)).foregroundStyle(Paper.accent).padding(.top, 2)
                     }
-                    Text(subline(e)).font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                requestControl(e).padding(.top, 4)
+                control(e).padding(.top, 4)
             }
-            FlowLayout(spacing: 7, lineSpacing: 7) {
-                if e.foundingNumber == nil {
-                    if e.studentEligible {
-                        PriceChip(text: "Student \(Rupees.string(p.studentMonthly)), 50% off", highlight: true, symbol: "graduationcap.fill")
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(Self.highlights, id: \.self) { key in tile(key, on: on) }
+            }
+
+            if showAll {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .leading), count: 2), alignment: .leading, spacing: 9) {
+                    ForEach(premium.filter { !Self.highlights.contains($0.key) }) { f in
+                        HStack(spacing: 8) {
+                            Image(systemName: FeatureCopy.icon(f.key)).font(.system(size: 10, weight: .medium)).foregroundStyle(Paper.ink3)
+                                .frame(width: 16)
+                            Text(f.title).font(Paper.ui(12)).foregroundStyle(Paper.ink2).lineLimit(1)
+                        }
+                        .help(f.blurb)
                     }
-                    PriceChip(text: "Yearly \(Rupees.string(p.premiumYearly)) \u{00B7} 2 months free")
-                } else {
-                    PriceChip(text: "Locked in for life", highlight: true, symbol: "lock.fill")
-                    PriceChip(text: "Others pay \(Rupees.string(p.premiumMonthly))")
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if let price = Self.priceLine(e) {
+                    Text(price).font(Paper.ui(11.5)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    withAnimation(.spring(duration: 0.35, bounce: 0.1)) { showAll.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(showAll ? "Show less" : "See all \(premium.count)")
+                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(showAll ? 180 : 0))
+                    }
+                    .font(Paper.ui(11.5, .medium)).foregroundStyle(Paper.ink2)
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(.top, 12)
+            .overlay(alignment: .top) { Rectangle().fill(Paper.hairline).frame(height: 1) }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .topTrailing) { if on { PastelWash() } }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Paper.hairline, lineWidth: 1))
     }
 
-    private func subline(_ e: Entitlements) -> String {
-        if let n = e.foundingNumber { return "Premium at \(Rupees.string(e.prices.foundingMonthly)) a month, forever, as Founding member #\(n)." }
-        if e.isPaidPlan { return "Payments open after launch. Until then, Premium is by request." }
-        return "Payments open after launch. Until then, ask for 7 days of Premium, free."
+    private func tile(_ key: String, on: Bool) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: FeatureCopy.icon(key)).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(on ? Paper.accent : Paper.ink2)
+                .frame(width: 30, height: 30)
+                .background(on ? Paper.accentSoft : Paper.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(Self.short[key] ?? key).font(Paper.ui(12.5, .medium)).foregroundStyle(Paper.ink).lineLimit(1)
+            Spacer(minLength: 0)
+            Group { if on { IncludedMark() } else { LockMark() } }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Paper.soft.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func requestControl(_ e: Entitlements) -> some View {
-        if e.isPaidPlan {
-            Badge("Premium is on", tone: .green)
+    @ViewBuilder private func control(_ e: Entitlements) -> some View {
+        if e.plan == .admin {
+            Badge("All on", tone: .green)
+        } else if e.isPaidPlan {
+            Badge(e.plan == .student ? "Student is on" : "Premium is on", tone: .green)
         } else if model.requestPending {
             RequestedPill()
         } else {
             VStack(alignment: .trailing, spacing: 6) {
-                Button("Request 7 days") { withAnimation(.spring(duration: 0.4, bounce: 0.2)) { model.request() } }
+                Button("Request 7 days free") { withAnimation(.spring(duration: 0.4, bounce: 0.2)) { model.request() } }
                     .buttonStyle(InkButtonStyle())
-                if e.request?.status == .declined {
-                    Text("Not this time. You can ask again.").font(Paper.ui(10.5)).foregroundStyle(Paper.ink4)
-                }
+                Text(e.request?.status == .declined ? "Not this time. You can ask again." : "We\u{2019}ll email you when it\u{2019}s on.")
+                    .font(Paper.ui(10.5)).foregroundStyle(Paper.ink4)
             }
         }
     }
-}
 
-struct PriceChip: View {
-    let text: String
-    var highlight = false
-    var symbol: String?
-    var body: some View {
-        HStack(spacing: 5) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold)) }
-            Text(text).font(Paper.ui(11.5, highlight ? .medium : .regular))
+    static func title(_ e: Entitlements) -> String {
+        switch e.plan {
+        case .admin: "Everything is on"
+        case .premium: "Premium is on"
+        case .student: "Student is on"
+        case .free: "Do more with Omi"
         }
-        .foregroundStyle(highlight ? Paper.accent : Paper.ink2)
-        .padding(.horizontal, 10).frame(height: 24)
-        .background(highlight ? Paper.accentSoft : Paper.soft, in: Capsule())
-        .overlay(Capsule().strokeBorder(highlight ? Paper.accent.opacity(0.18) : Paper.hairline, lineWidth: 1))
+    }
+
+    static func subtitle(_ e: Entitlements) -> String {
+        switch e.plan {
+        case .admin: "Every Premium feature, with no limits."
+        case .premium, .student: "Every Premium feature is unlocked, with a bigger daily allowance."
+        case .free: "WhatsApp, live answers from the web, and Omi working your apps for you. Free for 7 days while we launch."
+        }
+    }
+
+    /// One line of prices, or nil for admin. Students and founding members see their own price.
+    static func priceLine(_ e: Entitlements) -> String? {
+        let p = e.prices
+        let gst = p.gst == "extra" ? " + GST" : ""
+        if e.plan == .admin { return nil }
+        let later = e.isPaidPlan ? "After your week: " : "Later: "
+        if let n = e.foundingNumber {
+            return later + "\(Rupees.string(p.foundingMonthly))/month\(gst) for life, as Founding member #\(n). Others pay \(Rupees.string(p.premiumMonthly))."
+        }
+        if e.plan == .student {
+            return later + "\(Rupees.string(p.studentMonthly))/month\(gst) with your student price."
+        }
+        let student = e.studentEligible ? " \u{00B7} Students \(Rupees.string(p.studentMonthly))" : ""
+        return later + "\(Rupees.string(p.premiumMonthly))/month\(gst)\(student) \u{00B7} Yearly \(Rupees.string(p.premiumYearly)), 2 months free."
     }
 }
+
 
 /// "Requested · we'll email you" with a pulsing dot.
 struct RequestedPill: View {

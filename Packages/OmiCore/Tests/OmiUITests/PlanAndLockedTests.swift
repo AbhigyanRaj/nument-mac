@@ -195,11 +195,18 @@ struct PlanSnapshotTests {
         free.interests = ["multi_cursor"]
         try host(SettingsView(model: settings(free, today: PlanUsage(used: 1.2, cap: 5, note: "Resets at midnight"),
                                               month: PlanUsage(used: 14.5, cap: 60))),
-                 size: NSSize(width: 1000, height: 2560), "plan-free.png")
+                 size: NSSize(width: 1000, height: 1400), "plan-free.png")
         var admin = Entitlements.everything
         admin.foundingNumber = 1
         try host(SettingsView(model: settings(admin, today: PlanUsage(used: 3.4, cap: nil), month: PlanUsage(used: 61.25, cap: nil))),
-                 size: NSSize(width: 1000, height: 2000), "plan-admin.png")
+                 size: NSSize(width: 1000, height: 1400), "plan-admin.png")
+        let student = settings(admin, today: PlanUsage(used: 2.1, cap: 8), month: PlanUsage(used: 20, cap: 80))
+        student.plan.seeAs = .student
+        try host(SettingsView(model: student), size: NSSize(width: 1000, height: 1400), "plan-student.png")
+        var asked = Entitlements.free
+        asked.request = .init(status: .pending, feature: "whatsapp", plan: .premium, createdAt: Date())
+        try host(SettingsView(model: settings(asked, today: PlanUsage(used: 0.4, cap: 5), month: PlanUsage(used: 3, cap: 60))),
+                 size: NSSize(width: 1000, height: 1400), "plan-requested.png")
     }
 
     @Test func lockedCardStates() throws {
