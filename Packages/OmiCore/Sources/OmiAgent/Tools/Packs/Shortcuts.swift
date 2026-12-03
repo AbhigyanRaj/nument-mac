@@ -7,7 +7,7 @@ enum ShortcutsPack {
     static let all: [ToolDefinition] = [list, run]
 
     static let list = ToolDefinition(
-        name: "shortcuts.list", description: "The owner's Apple Shortcuts (names).", schema: .object([]), risk: .safe,
+        name: "shortcuts.list", description: "The owner's Apple Shortcuts app automations (names). Not website shortcuts or Chrome's New Tab tiles: those are sites (web.open_or_search).", schema: .object([]), risk: .safe,
         timeout: .seconds(20), pack: .shortcuts
     ) { _, ctx in
         switch await ShortcutsCLI.names(ctx.services.shell) {

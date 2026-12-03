@@ -3,6 +3,7 @@ import ApplicationServices
 import Foundation
 import OmiAX
 import OmiFoundation
+import Synchronization
 
 /// Live AX handles for the ids of the latest AX observation (the executor acts on these).
 public final class AXHandleTable: @unchecked Sendable {
@@ -113,9 +114,28 @@ public struct AXPerceiver: Sendable {
 
     /// Perceives the front window of `target`. Fills `handles` with the id → AX element map.
     public func perceive(_ target: TargetApp, handles: AXHandleTable) throws -> Observation {
+        // Chrome builds its page tree only after the first accessibility request: the first look at a page (the New
+        // Tab shortcuts, a site) sees an empty web area. Give it a moment and look again.
+        let chromium = target.bundleID.map(Self.chromiumBrowsers.contains) ?? false
+        let warm = Self.warmBrowsers.withLock { $0.contains(target.pid) }
+        var attempt = 0
+        while true {
+            let (obs, webReady) = try perceiveOnce(target, handles: handles)
+            attempt += 1
+            if webReady, chromium { Self.warmBrowsers.withLock { _ = $0.insert(target.pid) } }
+            if !chromium || warm || webReady || attempt >= 4 { return obs }
+            usleep(250_000)
+        }
+    }
+
+    /// Browsers whose page tree has already been built once (no settle wait needed again).
+    static let warmBrowsers = Mutex<Set<pid_t>>([])
+
+    func perceiveOnce(_ target: TargetApp, handles: AXHandleTable) throws -> (Observation, webReady: Bool) {
         let t0 = ContinuousClock.now
         guard AXIsProcessTrusted() else { throw ComputerError.permission("Accessibility") }
         Self.enableAccessibility(pid: target.pid, bundleID: target.bundleID)
+        var webReady = false
         guard let window = Self.window(of: target.pid) else {
             throw ComputerError.noWindow(target.name)
         }
@@ -138,6 +158,7 @@ public struct AXPerceiver: Sendable {
                 if fr.width < 1 || fr.height < 1 { if role != "AXGroup" && role != "AXScrollArea" && role != "AXWebArea" { continue } }
                 if !fr.intersects(winFrame.insetBy(dx: -2, dy: -2)) { continue }
             }
+            if role == "AXWebArea", !r.children.isEmpty { webReady = true }
             var context = f.context
             if role == "AXRadioGroup" || role == "AXGroup" || role == "AXTabGroup" || role == "AXList" {
                 if let t = r.title ?? r.desc, t.count < 80, t != windowTitle { context = t }
@@ -195,7 +216,7 @@ public struct AXPerceiver: Sendable {
         var obs = Observation(layer: .ax, app: target.name, bundleID: target.bundleID, pid: target.pid, windowTitle: windowTitle,
                               windowFrame: winFrame, elements: elements, texts: texts, truncated: truncated)
         obs.perceiveMs = Int((ContinuousClock.now - t0).milliseconds)
-        return obs
+        return (obs, webReady)
     }
 
     static func childTexts(_ kids: [AXUIElement], limit: Int) -> [String] {
