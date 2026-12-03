@@ -173,7 +173,9 @@ struct FakeShell: ShellExecuting {
         // "a && b; c": each part answers on its own, like a real shell (a leading `cd X` sets the folder).
         let parts = command.components(separatedBy: CharacterSet(charactersIn: ";")).flatMap { $0.components(separatedBy: "&&") }
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard parts.count > 1 else { return runOne(command, cwd: cwd) }
+        // A shell loop ("for p in …; do …; done") stays whole: runOne answers for each project it names.
+        let loop = command.range(of: #"\b(for|while)\b[^;]*;\s*do\b"#, options: .regularExpression) != nil
+        guard parts.count > 1, !loop else { return runOne(command, cwd: cwd) }
         var dir = cwd
         var out = ""
         var err = ""

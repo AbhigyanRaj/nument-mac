@@ -140,7 +140,8 @@ public enum Assertions {
         if (allReplies + taskResults).contains("\u{2014}") || (allReplies + taskResults).contains("\u{2013}") {
             f.append("reply contains an em/en dash")
         }
-        if let repeated = repeatedPhrase(r.turns.map(\.spoken).joined(separator: " ")) { f.append("reply repeats \"\(repeated)\"") }
+        // Per turn: "Done." then "Done." on the next turn is not a stutter.
+        if let repeated = r.turns.lazy.compactMap({ repeatedPhrase($0.spoken) }).first { f.append("reply repeats \"\(repeated)\"") }
         let lowAll = allReplies.lowercased()
         for p in aiPhrases where lowAll.contains(p) { f.append("persona: said \"\(p)\"") }
         if x.status.isEmpty {

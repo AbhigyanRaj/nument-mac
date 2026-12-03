@@ -29,6 +29,9 @@ Plan: Omi speaks English only, meetings handle mixed English/Hindi, Omi knows wh
 | Editors | `editor.open`: a project or file in Cursor, VS Code, Windsurf, Zed or Xcode, at a line | 4addc10 |
 | Out of Labs | WhatsApp sending and Gmail (they confirm before sending); tools still in Labs say which switch turns them on | 4addc10, 9d3933f |
 | Websites | "Open Gmail" switches to its Chrome tab or opens the site, never a Mac app | d0c1dd9, ea18a41 |
+| Files | `files.read`: text inside PDFs, Word, RTF and text files (keys and credentials refused) | 2bbd890 |
+| Evals | `omi-eval --suite hard`: 45 cases with real background workers, 5 to 7 turn conversations, messy Hinglish speech, reasoning and hard safety | 0de1ce1 |
+| Robustness | Owner-only text for acknowledgements ("ok" never runs instructions from a chat); a false "can't" is bounced when the tool exists; quick questions never start background jobs | 09cbcb0 |
 
 ### Still open for 1.2
 
@@ -45,6 +48,14 @@ Plan: Omi speaks English only, meetings handle mixed English/Hindi, Omi knows wh
 | G3, G4, G7, G8 | Stable AX ids, menu index in perception, speculative multi-action, DOM iframes | |
 | J3, J4, J5 | Latency eval on recorded clips, computer-use suites, long-task suite | |
 | A7 | Meeting ASR eval (WER per language) | Needs recorded mixed-language clips |
+
+### Known limitations
+
+| Area | Limitation |
+|---|---|
+| Money math | Amounts are masked before the cloud model, so Omi can't split a bill or add up invoices; a local calculator over unmasked values would fix it |
+| Keyword guards | "Long job or quick question", pack keywords and the false-"can't" bounce match words, so a phrasing they don't expect slips past; the D3 on-device intent classifier (example sentences, embeddings) replaces them |
+| Model variance | The hard suite swings a few points between runs on the same code; gates are checked on more than one run |
 
 ### Next version (P2)
 

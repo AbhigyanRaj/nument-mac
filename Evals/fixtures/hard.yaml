@@ -34,7 +34,7 @@ github:
       - "2026-11-19 Abhigyan: Omi cursor overlay"
 
 web:
-  - { match: "goa", text: "Goa weather, 14 to 20 Dec 2026: mostly sunny, 31°C days, 22°C nights, light rain likely on Thursday. (IMD)" }
+  - { match: "goa", text: "Goa weather, 12 to 18 Dec 2026: mostly sunny, 31°C days, 22°C nights, light rain likely on Thursday. (IMD)" }
   - { match: "delhi", text: "Delhi today: hazy sunshine, 24°C, AQI 287 (very poor). (IMD, CPCB)" }
 
 shell:

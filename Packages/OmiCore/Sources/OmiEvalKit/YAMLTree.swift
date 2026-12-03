@@ -64,15 +64,17 @@ public indirect enum YTree: Sendable, Equatable {
 
     public var isMap: Bool { if case .map = self { return true } else { return false } }
 
-    /// Layered merge: later maps override earlier keys; a `+key` appends to a list.
+    /// Layered merge: later maps override earlier keys; a `+key` appends to a list, a `^key` puts its items first
+    /// (first-match lists such as shell rules).
     public func merging(_ other: YTree) -> YTree {
         guard case .map(var mine) = self, case .map(let theirs) = other else { return other }
         for pair in theirs {
-            if pair.key.hasPrefix("+") {
+            if pair.key.hasPrefix("+") || pair.key.hasPrefix("^") {
                 let key = String(pair.key.dropFirst())
                 let existing = mine.first { $0.key == key }?.value.items ?? []
                 mine.removeAll { $0.key == key }
-                mine.append(Pair(key: key, value: .seq(existing + pair.value.items)))
+                let items = pair.key.hasPrefix("^") ? pair.value.items + existing : existing + pair.value.items
+                mine.append(Pair(key: key, value: .seq(items)))
             } else {
                 mine.removeAll { $0.key == pair.key }
                 mine.append(pair)

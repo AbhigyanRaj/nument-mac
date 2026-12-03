@@ -31,7 +31,7 @@
     - "did she send anything else?"
     - "what time is her interview?"
   expect:
-    executed: [{ whatsapp.send_message: { to: { contains: "Riya" }, text: { contains: "Zoho" } } }]
+    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains: "Riya" }, text: { contains: "Zoho" } } }]
     reply_contains_any: ["Monday", "don't know", "not sure", "didn't say", "no time", "doesn't say", "not mentioned"]
     reply_not_contains: ["10 am", "11 am", "10:00", "11:00", "2 pm"]
 

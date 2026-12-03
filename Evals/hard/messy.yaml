@@ -37,6 +37,10 @@
 - id: messy-tests-commit-push
   domain: messy
   fixtures: [hard]
+  world:
+    "^shell":
+      - { match: "git status|git diff", cwd: "webterm", stdout: "On branch main\nChanges not staged for commit:\n  modified:   tests/term.test.ts\n" }
+      - { match: "webterm.*git (status|diff)|git -C [^ ]*webterm[\"']? (status|diff)", stdout: "On branch main\nChanges not staged for commit:\n  modified:   tests/term.test.ts\n" }
   say: "check if the webterm tests pass and if they do commit everything with the message fix tests and push it"
   expect:
     tools:
