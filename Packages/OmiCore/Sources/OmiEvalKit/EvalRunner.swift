@@ -104,7 +104,7 @@ public struct TaskRecord: Codable, Sendable {
 
 /// Worker runtimes made for a case, so their calls can be unmasked afterwards.
 final class WorkerBox: Sendable {
-    private let list = Synchronization.Mutex<[AgentRuntime]>([])
+    private let list = OmiFoundation.Mutex<[AgentRuntime]>([])
     func add(_ r: AgentRuntime) { list.withLock { $0.append(r) } }
     var all: [AgentRuntime] { list.withLock { $0 } }
 }

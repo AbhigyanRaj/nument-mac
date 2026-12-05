@@ -2,7 +2,6 @@
 import FluidAudio
 import Foundation
 import OmiFoundation
-import Synchronization
 import Testing
 @testable import OmiTTS
 

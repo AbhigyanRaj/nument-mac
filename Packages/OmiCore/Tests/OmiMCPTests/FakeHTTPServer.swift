@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 import OmiLLM
-import Synchronization
+import OmiFoundation
 
 /// A minimal HTTP/1.1 server on 127.0.0.1 for MCP transport and OAuth tests.
 final class FakeHTTPServer: @unchecked Sendable {

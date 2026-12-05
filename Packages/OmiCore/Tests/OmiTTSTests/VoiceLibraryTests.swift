@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import Synchronization
+import OmiFoundation
 import Testing
 @testable import OmiTTS
 

@@ -4,7 +4,6 @@ import OmiBridge
 import OmiFoundation
 import OmiStore
 import OmiVAD
-import Synchronization
 import Testing
 @testable import OmiTools
 

@@ -2,7 +2,7 @@ import Foundation
 import OmiLLM
 import OmiMCP
 import OmiSecrets
-import Synchronization
+import OmiFoundation
 import Testing
 
 @testable import OmiAgent

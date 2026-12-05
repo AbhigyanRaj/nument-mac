@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import OmiFoundation
 import Testing
 @testable import OmiFoundation
 

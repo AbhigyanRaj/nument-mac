@@ -276,7 +276,7 @@ enum ShellPack {
             guard let code = args.string("code") else { return nil }
             switch ScriptRisk.classify(code, javascript: args.string("language") == "javascript") {
             case .readOnly: return nil
-            case .write: return DynamicRisk(.risky, reason: "Changes something in an app")
+            case .write, .additive: return DynamicRisk(.risky, reason: "Changes something in an app")
             case .critical: return DynamicRisk(.critical, reason: "Asks for admin rights")
             case .refused: return .refuse(OmiError.Code.shellRefused.userMessage())
             }
@@ -292,9 +292,10 @@ enum ShellPack {
         }
     }
 
-    static func risk(for command: String) -> DynamicRisk? {
-        switch CommandRisk.classify(command) {
+    static func risk(for command: String, cwd: String? = nil) -> DynamicRisk? {
+        switch CommandRisk.classify(command, cwd: cwd) {
         case .readOnly: return nil
+        case .additive: return DynamicRisk(.reversible, reason: "Only creates new files")
         case .write: return DynamicRisk(.risky, reason: "Changes files or settings")
         case .critical: return DynamicRisk(.critical, reason: "Needs admin rights or rewrites history")
         case .refused: return .refuse(OmiError.Code.shellRefused.userMessage())
@@ -313,7 +314,7 @@ enum ShellPack {
             .init("timeout_seconds", .integer(minimum: 1, maximum: 600), required: false),
         ]),
         risk: .safe, timeout: .seconds(620), pack: .shell, sideEffects: true, outputClass: .c1, untrustedOutput: true,
-        dynamicRisk: { args in args.string("command").flatMap(risk(for:)) },
+        dynamicRisk: { args in args.string("command").flatMap { risk(for: $0, cwd: args.string("cwd")) } },
         preview: { args in
             PreviewText(title: "Run command", spoken: "Run this command?", spokenHinglish: "यह कमांड चला दूँ?",
                         editableField: "command")

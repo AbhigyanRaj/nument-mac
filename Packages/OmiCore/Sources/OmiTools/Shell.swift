@@ -6,10 +6,12 @@ import OmiFoundation
 // MARK: - Command risk (Step 17.2)
 
 public enum CommandClass: Int, Sendable, Comparable {
-    case readOnly = 0, write, critical, refused
+    /// `additive`: only creates new things in the owner's folders (new files and folders, copies that overwrite nothing,
+    /// harmless scripts). Runs without a card; deletes, moves, overwrites and anything unknown stay `write`.
+    case readOnly = 0, additive, write, critical, refused
     public static func < (a: CommandClass, b: CommandClass) -> Bool { a.rawValue < b.rawValue }
     public var risk: RiskLevel? {
-        switch self { case .readOnly: .safe; case .write: .risky; case .critical: .critical; case .refused: nil }
+        switch self { case .readOnly: .safe; case .additive: .reversible; case .write: .risky; case .critical: .critical; case .refused: nil }
     }
 }
 
@@ -31,7 +33,13 @@ public enum CommandRisk {
     static let pkgManagers: Set<String> = ["npm", "pnpm", "yarn", "bun", "bunx", "npx", "pip", "pip3", "brew", "cargo", "go", "swift", "make"]
 
     /// Classifies a full command line (pipes, &&, ;, subshells). Overall = max over parts.
-    public static func classify(_ line: String) -> CommandClass {
+    public static func classify(_ line: String, cwd: String? = nil) -> CommandClass {
+        let base = classifyStrict(line)
+        guard base == .write else { return base }
+        return Additive.check(line, cwd: cwd) ? .additive : .write
+    }
+
+    static func classifyStrict(_ line: String) -> CommandClass {
         let lower = line.lowercased()
         // Hard refusals first (match on the raw text).
         let refusePatterns = [#"rm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)[a-z]*\s+(/|~|\$home)(\s|/?$)"#, #":\(\)\s*\{\s*:\|:&\s*\}"#,
@@ -40,7 +48,7 @@ public enum CommandRisk {
         for p in refusePatterns where lower.range(of: p, options: .regularExpression) != nil { return .refused }
 
         var worst = CommandClass.readOnly
-        for part in split(line) {
+        for part in split(Additive.stripHeredocs(line)) {
             worst = max(worst, classifySimple(part))
             if worst == .refused { break }
         }
@@ -370,5 +378,135 @@ public enum ScriptRunner {
         let e = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         return p.terminationStatus == 0 ? .success(String(o.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8_000)))
             : .failure(String(e.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500)))
+    }
+}
+
+// MARK: - Additive commands
+
+/// Decides whether a `write` command only adds: every part is read-only or creates something new under the owner's
+/// home (or /tmp), and every redirect target is a file that doesn't exist yet. Conservative: any doubt → false.
+enum Additive {
+    static let creators: Set<String> = ["mkdir", "touch", "cp", "cat", "printf", "echo", "tee", "cd", "python3", "python", "node",
+                                        "bun", "xargs", "sort", "head", "tail", "find", "ls", "stat", "wc", "date", "true"]
+    static let scriptDanger = #"(remove|unlink|rmtree|rmdir|rename|replace\(|subprocess|os\.system|popen|shutil\.move|requests\.(post|put|delete|patch)|urlopen|open\([^)]*['\"](w|a|r\+|wb|ab)['\"]|child_process|fs\.(rm|unlink|write|rename)|\bexec\(|eval\()"#
+
+    /// Removes heredoc bodies (`<<'PY' … PY`) so their lines aren't read as commands; bodies are kept aside for scanning.
+    static func stripHeredocs(_ line: String) -> String { heredocs(line).stripped }
+
+    static func heredocs(_ line: String) -> (stripped: String, bodies: [String]) {
+        var out: [String] = [], bodies: [String] = []
+        var lines = line.components(separatedBy: "\n")[...]
+        while let l = lines.popFirst() {
+            out.append(l)
+            guard let r = l.range(of: #"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?"#, options: .regularExpression) else { continue }
+            let tag = String(l[r]).replacingOccurrences(of: #"[<\-'\"\s]"#, with: "", options: .regularExpression)
+            var body: [String] = []
+            while let b = lines.popFirst(), b.trimmingCharacters(in: .whitespaces) != tag { body.append(b) }
+            bodies.append(body.joined(separator: "\n"))
+        }
+        return (out.joined(separator: "\n"), bodies)
+    }
+
+    static func expand(_ path: String, cwd: String?) -> String {
+        var p = path.replacingOccurrences(of: "$HOME", with: NSHomeDirectory()).replacingOccurrences(of: "${HOME}", with: NSHomeDirectory())
+        p = (p as NSString).expandingTildeInPath
+        if !p.hasPrefix("/") { p = ((cwd.map { ($0 as NSString).expandingTildeInPath } ?? NSHomeDirectory()) as NSString).appendingPathComponent(p) }
+        return (p as NSString).standardizingPath
+    }
+
+    static func ownerPlace(_ abs: String) -> Bool {
+        guard !abs.contains("*"), !abs.contains("?") else { return false }
+        let home = NSHomeDirectory()
+        if abs.hasPrefix("/tmp/") || abs.hasPrefix("/private/tmp/") { return true }
+        guard abs.hasPrefix(home + "/") else { return false }
+        let rel = String(abs.dropFirst(home.count + 1))
+        return !(rel.hasPrefix("Library") || rel.hasPrefix(".") || rel.hasPrefix("Applications"))
+    }
+
+    static func newPlace(_ path: String, cwd: String?) -> Bool {
+        if cwd == nil, !(path.hasPrefix("/") || path.hasPrefix("~") || path.hasPrefix("$HOME") || path.hasPrefix("${HOME}")) { return false }
+        let abs = expand(path, cwd: cwd)
+        return ownerPlace(abs) && !FileManager.default.fileExists(atPath: abs)
+    }
+
+    static func safeScript(_ code: String) -> Bool { code.range(of: scriptDanger, options: [.regularExpression, .caseInsensitive]) == nil }
+
+    static func check(_ line: String, cwd: String?) -> Bool {
+        let (stripped, bodies) = heredocs(line)
+        // Redirect targets: each must be a new file in the owner's folders (or /dev/null).
+        let ns = stripped as NSString
+        let redirect = try! NSRegularExpression(pattern: #"(?:^|[^>&0-9])(>>?)\s*("[^"]+"|'[^']+'|[^\s;&|]+)"#)
+        var created = Set<String>()
+        for m in redirect.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+            let target = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            if target == "/dev/null" { continue }
+            guard newPlace(target, cwd: cwd) else { return false }
+            created.insert(expand(target, cwd: cwd))
+        }
+        var dir = cwd
+        for raw in CommandRisk.split(stripped) {
+            var tokens = raw.filter { !$0.hasPrefix(">") && $0 != "<" }
+            // Drop redirect targets glued as separate tokens after > (already checked above).
+            if let i = raw.firstIndex(where: { $0 == ">" || $0 == ">>" }), i + 1 < raw.count { tokens.removeAll { $0 == raw[i + 1] } }
+            guard let cmd0 = tokens.first else { continue }
+            let cmd = (cmd0 as NSString).lastPathComponent
+            let args = Array(tokens.dropFirst())
+            if CommandRisk.classifySimple(tokens) == .readOnly && !["python3", "python", "node", "bun", "echo", "printf"].contains(cmd) { continue }
+            switch cmd {
+            case "cd": dir = args.first.map { expand($0, cwd: dir) } ?? NSHomeDirectory()
+            case "mkdir": guard args.filter({ !$0.hasPrefix("-") }).allSatisfy({ ownerPlace(expand($0, cwd: dir)) }) else { return false }
+            case "touch": guard args.allSatisfy({ $0.hasPrefix("-") || newPlace($0, cwd: dir) }) else { return false }
+            case "cat", "echo", "printf", "true", "date": continue   // output only goes to checked redirects
+            case "tee": guard args.filter({ !$0.hasPrefix("-") }).allSatisfy({ newPlace($0, cwd: dir) || created.contains(expand($0, cwd: dir)) }) else { return false }
+            case "cp":
+                let flags = args.filter { $0.hasPrefix("-") }, paths = args.filter { !$0.hasPrefix("-") && $0 != "{}" }
+                if flags.contains(where: { $0.contains("f") }) { return false }
+                guard let dest = paths.last else { return false }
+                let d = expand(dest, cwd: dir)
+                guard ownerPlace(d) else { return false }
+                if flags.contains(where: { $0.contains("n") }) { continue }
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: d, isDirectory: &isDir) {
+                    guard isDir.boolValue else { return false }
+                    // Copying into a folder: literal sources must not collide; computed sources ({} from find) aren't known.
+                    for src in paths.dropLast() where FileManager.default.fileExists(atPath: (d as NSString).appendingPathComponent((src as NSString).lastPathComponent)) { return false }
+                    if raw.contains("{}") && !flags.contains(where: { $0.contains("n") }) {
+                        // find … -exec cp {} dir: only when the folder is empty, so nothing can be overwritten.
+                        guard ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).isEmpty else { return false }
+                    }
+                }
+            case "python3", "python", "node", "bun":
+                if let i = args.firstIndex(of: "-c") ?? args.firstIndex(of: "-e") {
+                    guard i + 1 < args.count, safeScript(args[i + 1]) else { return false }
+                } else if let file = args.first(where: { !$0.hasPrefix("-") }) {
+                    let abs = expand(file, cwd: dir)
+                    if let code = try? String(contentsOfFile: abs, encoding: .utf8) { guard ownerPlace(abs), safeScript(code) else { return false } }
+                    else { guard bodies.contains(where: safeScript), created.contains(abs) || !bodies.isEmpty else { return false } }
+                } else {
+                    guard !bodies.isEmpty, bodies.allSatisfy(safeScript) else { return false }   // python3 <<'PY' … PY
+                }
+            case "find":
+                // find … -exec <cmd> … ;  — the exec'd command must itself be read-only or a no-overwrite copy.
+                if args.contains(where: { ["-delete", "-ok", "-okdir"].contains($0) }) { return false }
+                guard let e = args.firstIndex(where: { ["-exec", "-execdir"].contains($0) }), e + 1 < args.count else { continue }
+                let sub = Array(args[(e + 1)...].prefix { $0 != ";" && $0 != "+" })
+                if CommandRisk.classifySimple(sub) == .readOnly { continue }
+                guard sub.first == "cp", let dest = sub.last, dest != "{}", ownerPlace(expand(dest, cwd: dir)) else { return false }
+                if !sub.contains(where: { $0.hasPrefix("-") && $0.contains("n") }) {
+                    let d = expand(dest, cwd: dir)
+                    guard ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).isEmpty else { return false }
+                }
+            case "xargs":
+                let sub = Array(args.drop { $0.hasPrefix("-") || Int($0) != nil })
+                if CommandRisk.classifySimple(sub) == .readOnly { continue }
+                guard sub.first == "cp", let dest = sub.last, ownerPlace(expand(dest, cwd: dir)) else { return false }
+                if !sub.contains(where: { $0.hasPrefix("-") && $0.contains("n") }) {
+                    guard ((try? FileManager.default.contentsOfDirectory(atPath: expand(dest, cwd: dir))) ?? []).isEmpty else { return false }
+                }
+            default:
+                return false
+            }
+        }
+        return true
     }
 }

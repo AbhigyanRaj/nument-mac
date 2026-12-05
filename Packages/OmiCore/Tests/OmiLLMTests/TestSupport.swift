@@ -1,7 +1,6 @@
 import Foundation
 import OmiFoundation
 import OmiSecrets
-import Synchronization
 
 @testable import OmiLLM
 

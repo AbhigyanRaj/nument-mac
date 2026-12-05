@@ -5,7 +5,6 @@ import OmiMemory
 import OmiResolve
 import OmiStore
 import OmiTools
-import Synchronization
 import Testing
 
 @testable import OmiAgent

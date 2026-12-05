@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import OmiFoundation
 @testable import OmiVoiceID
 
 /// Test audio: "speaker k" is a tone at 200 + 40·k Hz with a small per-utterance wobble, between short silences.

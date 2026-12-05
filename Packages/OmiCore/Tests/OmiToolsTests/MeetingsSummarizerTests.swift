@@ -4,7 +4,6 @@ import OmiLLM
 import OmiMemory
 import OmiPrivacy
 import OmiStore
-import Synchronization
 import Testing
 @testable import OmiTools
 

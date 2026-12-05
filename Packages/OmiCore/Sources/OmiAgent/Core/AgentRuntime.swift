@@ -523,7 +523,7 @@ public actor AgentRuntime {
 
         var outcome: TurnOutcome
         var usedLLM = false
-        let ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil)
+        let ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil) ?? (deps.rules != nil ? FastPath.match(text) : nil)
         await noteFeedback(text, rule: ruleMatch?.tool)
         do {
             if let match = ruleMatch, let ruled = try await runRule(match, run) {

@@ -157,7 +157,7 @@ public struct EvalWorld: Sendable {
 
 /// Changes a case makes to its fake world (per case, shared by the main turn and background workers).
 public final class WorldChanges: Sendable {
-    private let moved = Synchronization.Mutex<[String: String]>([:])
+    private let moved = OmiFoundation.Mutex<[String: String]>([:])
     func move(_ path: String, toFolder folder: String) {
         moved.withLock { $0[path] = (folder as NSString).appendingPathComponent((path as NSString).lastPathComponent) }
     }

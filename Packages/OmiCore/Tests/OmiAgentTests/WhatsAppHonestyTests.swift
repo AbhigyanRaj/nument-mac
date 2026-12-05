@@ -1,7 +1,6 @@
 import Foundation
 import OmiFoundation
 import OmiTools
-import Synchronization
 import Testing
 
 @testable import OmiAgent
