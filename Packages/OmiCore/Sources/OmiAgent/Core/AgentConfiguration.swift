@@ -38,6 +38,8 @@ public struct AgentConfiguration: Sendable {
     public var maxOutputTokens: Int = 1_024
     /// Evals: side-effecting tools return a dry-run result.
     public var dryRun = false
+    /// Where Replay keeps its recipes; nil turns Replay off (tests, evals).
+    public var replayURL: URL?
     /// Text only; no nudges.
     public var quietMode = false
     /// Run NLTagger for unknown names when masking.

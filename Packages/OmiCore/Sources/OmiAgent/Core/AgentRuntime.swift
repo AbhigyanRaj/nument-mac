@@ -25,6 +25,10 @@ final class TurnRun: @unchecked Sendable {
     var steps: [AgentStep] = []
     /// Argument names of each step (by step id), for workflow memory.
     var argNames: [String: [String]] = [:]
+    /// Every executed call, for Replay; `replayable` turns false once a step needed a card, sent content or wasn't verified.
+    var replayLog: [ReplayStep] = []
+    var replayable = true
+    var replayed = false
     /// The owner turned down a confirmation this turn.
     var declined = false
     /// A real tool ran this turn (so a question now is informed, not a guess).
@@ -139,9 +143,12 @@ public actor AgentRuntime {
     /// Sessions whose memory extraction is running (end of session, backfill), so none is extracted twice.
     private var extracting: Set<String> = []
     private var backfillRunning = false
+    /// Replay recipes (nil in tests and evals: the app sets `config.replayURL`).
+    private let replay: ReplayBook?
 
     public init(configuration: AgentConfiguration, dependencies: AgentDependencies) {
         self.config = configuration
+        self.replay = configuration.replayURL.map { ReplayBook(url: $0) }
         self.deps = dependencies
         self.builder = ContextBuilder(budgets: configuration.budgets)
         self.chatBuilder = ContextBuilder(budgets: configuration.chatBudgets)
@@ -529,6 +536,9 @@ public actor AgentRuntime {
             if let match = ruleMatch, let ruled = try await runRule(match, run) {
                 prefetched?.cancel()
                 outcome = ruled
+            } else if let recipe = await replay?.lookup(text), let replayed = try await runReplay(recipe, text, run) {
+                prefetched?.cancel()
+                outcome = replayed
             } else {
                 usedLLM = true
                 outcome = try await runLLM(text, run, masker: masker, mentioned: mentioned, prefetched: prefetched)
@@ -560,6 +570,10 @@ public actor AgentRuntime {
 
     private func finishTurn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome) async {
         let now = clock.now
+        if let replay, !run.replayed, outcome.status == .answered, outcome.usedLLM, run.replayable, !run.replayLog.isEmpty,
+           run.steps.allSatisfy({ $0.status == .done }), !config.dryRun {
+            await replay.record(text, steps: run.replayLog, reply: run.spoken, now: now)
+        }
         let cutoff = now.addingTimeInterval(-Self.stickyWindow)
         stickyPacks = stickyPacks.filter { $0.value > cutoff }
         for pack in run.offeredPacks.union(run.usedPacks).subtracting([.core]) { stickyPacks[pack] = now }
@@ -724,6 +738,41 @@ public actor AgentRuntime {
         }
         run.say(reply)
         return run.outcome(result.ok ? .ruleExecuted : .failed, usedLLM: false)
+    }
+
+    /// Replays a recipe step by step. nil (nothing run) when a step can't be run safely now; once a step has run,
+    /// a failure ends the turn honestly instead of guessing.
+    private func runReplay(_ recipe: ReplayRecipe, _ text: String, _ run: TurnRun) async throws -> TurnOutcome? {
+        var prepared: [(ToolDefinition, ToolArguments)] = []
+        for step in recipe.steps {
+            guard let def = tools.definition(step.tool), def.exposedToModel, !def.sendsContent,
+                  let values = try? JSONValue.parse(step.args), values.objectValue != nil else { return nil }
+            let args = ToolArguments(values: values)
+            let risk = config.risk.assess(def, arguments: args, taint: taint)
+            guard !risk.refused, !risk.needsConfirmation else { return nil }
+            prepared.append((def, args))
+        }
+        run.replayed = true
+        run.route = "replay"
+        run.taskID = try? await deps.stores?.tasks.start(title: Minimizer.truncate(text, max: 80), sessionID: sessionID).id
+        var summaries: [String] = []
+        for (def, args) in prepared {
+            let stepID = await beginStep(def, args, level: def.risk, run)
+            let result = config.dryRun ? ToolResult.ok("Dry run: \(def.name) not executed.", verified: false)
+                : await Self.perform(def, args, toolContext(run, stepID: stepID), clock: clock)
+            try await closeIfCancelled(stepID, def, level: def.risk, run)
+            await endStep(stepID, def, level: def.risk, result, confirmedBy: nil, run)
+            guard result.ok else {
+                await replay?.outcome(text, ok: false, now: clock.now)
+                run.say(result.summary)
+                return run.outcome(.failed, usedLLM: false)
+            }
+            summaries.append(result.summary)
+        }
+        await replay?.outcome(text, ok: true, now: clock.now)
+        let verified = run.steps.allSatisfy { $0.verification == "verified" }
+        run.say(verified && !recipe.reply.isEmpty ? recipe.reply : (summaries.last ?? "Done."))
+        return run.outcome(.ruleExecuted, usedLLM: false)
     }
 
     private func runUndo(_ match: RuleMatch, _ run: TurnRun, _ lang: TurnLanguage) async -> TurnOutcome {
@@ -1542,6 +1591,8 @@ public actor AgentRuntime {
         }
         try await closeIfCancelled(stepID, def, level: p.risk.level, run)
         await endStep(stepID, def, level: p.risk.level, result, confirmedBy: confirmedBy, run)
+        if confirmedBy != nil || def.sendsContent || p.risk.needsConfirmation || result.verification != .verified { run.replayable = false }
+        if def.sideEffects { run.replayLog.append(ReplayStep(tool: def.name, args: args.values.serialized())) }
         if def.name == ControlTool.memorySave, result.ok { explicitRemember = true }
         if result.ok, def.name == ControlTool.memorySave || def.name == "memory.forget" {
             notebookCache = nil   // the next turn's notebook shows (or drops) it

@@ -385,7 +385,7 @@ public enum ScriptRunner {
 
 /// Decides whether a `write` command only adds: every part is read-only or creates something new under the owner's
 /// home (or /tmp), and every redirect target is a file that doesn't exist yet. Conservative: any doubt → false.
-enum Additive {
+public enum Additive {
     static let creators: Set<String> = ["mkdir", "touch", "cp", "cat", "printf", "echo", "tee", "cd", "python3", "python", "node",
                                         "bun", "xargs", "sort", "head", "tail", "find", "ls", "stat", "wc", "date", "true"]
     static let scriptDanger = #"(remove|unlink|rmtree|rmdir|rename|replace\(|subprocess|os\.system|popen|shutil\.move|requests\.(post|put|delete|patch)|urlopen|open\([^)]*['\"](w|a|r\+|wb|ab)['\"]|child_process|fs\.(rm|unlink|write|rename)|\bexec\(|eval\()"#
@@ -407,14 +407,14 @@ enum Additive {
         return (out.joined(separator: "\n"), bodies)
     }
 
-    static func expand(_ path: String, cwd: String?) -> String {
+    public static func expand(_ path: String, cwd: String?) -> String {
         var p = path.replacingOccurrences(of: "$HOME", with: NSHomeDirectory()).replacingOccurrences(of: "${HOME}", with: NSHomeDirectory())
         p = (p as NSString).expandingTildeInPath
         if !p.hasPrefix("/") { p = ((cwd.map { ($0 as NSString).expandingTildeInPath } ?? NSHomeDirectory()) as NSString).appendingPathComponent(p) }
         return (p as NSString).standardizingPath
     }
 
-    static func ownerPlace(_ abs: String) -> Bool {
+    public static func ownerPlace(_ abs: String) -> Bool {
         guard !abs.contains("*"), !abs.contains("?") else { return false }
         let home = NSHomeDirectory()
         if abs.hasPrefix("/tmp/") || abs.hasPrefix("/private/tmp/") { return true }

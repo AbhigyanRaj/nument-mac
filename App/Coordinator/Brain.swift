@@ -142,6 +142,7 @@ enum Brain {
             connectors: MCPConnectorTools(manager: env.connectors))
         // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
+        config.replayURL = AppPaths.standard.root.appendingPathComponent("replay.json")
         config.doNotMask.formUnion(["Omi", "Voicely", "omi", "Nument", assistantName])   // the assistant is "me", never a hidden person
         // Background workers: same tools and confirmations, the thinking model, long budgets, no nested tasks.
         var workerDeps = deps

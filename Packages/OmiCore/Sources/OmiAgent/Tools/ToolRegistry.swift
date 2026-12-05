@@ -9,7 +9,7 @@ public enum LabsTools {
     /// WhatsApp sending and Gmail left Labs in 1.2 (they always confirm before sending); shell.run is always on.
     public static let groups: [String: [String]] = [
         "computerControl": ["computer.do"],
-        "shellAndCode": ["dev.code"],
+        "shellAndCode": ["dev.code", "dev.build"],
         "fileDelete": ["files.trash"],
         "proactive": ["watch.add", "watch.cancel", "watch.list"],
     ]

@@ -306,7 +306,9 @@ enum ShellPack {
         name: "shell.run", description: "Run a terminal command (zsh, the owner's PATH). Use for terminal work: git status, commit, "
             + "push, tests, ports, disk space, versions, processes. About a project: pass its name as cwd. Read-only commands run "
             + "directly; anything that changes things (push, force push, rm, kill) asks first, so call it directly when asked "
-            + "instead of refusing.",
+            + "instead of refusing. Commands that only add things also run without asking: mkdir -p, new files (> newfile, "
+            + "cat > new.py <<'EOF'), cp -n (never overwrites), and running a script you just wrote. Prefer these simple forms "
+            + "(e.g. ls -t ~/Desktop/Screenshot* | head -3 | xargs -I{} cp -n {} ~/dest/) over loops, which always ask.",
         schema: .object([
             .init("command", .string()),
             .init("cwd", .string(description: "Working directory: an absolute path or one of the owner's project names, e.g. 'voicely-omi'"),
