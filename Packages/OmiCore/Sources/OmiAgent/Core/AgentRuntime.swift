@@ -757,7 +757,8 @@ public actor AgentRuntime {
         } else if !match.reply.isEmpty {
             reply = match.reply
         } else {
-            reply = def.sideEffects ? "" : result.summary
+            // A taught skill's result is the answer ("… = 24"): say it.
+            reply = def.sideEffects && def.name != "skill.run" ? "" : result.summary
         }
         run.say(reply)
         return run.outcome(result.ok ? .ruleExecuted : .failed, usedLLM: false)
