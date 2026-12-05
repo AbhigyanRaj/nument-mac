@@ -30,3 +30,15 @@ import Testing
         #expect(c("touch \(existing)") == .write)
     }
 }
+
+@Suite struct AdditiveOpenAwkTests {
+    @Test func openFolderAndAwk() {
+        #expect(CommandRisk.classify("open ~/Desktop") == .additive)
+        #expect(CommandRisk.classify("open https://nument.in") == .additive)
+        #expect(CommandRisk.classify("open ~/Desktop/run.command") == .write)
+        #expect(CommandRisk.classify("open -a Calculator") == .additive)
+        #expect(CommandRisk.classify("ps -axo comm,rss | awk 'NR>1 {s[$1]+=$2} END {for (n in s) print n, s[n]}' | sort -k2 -nr | head -5 > ~/OmiTest/unit/apps-\(UUID().uuidString.prefix(4)).md") == .additive)
+        #expect(CommandRisk.classify("awk 'BEGIN { system(\"rm x\") }'") >= .write)
+        #expect(CommandRisk.classify("awk '{ print > \"/tmp/x\" }' f") >= .write)
+    }
+}

@@ -404,7 +404,7 @@ public enum ScriptRunner {
 /// Decides whether a `write` command only adds: every part is read-only or creates something new under the owner's
 /// home (or /tmp), and every redirect target is a file that doesn't exist yet. Conservative: any doubt → false.
 public enum Additive {
-    static let creators: Set<String> = ["mkdir", "touch", "cp", "cat", "printf", "echo", "tee", "cd", "python3", "python", "node",
+    static let creators: Set<String> = ["mkdir", "touch", "cp", "cat", "printf", "echo", "tee", "cd", "python3", "python", "node", "open", "awk",
                                         "bun", "xargs", "sort", "head", "tail", "find", "ls", "stat", "wc", "date", "true"]
     static let scriptDanger = #"(remove|unlink|rmtree|rmdir|rename|replace\(|subprocess|os\.system|popen|shutil\.move|requests\.(post|put|delete|patch)|urlopen|open\([^)]*['\"](w|a|r\+|wb|ab)['\"]|child_process|fs\.(rm|unlink|write|rename)|\bexec\(|eval\()"#
 
@@ -423,6 +423,16 @@ public enum Additive {
             bodies.append(body.joined(separator: "\n"))
         }
         return (out.joined(separator: "\n"), bodies)
+    }
+
+    /// Same length as `s`, with every character inside quotes replaced by "x" (the quote marks stay).
+    static func maskQuotes(_ s: String) -> String {
+        var out = "", quote: Character?
+        for c in s {
+            if let q = quote { if c == q { quote = nil; out.append(c) } else { out.append(c.utf16.count == 1 ? "x" : c) } }
+            else { if c == "'" || c == "\"" { quote = c }; out.append(c) }
+        }
+        return out
     }
 
     public static func expand(_ path: String, cwd: String?) -> String {
@@ -455,7 +465,9 @@ public enum Additive {
         let ns = stripped as NSString
         let redirect = try! NSRegularExpression(pattern: #"(?:^|[^>&0-9])(>>?)\s*("[^"]+"|'[^']+'|[^\s;&|]+)"#)
         var created = Set<String>()
-        for m in redirect.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+        // Find redirects on a copy whose quoted text is blanked (awk 'NR>1' is not a redirect), read targets from the original.
+        let masked = maskQuotes(stripped)
+        for m in redirect.matches(in: masked, range: NSRange(location: 0, length: (masked as NSString).length)) {
             let target = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
             if target == "/dev/null" { continue }
             guard newPlace(target, cwd: cwd) else { return false }
@@ -475,6 +487,21 @@ public enum Additive {
             case "mkdir": guard args.filter({ !$0.hasPrefix("-") }).allSatisfy({ ownerPlace(expand($0, cwd: dir)) }) else { return false }
             case "touch": guard args.allSatisfy({ $0.hasPrefix("-") || newPlace($0, cwd: dir) }) else { return false }
             case "cat", "echo", "printf", "true", "date": continue   // output only goes to checked redirects
+            case "open":
+                // Showing a folder in Finder, a web page, or an app changes nothing; opening a file could run it, so it asks.
+                var rest = args[...]
+                if rest.first == "-a" || rest.first == "-R" { rest = rest.dropFirst(rest.first == "-a" ? 2 : 1) ; if rest.isEmpty { continue } }
+                for a in rest where !a.hasPrefix("-") {
+                    if a.hasPrefix("https://") || a.hasPrefix("http://") { continue }
+                    var isDir: ObjCBool = false
+                    guard FileManager.default.fileExists(atPath: expand(a, cwd: dir), isDirectory: &isDir), isDir.boolValue,
+                          !a.hasSuffix(".app") else { return false }
+                }
+            case "awk", "gawk":
+                // Read-only unless the program runs commands or writes files itself.
+                guard let prog = args.first(where: { !$0.hasPrefix("-") }),
+                      prog.range(of: #"system\s*\(|\|\s*getline|print[^;}]*>|printf[^;}]*>|close\s*\("#, options: .regularExpression) == nil
+                else { return false }
             case "tee": guard args.filter({ !$0.hasPrefix("-") }).allSatisfy({ newPlace($0, cwd: dir) || created.contains(expand($0, cwd: dir)) }) else { return false }
             case "cp":
                 let flags = args.filter { $0.hasPrefix("-") }, paths = args.filter { !$0.hasPrefix("-") && $0 != "{}" }
