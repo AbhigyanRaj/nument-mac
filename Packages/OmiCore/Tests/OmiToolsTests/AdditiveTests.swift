@@ -42,3 +42,25 @@ import Testing
         #expect(CommandRisk.classify("awk '{ print > \"/tmp/x\" }' f") >= .write)
     }
 }
+
+@Suite struct AdditiveQuotedCopyTests {
+    @Test func copyQuotedNamesIntoNewFolder() {
+        let dir = "~/OmiTest/q\(UUID().uuidString.prefix(6))/shots/"
+        let cmd = "cp -n ~/Downloads/'WhatsApp Image (2).jpeg' ~/Downloads/'WhatsApp Image.jpeg' \(dir) && ls -lT \(dir)"
+        #expect(CommandRisk.classify(cmd) == .additive)
+    }
+
+    @Test func copyIntoExistingEmptyFolder() throws {
+        let d = NSHomeDirectory() + "/OmiTest/q\(UUID().uuidString.prefix(6))/shots"
+        try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        let cmd = "cp -n ~/Downloads/'WhatsApp Image 2026-12-05 at 10.46.39 (2).jpeg' ~/Downloads/'WhatsApp Image 2026-12-05 at 10.46.39.jpeg' \(d)/ && ls -lT \(d)"
+        #expect(CommandRisk.classify(cmd) == .additive)
+        #expect(CommandRisk.classify("ls -lT \(d)") == .readOnly)
+    }
+}
+
+@Suite struct NoExtensionMediaTests {
+    @Test func findsFirstVideo() {
+        #expect(NoExtensionMedia.firstVideoID(inResultsHTML: #"x "videoId":"jfKfPfyJRdk","y" "videoId":"aaaaaaaaaaa""#) == "jfKfPfyJRdk")
+    }
+}

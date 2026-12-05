@@ -18,6 +18,9 @@ public enum AppTools {
                 if let b = Bundle(url: url)?.bundleIdentifier { out.append((String(item.dropLast(4)), b, url)) }
             }
         }
+        // Finder lives in CoreServices, outside the app folders; without it "Finder" fuzzy-matched FindMy.
+        let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+        if FileManager.default.fileExists(atPath: finder.path) { out.append(("Finder", "com.apple.finder", finder)) }
         return out
     }
 

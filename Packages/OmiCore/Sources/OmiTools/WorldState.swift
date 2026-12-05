@@ -185,7 +185,10 @@ public actor WorldState {
         // Never trigger the macOS Automation prompt from a background read: only ask Spotify when already allowed.
         let now = Date()
         if spotifyAllowed == nil || now.timeIntervalSince(spotifyAllowed!.at) > 60 {
-            spotifyAllowed = (now, Self.automationAllowed(bundleID: SpotifyTools.bundleID))
+            // AEDeterminePermissionToAutomateTarget can block for a long time (Spotify busy or launching): run it off the
+            // cooperative pool and give up after 1 s, so it can never starve every other task.
+            let allowed = await Self.within(.seconds(1)) { await Self.automationAllowedOffPool(bundleID: SpotifyTools.bundleID) }
+            spotifyAllowed = (now, allowed ?? false)
         }
         guard spotifyAllowed?.allowed == true, case .success(let s)? = await SpotifyTools.playerState() else { return nil }
         return s
@@ -209,6 +212,12 @@ public actor WorldState {
         NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != own }
             .compactMap(\.localizedName)
+    }
+
+    static let automationQueue = DispatchQueue(label: "omi.automation-check")
+
+    static func automationAllowedOffPool(bundleID: String) async -> Bool {
+        await withCheckedContinuation { c in automationQueue.async { c.resume(returning: automationAllowed(bundleID: bundleID)) } }
     }
 
     /// True when macOS already lets this app send Apple Events to `bundleID` (checked without asking).

@@ -284,10 +284,12 @@ enum ChromePack {
         name: "youtube.play", description: "Play a video on YouTube: reuses the open YouTube tab (else opens one), pauses other sound, verifies playback.",
         schema: .object([.init("query", .string())]), risk: .safe, timeout: .seconds(25), pack: .chrome, sideEffects: true
     ) { args, ctx in
-        guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
         let query = try ToolKit.required(args, "query")
         async let spotify: ToolResult? = SpotifyTools.isRunning ? SpotifyTools.control(.pause) : nil   // one player at a time
-        let r = await chrome.youtubePlay(query)
+        guard let chrome = ctx.services.chrome else { _ = await spotify; return .fail(notConnected) }
+        var r = await chrome.youtubePlay(query)
+        // Extension not loaded in Chrome: open the top result's watch page directly.
+        if !r.ok, r.summary.contains("connected") { r = await NoExtensionMedia.playYouTube(query) }
         _ = await spotify
         return r
     }
@@ -299,8 +301,11 @@ enum ChromePack {
         schema: .object([.init("op", .string(enumValues: ["play", "pause", "toggle", "volume", "seek"])), .init("value", .number(), required: false)]),
         risk: .safe, timeout: .seconds(10), pack: .chrome, sideEffects: true
     ) { args, ctx in
+        let op = try ToolKit.required(args, "op")
         guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
-        return await chrome.media(try ToolKit.required(args, "op"), value: args.double("value"))
+        var r = await chrome.media(op, value: args.double("value"))
+        if !r.ok, r.summary.contains("connected"), ["play", "pause", "toggle"].contains(op) { r = await NoExtensionMedia.pressPlayPause() }
+        return r
     }
 }
 

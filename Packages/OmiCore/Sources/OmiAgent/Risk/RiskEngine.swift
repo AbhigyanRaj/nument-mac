@@ -1,6 +1,7 @@
 import Foundation
 import OmiLLM
 import OmiPrivacy
+import OmiTools
 
 /// The risk of one concrete tool call (Step 13.6 / 27.1).
 public struct RiskAssessment: Sendable, Equatable {
@@ -97,7 +98,11 @@ public struct RiskEngine: Sendable {
                 let line = TaintTracker.warning(for: value)
                 if !warnings.contains(line) { warnings.append(line) }
             }
-            if !tainted.isEmpty { level = max(level, .risky) }
+            // A command that can only read or add new files (cp -n of names listed by ls) can't be steered into harm.
+            let harmlessShell = tool.name == "shell.run" && arguments.string("command").map {
+                let c = CommandRisk.classify($0, cwd: arguments.string("cwd")); return c == .readOnly || c == .additive
+            } == true
+            if !tainted.isEmpty, !harmlessShell { level = max(level, .risky) }
         }
 
         if let modelSuggested, modelSuggested > level {

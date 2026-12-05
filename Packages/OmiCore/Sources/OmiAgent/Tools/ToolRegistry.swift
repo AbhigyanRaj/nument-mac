@@ -203,7 +203,7 @@ public struct ToolRegistry: Sendable {
             packs.insert(.reminders)
         }
         if any(["volume", "awaaz", "awaz", "louder", "quieter", "softer", "loud", "quiet", "tez", "dheere", "dheema", "mute", "unmute", "battery", "screenshot", "dark", "light mode", "display", "brightness",
-                "sound", "settings", "wifi", "wi-fi", "bluetooth", "notifications", "focus", "do not disturb", "permission"]) {
+                "sound", "timer", "timers", "countdown", "stopwatch", "settings", "wifi", "wi-fi", "bluetooth", "notifications", "focus", "do not disturb", "permission"]) {
             packs.insert(.system)
         }
         if any(["quit", "close", "hide", "window", "windows", "arrange", "left", "right", "maximize", "side by side", "zoom",
@@ -213,6 +213,13 @@ public struct ToolRegistry: Sendable {
         if any(["file", "files", "folder", "folders", "move", "trash", "delete", "pdf", "downloads", "desktop", "documents",
                 "screenshots", "dhoondo", "rakhi", "create", "rename", "naam badal", "reveal", "show in finder", "finder"]) {
             packs.insert(.files)
+        }
+        // Making a file ("create todo.txt", "make a csv") and file stats ("largest", "newest") are one shell command.
+        let namesFile = lower.range(of: #"\b[\w-]+\.(txt|md|csv|json|py|js|html|sh|swift|yaml|yml)\b"#, options: .regularExpression) != nil
+        if namesFile || (any(["file", "files", "csv", "markdown", "script"]) && any(["create", "make", "write", "save", "generate"]))
+            || (any(["file", "files", "pdf", "downloads", "folder"]) && any(["largest", "biggest", "smallest", "newest", "latest",
+                                                                             "most recent", "oldest", "size", "sizes", "how many"])) {
+            packs.formUnion([.shell, .files])
         }
         if any(["terminal", "command", "run", "shell", "git", "npm", "bun", "port", "server", "install", "process", "processes",
                 "disk", "storage", "space", "cpu", "ram", "node", "python", "version", "kill", "push", "commit", "pull", "branch",

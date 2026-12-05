@@ -23,7 +23,8 @@ enum FilesPack {
     static let find = ToolDefinition(
         name: "files.find",
         description: "Find files with Spotlight by name or content, optionally by kind and date. Every word must match, so use "
-            + "one or two distinctive words ('invoice', 'resume'); if nothing comes back, retry with fewer words before giving up.",
+            + "one or two distinctive words ('invoice', 'resume'); if nothing comes back, retry with fewer words before giving up. "
+            + "Results are ranked by last use, not date or size: for newest, largest or counts use shell.run (ls -t, du, find).",
         schema: .object([
             .init("query", .string(description: "Words in the file name or content")),
             .init("kind", .string(enumValues: ["pdf", "image", "document", "folder", "app", "video", "audio"]), required: false),

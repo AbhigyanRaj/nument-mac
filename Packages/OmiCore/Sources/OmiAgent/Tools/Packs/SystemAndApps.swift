@@ -1,12 +1,13 @@
 import AppKit
 import Foundation
+import OmiFoundation
 import OmiLLM
 import OmiResolve
 import OmiTools
 
 /// System controls (Step 16.2).
 enum SystemPack {
-    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, openSettings, now]
+    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, openSettings, now, timer, cancelTimer]
 
     static let getVolume = ToolDefinition(
         name: "system.get_volume", description: "The Mac's current output volume (0–100) and whether it's muted.",
@@ -98,6 +99,47 @@ enum SystemPack {
     ) { _, _ in SystemTools.sleepDisplay() }
 
     /// Rules-only ("what time is it"): the model already has the time in "Now".
+    /// Countdown timers that live in Omi: at zero they chime and show a notification.
+    static let timers = Mutex<[String: Task<Void, Never>]>([:])
+
+    static let timer = ToolDefinition(
+        name: "system.timer", description: "Start a countdown timer (e.g. 'timer for 5 minutes'); chimes and notifies at zero.",
+        schema: .object([.init("seconds", .integer(description: "Length in seconds")),
+                         .init("label", .string(description: "What it's for, e.g. 'tea'"), required: false)]),
+        risk: .safe, timeout: .seconds(2), pack: .system, sideEffects: true
+    ) { args, _ in
+        guard let secs = args.int("seconds"), secs > 0, secs <= 86_400 else { return .fail("How long should the timer be?") }
+        let label = args.string("label") ?? "Timer"
+        let task = Task.detached {
+            try? await Task.sleep(for: .seconds(secs))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { for i in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.2) { NSSound(named: "Glass")?.play() } } }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            let safe = label.replacingOccurrences(of: "\"", with: "'")
+            p.arguments = ["-e", "display notification \"\(safe) is done\" with title \"Nument timer\""]
+            try? p.run()
+            _ = timers.withLock { $0.removeValue(forKey: label.lowercased()) }
+        }
+        timers.withLock { $0[label.lowercased()]?.cancel(); $0[label.lowercased()] = task }
+        let m = secs / 60, sLeft = secs % 60
+        let span = m > 0 ? "\(m) minute\(m == 1 ? "" : "s")\(sLeft > 0 ? " \(sLeft) seconds" : "")" : "\(secs) seconds"
+        return .ok("Timer set for \(span).")
+    }
+
+    static let cancelTimer = ToolDefinition(
+        name: "system.cancel_timer", description: "Stop a running timer (all, or the one with this label).",
+        schema: .object([.init("label", .string(), required: false)]), risk: .safe, timeout: .seconds(2), pack: .system, sideEffects: true
+    ) { args, _ in
+        let n = timers.withLock { t -> Int in
+            let keys = args.string("label").map { [$0.lowercased()] } ?? Array(t.keys)
+            var c = 0
+            for k in keys { if let task = t.removeValue(forKey: k) { task.cancel(); c += 1 } }
+            return c
+        }
+        return n == 0 ? .fail("No timer is running.") : .ok("Stopped \(n == 1 ? "the timer" : "\(n) timers").")
+    }
+
     static let now = ToolDefinition(
         name: "system.now", description: "Current time or date.",
         schema: .object([.init("what", .string(enumValues: ["time", "date"]), required: false)]), risk: .safe,

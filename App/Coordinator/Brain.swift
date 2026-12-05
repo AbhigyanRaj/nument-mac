@@ -170,7 +170,7 @@ extension Brain {
     nonisolated static let installedAppNames: Set<String> = {
         let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
                     NSHomeDirectory() + "/Applications"]
-        var names = Set<String>()
+        var names: Set<String> = ["finder"]
         for d in dirs {
             for f in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where f.hasSuffix(".app") {
                 names.insert(String(f.dropLast(4)).lowercased())
