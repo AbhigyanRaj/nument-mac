@@ -8,7 +8,6 @@ import OmiResolve
 import OmiSecrets
 import OmiStore
 import OmiTools
-import Synchronization
 
 /// A group of tools exposed together (Step 13.4). `core` is always present; others are pre-selected by keywords or
 /// loaded by the model with `tools.load`.

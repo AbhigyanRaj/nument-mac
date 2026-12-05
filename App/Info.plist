@@ -32,7 +32,7 @@
 	<key>CFBundleVersion</key>
 	<string>16</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>26.0</string>
+	<string>14.4</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>

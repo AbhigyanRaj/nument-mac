@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import OmiComputer
-import Synchronization
+import OmiFoundation
 
 /// A throwaway Chrome (own temp profile, DevTools port) for the harness: never the owner's profile or accounts.
 final class TestChrome: @unchecked Sendable {

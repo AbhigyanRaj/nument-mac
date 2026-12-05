@@ -1,6 +1,5 @@
 import Foundation
 import OmiFoundation
-import Synchronization
 
 public struct NumentUser: Codable, Sendable, Equatable {
     public var id: String?

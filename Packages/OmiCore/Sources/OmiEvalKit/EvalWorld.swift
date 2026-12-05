@@ -1,7 +1,7 @@
 import Foundation
 import OmiResolve
 import OmiTools
-import Synchronization
+import OmiFoundation
 
 /// The fake world a case runs in: contacts, chats, inbox, calendar, files, pages, shell outputs, memories.
 /// Built from `Evals/fixtures/base.yaml`, the case's named fixtures and its inline `world:` overrides (in that order).

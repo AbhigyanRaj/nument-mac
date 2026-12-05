@@ -225,7 +225,7 @@ public struct PanelView: View {
     static let close = Animation.spring(duration: 0.30, bounce: 0)
 
     public var body: some View {
-        GlassEffectContainer(spacing: 2) {
+        OmiGlassContainer(spacing: 2) {
             VStack(alignment: .trailing, spacing: 6) {
                 if model.chip {
                     liveChip
@@ -410,7 +410,7 @@ public struct PanelView: View {
             FlowLayout(spacing: 6, lineSpacing: 6, alignment: .trailing) {
                 ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
                     ChoiceChip(index: i, option: o) { model.onOption(i) }
-                        .glassEffectID("opt-\(i)", in: glass)
+                        .omiGlassID("opt-\(i)", in: glass)
                         .transition(layerTransition(order: 2 + i))
                 }
             }
@@ -550,7 +550,7 @@ public struct PanelView: View {
             .padding(.horizontal, Self.pad).padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .paperLayer(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .glassEffectID("earlier-\(e.id)", in: glass)
+            .omiGlassID("earlier-\(e.id)", in: glass)
             .opacity(0.6)
             .transition(.opacity)
         }
@@ -790,7 +790,7 @@ public struct PanelView: View {
             .id(shapeKey)                       // content fades in once the glass has its new shape
             .transition(.opacity.animation(.easeOut(duration: 0.2).delay(reduceMotion ? 0 : 0.12)))
             .paperLayer(shape)
-            .glassEffectID(id, in: glass)
+            .omiGlassID(id, in: glass)
             .transition(layerTransition(order: order))
     }
 
@@ -824,7 +824,7 @@ public struct PanelView: View {
         }
         .buttonStyle(PressStyle())
         .paperLayer(Capsule(), interactive: true)
-        .glassEffectID(id, in: glass)
+        .omiGlassID(id, in: glass)
     }
 
     private func listRow(glyph: String, _ text: String, trailing: String?) -> some View {
@@ -901,7 +901,7 @@ struct PaperLayer<S: InsettableShape>: ViewModifier {
         if solid {
             body
         } else {
-            body.glassEffect(Glass.regular.interactive(interactive), in: shape)
+            body.omiPlainGlass(interactive: interactive, in: shape)
         }
     }
 }

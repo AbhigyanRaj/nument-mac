@@ -1,7 +1,6 @@
 import Foundation
 import OmiFoundation
 import Security
-import Synchronization
 
 /// Generic-password Keychain items: service `com.nument.app`, account = key name,
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synchronized to iCloud.

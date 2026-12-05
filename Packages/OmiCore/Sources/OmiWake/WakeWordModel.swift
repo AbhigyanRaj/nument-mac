@@ -1,7 +1,7 @@
 import CoreML
 import Foundation
 import OmiAudio
-import Synchronization
+import OmiFoundation
 
 public enum WakeWordError: Error, Sendable, Equatable {
     case missingResource(String)

@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Marks the mouse and keyboard events Omi posts itself, so its own keys (an Esc in a menu, ⌘A) never trigger Omi's
 /// shortcuts and never count as the owner touching the Mac. Set as `eventSourceUserData` on every synthetic event.

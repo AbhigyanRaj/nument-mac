@@ -1,6 +1,6 @@
 import Foundation
 import OmiLLM
-import Synchronization
+import OmiFoundation
 
 /// Where a transport delivers what the server sends.
 public struct MCPInbound: Sendable {

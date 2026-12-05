@@ -1,4 +1,4 @@
-import Synchronization
+import OmiFoundation
 
 /// Lock-free ring buffer of 16 kHz mono samples (Step 6.3).
 ///

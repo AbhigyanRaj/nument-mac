@@ -1,6 +1,5 @@
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// All secrets in ONE Keychain item ("omi.vault", a JSON map), read once and cached in memory.
 ///

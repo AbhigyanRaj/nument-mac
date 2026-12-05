@@ -9,7 +9,6 @@ import OmiMemory
 import OmiPrivacy
 import OmiStore
 import OmiTools
-import Synchronization
 
 /// Meeting chunk ASR on Apple's on-device transcriber (one short session per VAD chunk).
 struct AppleChunkTranscriber: MeetingTranscriber {

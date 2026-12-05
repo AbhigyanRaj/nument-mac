@@ -6,7 +6,6 @@ import OmiPrivacy
 import OmiResolve
 import OmiSecrets
 import OmiTools
-import Synchronization
 
 /// Shared, read-only pieces every case uses: gateway providers, routing, prices, prompts, rules, fixtures.
 public struct EvalEnvironment: Sendable {

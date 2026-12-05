@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Identifies an on-device model (Appendix G registry name).
 public struct ModelID: RawRepresentable, Hashable, Sendable, Codable, ExpressibleByStringLiteral,

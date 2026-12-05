@@ -3,7 +3,7 @@ import Foundation
 import Network
 import OmiLLM
 import OmiSecrets
-import Synchronization
+import OmiFoundation
 
 // OAuth 2.1 for remote MCP servers (spec "Authorization", 2025-06-18):
 // protected-resource metadata (RFC 9728) → authorization-server metadata (RFC 8414 / OIDC) → dynamic client

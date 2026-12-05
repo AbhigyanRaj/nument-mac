@@ -1,6 +1,5 @@
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Routes each voice to its engine by id prefix ("phonon:", "kokoro:", "pocket:", "supertonic:", else Apple).
 /// One active voice at a time: switching to another engine unloads the previous one; downloaded engines also

@@ -6,7 +6,6 @@ import OmiLLM
 import OmiPrivacy
 import OmiResolve
 import OmiTools
-import Synchronization
 
 /// Everything one case did, captured from the tool layer, the model stream and the confirmation handler.
 public final class CaseTrace: Sendable {

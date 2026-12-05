@@ -1,6 +1,5 @@
 import Foundation
 import os
-import Synchronization
 
 /// Unified-logging categories (Part D.8).
 public enum LogCategory: String, CaseIterable, Sendable {

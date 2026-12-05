@@ -1469,10 +1469,14 @@ final class VoiceCoordinator {
             self?.ackSent = false
             self?.replyCut = false
             defer { voiceOut?.finish() }
+            let traceTurn = UUID().uuidString.prefix(8).description, traceStart = ContinuousClock.now
+            DevTrace.write(["turn": traceTurn, "ev": "said", "text": said, "ms": 0])
             for await e in await runtime.commitTurn(text: said, source: source, live: live) {
                 guard let self else { return }
+                let el = ContinuousClock.now - traceStart
+                DevTrace.event(e, turn: traceTurn, said: said, ms: Int(el.components.seconds * 1000 + el.components.attoseconds / 1_000_000_000_000_000))
                 switch e {
-                case .spokenDelta(let t): spoken += Self.noDash(t); self.replyInProgress = spoken; voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); if !locked { self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display) }
+                case .spokenDelta(let t): if spoken.isEmpty { DevTrace.write(["turn": traceTurn, "ev": "firstWords", "ms": Int(el.components.seconds * 1000 + el.components.attoseconds / 1_000_000_000_000_000)]) }; spoken += Self.noDash(t); self.replyInProgress = spoken; voiceOut?.yield(Self.speakable(t)); self.addSpokenWords(t, language: Self.spokenLanguage(for: said)); if !locked { self.panel.model.state = .answer(said: said, reply: spoken, details: display.isEmpty ? nil : display) }
                 case .displayDelta(let t): display += Self.noDash(t); if !locked { self.panel.model.state = .answer(said: said, reply: spoken, details: display) }
                 case .stepStarted(let s):
                     self.runningSteps += 1; self.lastStepActivity = .now

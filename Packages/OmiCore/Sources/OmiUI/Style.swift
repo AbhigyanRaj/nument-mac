@@ -133,6 +133,7 @@ public enum OmiGlassStyle: String, Sendable {
         return raw.flatMap(OmiGlassStyle.init(rawValue:)) ?? .native
     }()
 
+    @available(macOS 26.0, *)
     func glass(palette p: OmiPalette, dark: Bool, tint: Color?, interactive: Bool) -> Glass {
         var g: Glass = self == .clear ? .clear : .regular
         if let tint {
@@ -185,9 +186,11 @@ struct OmiGlass<S: InsettableShape>: ViewModifier {
             content
                 .background(OmiPalette.current.name == "native" ? Color(nsColor: .windowBackgroundColor) : OmiPalette.current.tint, in: shape)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        } else {
+        } else if #available(macOS 26.0, *) {
             content.glassEffect(OmiGlassStyle.current.glass(palette: .current, dark: scheme == .dark, tint: tint, interactive: interactive),
                                 in: shape)
+        } else {
+            content.omiFrosted(in: shape)
         }
     }
 }
@@ -258,7 +261,7 @@ public struct SymbolTile: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(
-                LinearGradient(colors: [color.mix(with: .white, by: 0.18), color], startPoint: .top, endPoint: .bottom),
+                LinearGradient(colors: [color.omiMix(with: .white, by: 0.18), color], startPoint: .top, endPoint: .bottom),
                 in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
                 .strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),

@@ -2,7 +2,6 @@
 import AudioToolbox
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Serializes all audio-graph control (engine, player nodes). Real-time callbacks never run here.
 @globalActor public actor AudioActor {

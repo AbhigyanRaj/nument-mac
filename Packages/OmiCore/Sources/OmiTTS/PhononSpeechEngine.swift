@@ -2,7 +2,6 @@
 import Foundation
 import OmiFoundation
 import PhononTTS
-import Synchronization
 
 /// Phonon 31M (Gradium, MIT/Apache-2.0): natural voices on the Neural Engine, ~95 MB while speaking,
 /// streams 80 ms chunks so speech starts almost at once. Omi's default voice.

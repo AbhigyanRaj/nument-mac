@@ -43,7 +43,15 @@ public struct Glow: View {
         }
     }
 
-    private func gradient(phase: Double) -> some View {
+    @ViewBuilder private func gradient(phase: Double) -> some View {
+        if #available(macOS 15.0, *) { mesh(phase: phase) } else {
+            LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
+                .hueRotation(.degrees(sin(phase) * 8)).scaleEffect(x: 1.25, y: 1 + level * 0.25)
+        }
+    }
+
+    @available(macOS 15.0, *)
+    private func mesh(phase: Double) -> some View {
         let s = Float(sin(phase * 1.3) * 0.06 * (0.4 + level))
         let c = Float(cos(phase * 0.9) * 0.05 * (0.4 + level))
         return MeshGradient(width: 3, height: 2, points: [

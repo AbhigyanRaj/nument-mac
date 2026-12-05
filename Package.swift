@@ -6,7 +6,7 @@ import PackageDescription
 let core = "OmiCore"
 let package = Package(
     name: "Omi",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("14.4")],
     products: [
         .executable(name: "Omi", targets: ["OmiApp"]),
         .executable(name: "omi-native-host", targets: ["OmiNativeHost"]),

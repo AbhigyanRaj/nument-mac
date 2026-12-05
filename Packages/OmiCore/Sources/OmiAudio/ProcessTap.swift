@@ -4,7 +4,6 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 import OmiFoundation
-import Synchronization
 
 // Core Audio process tap for meeting notes (implementation.md Step 25.2): Chrome's output audio ("Others")
 // → CATapDescription (stereo mixdown of Chrome's process objects) → private aggregate device → IOProc →
@@ -340,6 +339,8 @@ public final class ProcessAudioTap: @unchecked Sendable {
             Set(current.map(\.objectID)) != Set(old.map(\.objectID))
         else { return false }
         let description = Self.tapDescription(for: current.map(\.objectID), muted: configuration.muteTappedProcesses)
+        // macOS 14: no live retarget; the tap keeps its first processes until the next meeting.
+        guard #available(macOS 15.0, *) else { return false }
         do {
             try AudioHardwareTap(id: tapID).setDescription(description)
         } catch {
@@ -360,7 +361,7 @@ public final class ProcessAudioTap: @unchecked Sendable {
         description.isPrivate = true
         description.muteBehavior = muted ? .muted : .unmuted
         // Re-adds a tapped helper by bundle ID if Chrome restarts it (macOS 26).
-        description.isProcessRestoreEnabled = true
+        if #available(macOS 26.0, *) { description.isProcessRestoreEnabled = true }
         return description
     }
 

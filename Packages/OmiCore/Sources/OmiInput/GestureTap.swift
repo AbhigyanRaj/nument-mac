@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Listen-only CGEventTap on its own thread/run loop → GestureRecognizer → gestures on an AsyncStream.
 /// Needs Input Monitoring permission (`CGPreflightListenEventAccess`). Also reports Esc and ⌘. presses.

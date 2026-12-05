@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// A JSON scalar for analytics properties.
 public enum TelemetryValue: Sendable, Equatable, Codable {

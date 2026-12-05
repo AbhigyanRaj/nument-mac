@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import OmiFoundation
 
 /// Small text helpers (OmiPrivacy does not depend on OmiResolve, so it carries its own name key).
 enum PrivacyText {

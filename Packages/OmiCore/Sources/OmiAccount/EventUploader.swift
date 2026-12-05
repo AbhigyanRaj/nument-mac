@@ -1,6 +1,5 @@
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Analytics events waiting to upload, kept in a local file (one JSON event per line, mode 0600) so they survive
 /// quits, crashes and offline days. Events older than 7 days are dropped; the file is capped.

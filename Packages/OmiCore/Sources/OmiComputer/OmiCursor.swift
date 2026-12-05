@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Synchronization
+import OmiFoundation
 
 /// What the visible Omi cursor is doing.
 public enum CursorAction: String, Sendable {

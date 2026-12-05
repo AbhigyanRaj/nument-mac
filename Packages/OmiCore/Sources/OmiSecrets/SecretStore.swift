@@ -1,6 +1,5 @@
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Key/value secret storage (Step 3.7). Values are never logged.
 public protocol SecretStore: Sendable {

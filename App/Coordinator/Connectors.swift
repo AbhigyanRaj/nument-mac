@@ -5,7 +5,6 @@ import OmiMCP
 import OmiSecrets
 import OmiTools
 import OmiUI
-import Synchronization
 
 /// MCP connectors: the manager the agent and Settings → Connectors share.
 enum Connectors {

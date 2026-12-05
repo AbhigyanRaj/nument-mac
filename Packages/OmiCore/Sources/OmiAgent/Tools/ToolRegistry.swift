@@ -1,7 +1,6 @@
 import Foundation
 import OmiFoundation
 import OmiLLM
-import Synchronization
 
 /// Tools behind Settings → Labs. The app sets which are off; a turned-off tool is neither shown to the model nor
 /// runnable. Defaults to nothing hidden, so tests and evals see the full catalog.

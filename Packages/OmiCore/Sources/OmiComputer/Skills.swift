@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import OmiFoundation
 
 /// One replayable step: what to do to which element, named by role + label + question (never by id or position).
 public struct SkillStep: Sendable, Equatable, Codable {

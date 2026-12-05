@@ -2,7 +2,6 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// A Core Audio device, as listed in Settings → Voice → Microphone (Step 6.2).
 public struct AudioDevice: Sendable, Hashable, Identifiable {

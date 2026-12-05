@@ -3,7 +3,6 @@ import ApplicationServices
 import Foundation
 import OmiAX
 import OmiFoundation
-import Synchronization
 
 /// Live AX handles for the ids of the latest AX observation (the executor acts on these).
 public final class AXHandleTable: @unchecked Sendable {

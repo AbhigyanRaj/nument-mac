@@ -528,7 +528,7 @@ enum TeaserScenes {
         let phrase = CGRect(x: mine.minX + 33, y: mine.maxY - 5, width: 95, height: 1.6)
         let mark = TK.out(t, 1.25, 1.75) * live
         pen.fill(CGRect(x: phrase.minX, y: phrase.minY, width: phrase.width * mark, height: phrase.height), radius: 0.8,
-                 OmiCursorStyle.butter.color.mix(with: .orange, by: 0.25))
+                 OmiCursorStyle.butter.color.omiMix(with: .orange, by: 0.25))
         let noticed = TK.span(t, 1.55, 2.6, fade: 0.2) * live
         if noticed > 0.01 {
             let tag = CGRect(x: mine.minX + 18, y: mine.maxY + 6, width: 92, height: 16)
@@ -738,7 +738,7 @@ enum TeaserScenes {
             let center = CGPoint(x: card.minX + 20, y: y)
             let done = TK.pop(t, doneAt[i], doneAt[i] + 0.3) * reset
             if done > 0.01 {
-                pen.circle(center, 6.5 * CGFloat(min(1.15, done)), Color(hex: 0x4ADE80).mix(with: Color(hex: 0x16A34A), by: dawn))
+                pen.circle(center, 6.5 * CGFloat(min(1.15, done)), Color(hex: 0x4ADE80).omiMix(with: Color(hex: 0x16A34A), by: dawn))
                 pen.symbol("checkmark", center, size: 6.5, weight: .bold, color: .white)
             } else {
                 // A small spinner.

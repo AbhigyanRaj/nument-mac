@@ -1,6 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
-import Synchronization
+import OmiFoundation
 
 /// Loads a model on first use and unloads it after `idleTimeout` without synthesis (8 GB Mac: only the voice in
 /// use stays in memory). Concurrent callers share one load.

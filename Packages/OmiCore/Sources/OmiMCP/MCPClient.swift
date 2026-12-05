@@ -1,6 +1,6 @@
 import Foundation
 import OmiLLM
-import Synchronization
+import OmiFoundation
 
 /// Requests waiting for a reply. Lives outside the actor so transport threads can resolve them directly.
 final class PendingRequests: Sendable {

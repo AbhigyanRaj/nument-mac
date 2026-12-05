@@ -1,7 +1,6 @@
 import Foundation
 import NaturalLanguage
 import OmiFoundation
-import Synchronization
 
 // MARK: - Hindi / Hinglish glosses
 

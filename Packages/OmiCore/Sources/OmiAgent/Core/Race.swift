@@ -1,6 +1,5 @@
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Resolves once with the first value fired (later fires are ignored).
 final class Gate<T: Sendable>: Sendable {

@@ -2,7 +2,6 @@ import Accelerate
 import Foundation
 import OmiFoundation
 import OmiPrivacy
-import Synchronization
 
 // MARK: - Embeddings
 

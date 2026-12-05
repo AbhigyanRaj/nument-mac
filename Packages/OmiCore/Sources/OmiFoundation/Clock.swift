@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Wall-clock time source used everywhere instead of `Date()` so tests can control time.
 public protocol OmiClock: Sendable {

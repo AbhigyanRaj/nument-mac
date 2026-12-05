@@ -1,6 +1,5 @@
 import Foundation
 import os
-import Synchronization
 
 /// A measured pipeline stage. `name` is what lands in `metric_daily.stage` and in signposts.
 public enum PerfStage: Hashable, Sendable {

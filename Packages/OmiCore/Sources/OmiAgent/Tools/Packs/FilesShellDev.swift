@@ -5,7 +5,6 @@ import OmiFoundation
 import OmiLLM
 import OmiResolve
 import OmiTools
-import Synchronization
 
 /// Files (Step 16.4). `files.find` is core.
 enum FilesPack {

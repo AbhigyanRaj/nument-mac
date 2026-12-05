@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// Where a voice pack stands, for Settings and routing.
 public enum VoicePackStatus: Sendable, Equatable {

@@ -2,7 +2,6 @@ import Darwin
 import Foundation
 import OmiFoundation
 import Security
-import Synchronization
 
 /// A connected Chrome profile (one extension instance).
 public struct BridgeSession: Sendable, Equatable {

@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import OmiFoundation
-import Synchronization
 
 /// The LLM entry point: routes a request by job, streams it with first-token/idle timeouts, retries with
 /// jittered backoff, falls back to the second provider, enforces cost caps, and records every attempt.
