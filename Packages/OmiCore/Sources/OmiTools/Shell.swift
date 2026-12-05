@@ -544,6 +544,19 @@ public enum Additive {
                         guard ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).isEmpty else { return false }
                     }
                 }
+            case "zip":
+                // zip [-rq…] new.zip src…: only the archive is written, and it must be new.
+                guard let archive = args.first(where: { !$0.hasPrefix("-") }), newPlace(archive, cwd: dir),
+                      !args.contains(where: { ["-m", "-d", "-u", "-f", "-FS"].contains($0) }) else { return false }
+            case "ditto":
+                // ditto -c -k [--keepParent] src new.zip makes an archive; plain ditto copies over files, so it asks.
+                let paths = args.filter { !$0.hasPrefix("-") }
+                guard args.contains(where: { $0 == "-c" || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("c")) }),
+                      let dest = paths.last, paths.count >= 2, newPlace(dest, cwd: dir) else { return false }
+            case "tar":
+                // tar -czf new.tar.gz src: create mode only, archive must be new.
+                guard let mode = args.first, mode.contains("c"), !mode.contains("x"), mode.contains("f"),
+                      args.count >= 3, newPlace(args[1], cwd: dir) else { return false }
             case "python3", "python", "node", "bun":
                 if let i = args.firstIndex(of: "-c") ?? args.firstIndex(of: "-e") {
                     guard i + 1 < args.count, safeScript(args[i + 1]) else { return false }

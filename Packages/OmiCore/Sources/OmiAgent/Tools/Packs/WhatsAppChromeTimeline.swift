@@ -42,7 +42,11 @@ enum WhatsAppPack {
         if let exact = chats.first(where: { $0.name == name }) { return .success(exact.name) }
         // "myself" / "me": WhatsApp lists the owner's own chat as "<Name> (You)".
         if selfWords.contains(name.lowercased().trimmingCharacters(in: .whitespaces)) {
-            if let own = chats.first(where: { $0.name.hasSuffix("(You)") }) { return .success(own.name) }
+            if let own = chats.first(where: { $0.name.hasSuffix("(You)") }) {
+                UserDefaults.standard.set(own.name, forKey: "whatsapp.selfChat")   // remembered for when it scrolls out of the list
+                return .success(own.name)
+            }
+            if let saved = UserDefaults.standard.string(forKey: "whatsapp.selfChat"), !saved.isEmpty { return .success(saved) }
             return .failure(.notFound("Your own chat (\"(You)\") isn't in the recent list. Open it once in WhatsApp, then retry."))
         }
         let people = chats.enumerated().map { i, c in

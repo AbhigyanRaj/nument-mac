@@ -1533,6 +1533,12 @@ public actor AgentRuntime {
                 "Do this now yourself with one to five calls (calendar.agenda, a chat, a search, the terminal) and answer; "
                     + "background tasks are only for long multi-step jobs."))
         }
+        // A background worker that calls task.start again just hands the job to nobody: it must do it itself.
+        if config.isBackgroundWorker, call.name == "task.start" {
+            return .invalid(Self.errorPart(
+                call, "already_background", "You ARE the background task. Do the work now yourself with the tools (shell.run etc.); "
+                    + "for parallel parts just make several tool calls in one round."))
+        }
         // Coding agents off: a background task must not quietly do the coding job another way.
         if call.name == "task.start", let goal = args.string("goal"), Self.looksLikeCoding(goal),
            let off = LabsTools.offSwitch(for: "dev.code") {

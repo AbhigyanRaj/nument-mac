@@ -136,7 +136,10 @@ public actor BackgroundTasks {
 
     /// The worker's instructions around the owner's goal.
     static func brief(_ goal: String) -> String {
-        """
+        // "In the background, …" was the owner's routing words; left in, the worker tried to background it again.
+        let goal = goal.replacingOccurrences(of: #"(?i)^\s*(?:in the background|in background|background mein)[,:]?\s*"#, with: "",
+                                             options: .regularExpression)
+        return """
         Background task: \(goal)
         Work through every step yourself with your tools (terminal, scripts, GitHub, browser, apps) and check each \
         result before moving on. Don't ask unless you're truly stuck. Finish with the answer itself in one or two \

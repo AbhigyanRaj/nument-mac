@@ -84,3 +84,15 @@ import Testing
         #expect(ScriptRisk.classify("tell application \"TextEdit\" to set text of front document to \"x\"", javascript: false) != .additive)
     }
 }
+
+@Suite struct AdditiveArchiveTests {
+    @Test func archivesIntoNewFiles() throws {
+        let d = NSHomeDirectory() + "/OmiTest/arc\(UUID().uuidString.prefix(6))"
+        try FileManager.default.createDirectory(atPath: d + "/shots", withIntermediateDirectories: true)
+        #expect(CommandRisk.classify("ditto -c -k --sequesterRsrc --keepParent shots shots.zip", cwd: d) == .additive)
+        #expect(CommandRisk.classify("cd \(d) && zip -rq shots.zip shots") == .additive)
+        #expect(CommandRisk.classify("tar -czf \(d)/s.tar.gz -C \(d) shots") == .additive)
+        #expect(CommandRisk.classify("ditto \(d)/shots ~/Documents") != .additive)
+        #expect(CommandRisk.classify("tar -xzf \(d)/s.tar.gz") != .additive)
+    }
+}

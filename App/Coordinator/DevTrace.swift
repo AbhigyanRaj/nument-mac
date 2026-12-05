@@ -77,7 +77,9 @@ enum DevTrace {
         case .error(let c, let m): f["ev"] = "error"; f["code"] = c; f["msg"] = m
         case .unsupported(let feat, _, let m): f["ev"] = "unsupported"; f["feature"] = feat; f["msg"] = m
         case .premiumLocked(let feat): f["ev"] = "locked"; f["feature"] = feat
-        case .confirmationNeeded(let p): f["ev"] = "confirm"; f["preview"] = String(describing: p).prefix(300).description
+        case .confirmationNeeded(let p):
+            f["ev"] = "confirm"; f["preview"] = String(describing: p).prefix(300).description
+            f["tool"] = p.tool; f["risk"] = "\(p.risk)"; f["reasons"] = p.reasons.joined(separator: "; "); f["warnings"] = p.warnings.joined(separator: "; ")
         case .done(let o): f["ev"] = "done"; f["status"] = o.status.rawValue; f["spoken"] = o.spoken; f["usedLLM"] = o.usedLLM
             f["steps"] = o.steps.count
         default: return

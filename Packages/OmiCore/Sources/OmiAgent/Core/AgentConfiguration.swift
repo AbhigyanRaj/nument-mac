@@ -44,6 +44,8 @@ public struct AgentConfiguration: Sendable {
     public var fastestWayURL: URL?
     /// Text only; no nudges.
     public var quietMode = false
+    /// The runtime is itself a background task: it must do the work, never start another background task.
+    public var isBackgroundWorker = false
     /// Run NLTagger for unknown names when masking.
     public var useNameTagger = true
     /// Terms never masked (song titles, words that look like names). Product and app names are never people.
@@ -94,6 +96,7 @@ public struct AgentConfiguration: Sendable {
         c.speculativeChat = false
         c.speculativeAgent = false
         c.quietMode = true
+        c.isBackgroundWorker = true
         c.extractMemoryOnSessionEnd = false
         return c
     }
