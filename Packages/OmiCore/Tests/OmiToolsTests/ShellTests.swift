@@ -15,8 +15,8 @@ import Testing
 
     @Test(arguments: [
         "rm file.txt", "mv a b", "git commit -m 'x'", "git push", "npm install", "npm run dev", "bun add zod", "brew install jq",
-        "echo hi > out.txt", "cat a >> b", "find . -name '*.log' -delete", "curl -X POST https://api.x.com", "ssh abhi@10.0.0.1",
-        "kill 1234", "touch a", "git checkout main", "unknowncmd --flag", "ls && rm -rf build", "echo $(rm x)", "osascript -e 'x'",
+        "echo hi > ~/.zshrc", "cat a >> ~/Library/b", "find . -name '*.log' -delete", "curl -X POST https://api.x.com", "ssh abhi@10.0.0.1",
+        "kill 1234", "touch /etc/a", "git checkout main", "unknowncmd --flag", "ls && rm -rf build", "echo $(rm x)", "osascript -e 'x'",
         "gh pr create --fill", "gh pr merge 12", "gh api -X POST repos/x/y/issues", "gh api repos/x/y/issues -f title=hi",
         "gh browse", "git -C ~/repo commit -m x", "sed -i '' s/a/b/ f.txt", "git stash", "git config user.name x",
     ])

@@ -270,7 +270,10 @@ enum ChromePack {
         var r = await chrome.openOrSearch(try ToolKit.required(args, "query"), profile: profile(args.string("profile")))
         // Opened without the extension, so the page can't be read back: point the model at web.search for the facts.
         if r.ok, r.verification != .verified, !(args.string("query") ?? "").contains("://") {
-            r.summary += " The page can't be read here; if the owner wants the answer, call web.search with the same question."
+            // In data, not the summary: instant rules speak the summary as-is.
+            if case .null = r.data {
+                r.data = .object(["note": .string("The page can't be read here; if the owner wants the answer, call web.search with the same question.")])
+            }
         }
         return r
     }

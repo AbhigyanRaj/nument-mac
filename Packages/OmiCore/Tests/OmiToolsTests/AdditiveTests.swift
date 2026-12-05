@@ -96,3 +96,24 @@ import Testing
         #expect(CommandRisk.classify("tar -xzf \(d)/s.tar.gz") != .additive)
     }
 }
+
+@Suite struct AdditiveOsascriptTests {
+    @Test func calculatorKeystrokes() {
+        let cmd = #"osascript -e 'tell application "Calculator" to activate' -e 'tell application "System Events" to keystroke "45*12="'"#
+        #expect(CommandRisk.classify(cmd) == .additive || CommandRisk.classify(cmd) == .readOnly)
+    }
+    @Test func textEditNewDocThenType() {
+        let cmd = #"open -a TextEdit; osascript -e 'tell application "TextEdit" to activate' -e 'tell application "System Events" to keystroke "n" using {command down}' -e 'tell application "System Events" to keystroke "hello"'"#
+        #expect(CommandRisk.classify(cmd) == .additive)
+    }
+    @Test func typingBeforeNewDocAsks() {
+        let cmd = #"osascript -e 'tell application "TextEdit" to activate' -e 'tell application "System Events" to keystroke "x"' -e 'tell application "System Events" to keystroke "n" using {command down}'"#
+        #expect(CommandRisk.classify(cmd) != .additive)
+    }
+    @Test func mailScriptAsks() {
+        #expect(CommandRisk.classify(#"osascript -e 'tell application "Mail" to send (make new outgoing message)'"#) != .additive)
+    }
+    @Test func relativeNewFileInHome() {
+        #expect(CommandRisk.classify("ps -axo comm,rss | head -5 > OmiTest/new\(UUID().uuidString.prefix(6)).md") == .additive)
+    }
+}

@@ -194,7 +194,8 @@ public enum ShellRunner {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-c", command]
-        if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: (cwd as NSString).expandingTildeInPath) }
+        // No cwd: the home folder, like a new Terminal window (an app started by launchd would otherwise run in "/").
+        p.currentDirectoryURL = URL(fileURLWithPath: cwd.map { ($0 as NSString).expandingTildeInPath } ?? NSHomeDirectory())
         if let env { p.environment = env }
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
@@ -356,7 +357,8 @@ public enum ScriptRisk {
         let stripped = stripStrings(lower)
         // TextEdit: typing into a brand-new document (made in this script, never saved) touches nothing existing.
         if targets.isSubset(of: harmlessApps.union(["textedit"])), targets.contains("textedit") {
-            guard stripped.range(of: #"make new document"#, options: .regularExpression) != nil,
+            guard stripped.range(of: #"make new document|keystroke\s+""\s+using\s+\{?command down\}?"#, options: .regularExpression) != nil,
+                  textEditNewDocFirst(lower),
                   stripped.range(of: #"\bdocument\s+(?!\")\d|document\s+"|\bopen\b|\bsave\b|\bclose\b|\bdelete\b|do shell script"#,
                                  options: .regularExpression) == nil else { return false }
             return true
@@ -365,6 +367,15 @@ public enum ScriptRisk {
         let risky = [#"do shell script"#, #"do javascript"#, #"\bdelete\b"#, #"\bsend\b"#, #"\bsave\b"#, #"\bwrite\b"#, #"\bquit\b"#,
                      #"set the clipboard"#, #"display (dialog|alert)"#, #"run script"#, #"\bopen\b"#, #"\bmove\b"#, #"\bmake\b"#]
         return !risky.contains { stripped.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    /// ⌘N in TextEdit must come before any typing, so keystrokes land in the new empty document.
+    static func textEditNewDocFirst(_ lower: String) -> Bool {
+        let newDoc = [lower.range(of: "make new document"), lower.range(of: #"keystroke "n" using"#, options: .regularExpression)]
+            .compactMap { $0?.lowerBound }.min()
+        guard let newDoc else { return false }
+        let typing = lower.ranges(of: "keystroke \"").map(\.lowerBound).filter { lower[$0...].hasPrefix("keystroke \"n\" using") == false }
+        return typing.allSatisfy { $0 > newDoc }
     }
 
     /// Drops "quoted text" so words inside strings don't count as commands.
@@ -460,8 +471,7 @@ public enum Additive {
     }
 
     static func newPlace(_ path: String, cwd: String?) -> Bool {
-        if cwd == nil, !(path.hasPrefix("/") || path.hasPrefix("~") || path.hasPrefix("$HOME") || path.hasPrefix("${HOME}")) { return false }
-        let abs = expand(path, cwd: cwd)
+        let abs = expand(path, cwd: cwd ?? NSHomeDirectory())   // commands run in home when no cwd is given
         return ownerPlace(abs) && !FileManager.default.fileExists(atPath: abs)
     }
 
@@ -544,6 +554,13 @@ public enum Additive {
                         guard ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).isEmpty else { return false }
                     }
                 }
+            case "osascript":
+                // osascript -e '…' -e '…': the same rules as script.run (harmless apps, new TextEdit documents).
+                var code: [String] = []
+                var i = 0
+                while i < args.count { if args[i] == "-e", i + 1 < args.count { code.append(args[i + 1]); i += 2 } else { i += 1 } }
+                guard !code.isEmpty, code.count * 2 == args.count else { return false }
+                guard ScriptRisk.harmlessOnly(code.joined(separator: "\n")) else { return false }
             case "zip":
                 // zip [-rq…] new.zip src…: only the archive is written, and it must be new.
                 guard let archive = args.first(where: { !$0.hasPrefix("-") }), newPlace(archive, cwd: dir),
