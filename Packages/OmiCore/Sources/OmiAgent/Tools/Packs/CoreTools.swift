@@ -81,9 +81,9 @@ struct ToolFailure: Error {
 enum CoreTools {
     /// Every pack the model can load (kept in sync with the registry by a test).
     static let loadablePacks = ["system", "apps", "files", "shell", "dev", "spotify", "notes", "reminders", "gmail", "mail", "calendar",
-                                "whatsapp", "chrome", "timeline", "meetings", "shortcuts", "watch", "computer"]
+                                "whatsapp", "chrome", "timeline", "meetings", "shortcuts", "watch", "computer", "teach"]
     static let packGuide = "system (volume: set or read, battery, screenshot, dark mode, open a System Settings page), "
-        + "apps (quit, hide, arrange windows, open Zoom/Meet/Slack links), "
+        + "apps (quit, hide, arrange windows, open Zoom/Meet/Slack links), teach (watch me / done: learn a task by showing, run saved skills), "
         + "files (create a folder, rename, open, show in Finder, move, trash), "
         + "shell (terminal: git, disk space, ports, processes, versions), "
         + "dev (hand coding work to Claude Code, Codex or OpenCode in a Terminal window), "

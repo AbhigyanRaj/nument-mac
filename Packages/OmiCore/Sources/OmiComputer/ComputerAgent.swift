@@ -89,8 +89,12 @@ public final class ComputerAgent: Sendable {
 
     // MARK: Run state
 
+    /// Computer runs in flight: the first uses the main cursor, each parallel one gets its own coloured cursor.
+    static let activeRuns = Mutex<Set<String>>([])
+
     struct Run {
         let id: String
+        var cursor = OmiCursor.main
         let task: String
         let facts: String
         let started = ContinuousClock.now
@@ -137,7 +141,15 @@ public final class ComputerAgent: Sendable {
                     progress: @escaping @Sendable (String) -> Void = { _ in }) async -> ComputerRunResult {
         let runID = "cu-" + UUID().uuidString.prefix(8).lowercased()
         var run = Run(id: runID, task: task, facts: facts, layer: .ax, maxLayer: .dom, progress: progress, confirm: confirm ?? deps.confirm)
-        defer { Task { await OmiCursor.finish() } }   // the visible Omi cursor fades out when the run ends
+        run.cursor = Self.activeRuns.withLock { active in
+            defer { active.insert(runID) }
+            return active.isEmpty ? OmiCursor.main : runID
+        }
+        let cursorID = run.cursor
+        defer {
+            Self.activeRuns.withLock { _ = $0.remove(runID) }
+            Task { await OmiCursor.finish(session: cursorID) }   // this run's cursor fades out when it ends
+        }
         do {
             try await resolveTarget(&run, app: app, chrome: chrome, pinned: target)
             if mayHaveSkill(run), let done = try await replay(&run) { return finish(&run, done) }
@@ -545,7 +557,7 @@ public final class ComputerAgent: Sendable {
     /// label in the same window; if not, the batch stops and the planner re-plans on the new screen.
     func execute(_ actions: [ComputerAction], obs: Observation, run: inout Run) async throws -> BatchOutcome {
         var out = BatchOutcome()
-        let executor = ActionExecutor(channel: run.channel, handles: handles, target: run.target)
+        let executor = ActionExecutor(channel: run.channel, handles: handles, target: run.target, cursor: run.cursor)
         var pendingDOM: [(ComputerAction, UIElement?)] = []
         var stopAfter = false
         var needLook = false
@@ -790,7 +802,7 @@ public final class ComputerAgent: Sendable {
         let host = obs.url.flatMap { URL(string: $0)?.host }
         guard let target = run.target, let best = deps.skills?.lookup(app: target.name, host: host, task: run.task) else { return nil }
         run.progress("Using what worked last time")
-        let executor = ActionExecutor(channel: run.channel, handles: handles, target: run.target)
+        let executor = ActionExecutor(channel: run.channel, handles: handles, target: run.target, cursor: run.cursor)
         for (i, step) in best.steps.enumerated() {
             try Task.checkCancellation()
             if let limit = checkLimits(run) { return limit }
@@ -1004,7 +1016,7 @@ public final class ComputerAgent: Sendable {
         case .drag(let fx, let fy, let tx, let ty): await InputSynth.drag(from: point(fx, fy), to: point(tx, ty))
         case .wait(let s): try await Task.sleep(for: .milliseconds(Int(min(s, 5) * 1000)))
         case .navigate(let u):
-            if let ch = run.channel { _ = try? await ActionExecutor(channel: ch, handles: handles, target: run.target).navigate(u) } else { failure = "can't navigate here" }
+            if let ch = run.channel { _ = try? await ActionExecutor(channel: ch, handles: handles, target: run.target, cursor: run.cursor).navigate(u) } else { failure = "can't navigate here" }
         case .back: try? InputSynth.key("cmd+[")
         case .forward: try? InputSynth.key("cmd+]")
         case .screenshot: break
