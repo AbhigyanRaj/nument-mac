@@ -37,7 +37,7 @@ public struct ProactivePrefs: Sendable, Equatable {
 /// One card for the panel (already unmasked, no em or en dashes).
 public struct ProactiveCard: Sendable, Equatable, Identifiable {
     public enum Kind: String, Sendable, Equatable {
-        case brief, meeting, openLoop = "open_loop", replyNudge = "reply_nudge", watcher, reminder, memoryReview = "memory_review"
+        case brief, meeting, openLoop = "open_loop", replyNudge = "reply_nudge", watcher, reminder, memoryReview = "memory_review", routine
     }
     public struct Action: Sendable, Equatable, Identifiable {
         public var id: String
@@ -242,6 +242,7 @@ public actor ProactiveEngine {
                 try? await sources.memory?.markNudged(id)
                 try? await store.setState(Self.laterKey(id), "")
             }
+        case .routine: break
         case .meeting:
             break
         }

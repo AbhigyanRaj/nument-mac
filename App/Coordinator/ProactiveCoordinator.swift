@@ -71,7 +71,9 @@ final class ProactiveCoordinator {
             store: ProactiveStore(env.database), sources: sources,
             llm: try? Brain.makeLLM(secrets: env.secrets, database: env.database), prompts: try? PromptLibrary(resources: res),
             ownerName: settings.ownerName, prefs: prefs(settings))
-        return ProactiveCoordinator(engine: engine, panel: panel, prefs: prefs(settings))
+        let c = ProactiveCoordinator(engine: engine, panel: panel, prefs: prefs(settings))
+        c.timeline = env.timeline
+        return c
     }
 
     static func prefs(_ s: SettingsSnapshot) -> ProactivePrefs {
@@ -143,11 +145,32 @@ final class ProactiveCoordinator {
         return true
     }
 
+    /// The local activity timeline, for routine suggestions (set by `make`).
+    var timeline: TimelineStore?
+    private var routines: [String: RoutineSuggestion] = [:]
+
+    /// Once a day, while the owner is active: the strongest repeated routine becomes a "one word" offer.
+    private func checkRoutines() {
+        let d = UserDefaults.standard
+        guard let timeline, Date().timeIntervalSince1970 - d.double(forKey: "routine.lastCheck") > 20 * 3600 else { return }
+        d.set(Date().timeIntervalSince1970, forKey: "routine.lastCheck")
+        let dismissed = Set(d.stringArray(forKey: "routine.dismissed") ?? [])
+        Task { [weak self] in
+            let ideas = await RoutineMiner().suggestions(from: TimelineActivitySource(store: timeline), now: Date())
+            guard let self, let s = ideas.first(where: { $0.confidence >= 0.6 && !dismissed.contains($0.id) }) else { return }
+            self.routines[s.id] = s
+            let card = ProactiveCard(id: "routine:" + s.id, kind: .routine, badge: "Routine", title: s.message, spoken: nil,
+                                     actions: [.init("routine_save", "Make it one word", primary: true), .init("routine_no", "Not now")])
+            self.enqueue([card])
+        }
+    }
+
     private func poll() {
         if showing != nil, !isShowingCard { showing = nil }   // Esc, or the owner started talking
         guard !polling, interruptible else { return }
         polling = true
         let active = Self.idleSeconds() < 120
+        if active { checkRoutines() }
         Task { [weak self] in
             guard let self else { return }
             defer { self.polling = false }
@@ -214,6 +237,22 @@ final class ProactiveCoordinator {
 
     private func handle(_ action: String, row: String?) {
         guard let card = showing else { return }
+        if card.kind == .routine, let s = routines[String(card.id.dropFirst("routine:".count))] {
+            if action == "routine_save" {
+                let name = (s.minuteOfDay ?? 600) < 720 ? "morning routine" : "evening routine"
+                Task { [weak self] in
+                    _ = try? await TeachSetup.book?.save(s.asSkill(name: name, now: Date()))
+                    self?.hideTask?.cancel()
+                    self?.panel.model.state = .done(summary: "Saved. Say \"run my \(name)\" any time.", steps: [], undoLabel: nil, cost: nil)
+                    self?.showing = nil
+                }
+            } else {
+                let d = UserDefaults.standard
+                d.set((d.stringArray(forKey: "routine.dismissed") ?? []) + [s.id], forKey: "routine.dismissed")
+                close()
+            }
+            return
+        }
         if action == "loop_done" || action == "loop_later" { recentPromise = nil }
         Task { [weak self] in
             guard let self else { return }
