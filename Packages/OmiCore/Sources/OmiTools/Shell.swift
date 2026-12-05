@@ -352,8 +352,16 @@ public enum ScriptRisk {
         let re = try! NSRegularExpression(pattern: #"tell\s+(?:application|process|app)\s+"([^"]+)""#)
         let targets = Set(re.matches(in: lower, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
             .subtracting(["system events"])
-        guard !targets.isEmpty, targets.isSubset(of: harmlessApps) else { return false }
+        guard !targets.isEmpty else { return false }
         let stripped = stripStrings(lower)
+        // TextEdit: typing into a brand-new document (made in this script, never saved) touches nothing existing.
+        if targets.isSubset(of: harmlessApps.union(["textedit"])), targets.contains("textedit") {
+            guard stripped.range(of: #"make new document"#, options: .regularExpression) != nil,
+                  stripped.range(of: #"\bdocument\s+(?!\")\d|document\s+"|\bopen\b|\bsave\b|\bclose\b|\bdelete\b|do shell script"#,
+                                 options: .regularExpression) == nil else { return false }
+            return true
+        }
+        guard targets.isSubset(of: harmlessApps) else { return false }
         let risky = [#"do shell script"#, #"do javascript"#, #"\bdelete\b"#, #"\bsend\b"#, #"\bsave\b"#, #"\bwrite\b"#, #"\bquit\b"#,
                      #"set the clipboard"#, #"display (dialog|alert)"#, #"run script"#, #"\bopen\b"#, #"\bmove\b"#, #"\bmake\b"#]
         return !risky.contains { stripped.range(of: $0, options: .regularExpression) != nil }
@@ -478,6 +486,20 @@ public enum Additive {
             var tokens = raw.filter { !$0.hasPrefix(">") && $0 != "<" }
             // Drop redirect targets glued as separate tokens after > (already checked above).
             if let i = raw.firstIndex(where: { $0 == ">" || $0 == ">>" }), i + 1 < raw.count { tokens.removeAll { $0 == raw[i + 1] } }
+            // Loop scaffolding: `while IFS= read -r f; do <cmd>; done`, `for f in a b; do <cmd>; done`. The body is checked
+            // like any other command; the header may only read.
+            while let k = tokens.first, ["do", "then", "else"].contains(k) { tokens.removeFirst() }
+            guard let head = tokens.first else { continue }
+            if head == "done" || head == "fi" { continue }
+            if head == "while" || head == "until" {
+                let rest = tokens.dropFirst().filter { !$0.hasPrefix("IFS=") }
+                guard rest.first == "read" else { return false }
+                continue
+            }
+            if head == "for" {
+                guard tokens.count >= 3, tokens[2] == "in", !tokens.contains(where: { $0.contains("$(") || $0.contains("`") }) else { return false }
+                continue
+            }
             guard let cmd0 = tokens.first else { continue }
             let cmd = (cmd0 as NSString).lastPathComponent
             let args = Array(tokens.dropFirst())
@@ -507,6 +529,8 @@ public enum Additive {
                 let flags = args.filter { $0.hasPrefix("-") }, paths = args.filter { !$0.hasPrefix("-") && $0 != "{}" }
                 if flags.contains(where: { $0.contains("f") }) { return false }
                 guard let dest = paths.last else { return false }
+                // Sources from a variable ($f in a loop) aren't known: only a no-overwrite copy is safe.
+                if paths.contains(where: { $0.contains("$") }), !flags.contains(where: { $0.contains("n") }) { return false }
                 let d = expand(dest, cwd: dir)
                 guard ownerPlace(d) else { return false }
                 if flags.contains(where: { $0.contains("n") }) { continue }

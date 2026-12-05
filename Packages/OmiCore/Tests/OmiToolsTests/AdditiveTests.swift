@@ -64,3 +64,23 @@ import Testing
         #expect(NoExtensionMedia.firstVideoID(inResultsHTML: #"x "videoId":"jfKfPfyJRdk","y" "videoId":"aaaaaaaaaaa""#) == "jfKfPfyJRdk")
     }
 }
+
+@Suite struct AdditiveLoopTests {
+    let d = "~/OmiTest/loop\(UUID().uuidString.prefix(6))/shots"
+    @Test func readLoopCopyNoOverwrite() {
+        let cmd = "mkdir -p \(d) && ls -t ~/Downloads | head -3 | while IFS= read -r f; do cp -n ~/Downloads/\"$f\" \(d)/; done && ls -lt \(d)"
+        #expect(CommandRisk.classify(cmd) == .additive)
+    }
+    @Test func loopWithoutNoClobberAsks() {
+        let cmd = "ls ~/Downloads | while read f; do cp ~/Downloads/\"$f\" ~/Documents/; done"
+        #expect(CommandRisk.classify(cmd) != .additive)
+    }
+    @Test func loopWithRmAsks() {
+        #expect(CommandRisk.classify("ls | while read f; do rm \"$f\"; done") != .additive)
+    }
+    @Test func textEditNewDocument() {
+        let code = "tell application \"TextEdit\"\n activate\n make new document\n set the text of the front document to \"hi\"\nend tell"
+        #expect(ScriptRisk.classify(code, javascript: false) == .additive)
+        #expect(ScriptRisk.classify("tell application \"TextEdit\" to set text of front document to \"x\"", javascript: false) != .additive)
+    }
+}

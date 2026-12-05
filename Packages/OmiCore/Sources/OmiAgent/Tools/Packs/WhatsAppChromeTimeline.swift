@@ -36,8 +36,15 @@ enum WhatsAppPack {
     static let notReady = "WhatsApp isn't available. Open WhatsApp and turn on Accessibility for Omi."
 
     /// Fuzzy, relationship-aware match of a spoken name to a chat display name.
+    static let selfWords: Set<String> = ["myself", "me", "self", "my own chat", "my self", "mujhe", "khud", "khud ko", "apne aap"]
+
     static func resolve(_ name: String, in chats: [WhatsAppUI.ChatRow], lexicon: RelationshipLexicon?) -> Result<String, ToolError> {
         if let exact = chats.first(where: { $0.name == name }) { return .success(exact.name) }
+        // "myself" / "me": WhatsApp lists the owner's own chat as "<Name> (You)".
+        if selfWords.contains(name.lowercased().trimmingCharacters(in: .whitespaces)) {
+            if let own = chats.first(where: { $0.name.hasSuffix("(You)") }) { return .success(own.name) }
+            return .failure(.notFound("Your own chat (\"(You)\") isn't in the recent list. Open it once in WhatsApp, then retry."))
+        }
         let people = chats.enumerated().map { i, c in
             PersonCandidate(id: c.name, displayName: c.name, channels: [.whatsapp],
                             recencyScore: max(0, 1 - Double(i) / Double(max(chats.count, 1))))
@@ -256,7 +263,12 @@ enum ChromePack {
         risk: .safe, timeout: .seconds(15), pack: .core, sideEffects: true
     ) { args, ctx in
         guard let chrome = ctx.services.chrome else { return .fail(notConnected) }
-        return await chrome.openOrSearch(try ToolKit.required(args, "query"), profile: profile(args.string("profile")))
+        var r = await chrome.openOrSearch(try ToolKit.required(args, "query"), profile: profile(args.string("profile")))
+        // Opened without the extension, so the page can't be read back: point the model at web.search for the facts.
+        if r.ok, r.verification != .verified, !(args.string("query") ?? "").contains("://") {
+            r.summary += " The page can't be read here; if the owner wants the answer, call web.search with the same question."
+        }
+        return r
     }
 
     static let readPage = ToolDefinition(

@@ -24,19 +24,27 @@ enum FilesPack {
         name: "files.find",
         description: "Find files with Spotlight by name or content, optionally by kind and date. Every word must match, so use "
             + "one or two distinctive words ('invoice', 'resume'); if nothing comes back, retry with fewer words before giving up. "
-            + "Results are ranked by last use, not date or size: for newest, largest or counts use shell.run (ls -t, du, find).",
+            + "Ranked by last use unless sort is 'newest'. For largest or counts use shell.run (du, find).",
         schema: .object([
             .init("query", .string(description: "Words in the file name or content")),
             .init("kind", .string(enumValues: ["pdf", "image", "document", "folder", "app", "video", "audio"]), required: false),
             .init("modified_after", .string(description: "ISO date, e.g. 2026-11-19"), required: false),
+            .init("sort", .string(description: "'newest' for newest / latest / most recent files (by modified date); default: last used",
+                                  enumValues: ["newest", "last_used"]), required: false),
         ]),
         risk: .safe, timeout: .seconds(5), pack: .core, outputClass: .c2
     ) { args, _ in
         let query = try ToolKit.required(args, "query")
         let after = ToolKit.date(args.string("modified_after"))
-        let (found, complete) = await FileTools.findDetailed(query: query, kind: args.string("kind"), after: after, limit: 15)
+        var (found, complete) = await FileTools.findDetailed(query: query, kind: args.string("kind"), after: after, limit: 40)
+        func modified(_ path: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date }
+        // "Newest / latest / most recent" is about when the file changed or arrived, not when it was last opened.
+        if args.string("sort") == "newest" {
+            found.sort { (modified($0.path) ?? .distantPast) > (modified($1.path) ?? .distantPast) }
+        }
+        found = Array(found.prefix(15))
         let data = BridgeJSON.array(found.map { f -> BridgeJSON in
-            ["name": .string(f.name), "path": .string(f.path), "last_used": ToolKit.iso(f.lastUsed)]
+            ["name": .string(f.name), "path": .string(f.path), "last_used": ToolKit.iso(f.lastUsed), "modified": ToolKit.iso(modified(f.path))]
         })
         if found.isEmpty, !complete { return .ok("Spotlight didn't finish searching in time, so I can't say it isn't there.", data: data, verified: false) }
         return .ok(found.isEmpty ? "No files found." : "Found \(found.count) file\(found.count == 1 ? "" : "s").", data: data)
