@@ -145,10 +145,12 @@ public actor AgentRuntime {
     private var backfillRunning = false
     /// Replay recipes (nil in tests and evals: the app sets `config.replayURL`).
     private let replay: ReplayBook?
+    private let fastestWay: FastestWay?
 
     public init(configuration: AgentConfiguration, dependencies: AgentDependencies) {
         self.config = configuration
         self.replay = configuration.replayURL.map { ReplayBook(url: $0) }
+        self.fastestWay = configuration.fastestWayURL.map { FastestWay(url: $0) }
         self.deps = dependencies
         self.builder = ContextBuilder(budgets: configuration.budgets)
         self.chatBuilder = ContextBuilder(budgets: configuration.chatBudgets)
@@ -612,6 +614,12 @@ public actor AgentRuntime {
         }
         // One structured line per turn for the local log: ids, route, models and tool names only (no content).
         let ms = Int(clock.now.timeIntervalSince(run.started) * 1000)
+        if let fastestWay, learningOn, !config.dryRun, outcome.status != .cancelled, outcome.status != .needsInput,
+           run.replayed || !run.steps.isEmpty {
+            let method = FastestWay.method(route: run.route, tools: run.steps.map(\.tool))
+            let ok = (outcome.status == .answered || outcome.status == .ruleExecuted) && run.steps.allSatisfy { $0.status == .done }
+            await fastestWay.record(text: Self.learningIntent(text), method: method, ok: ok, ms: ms, now: clock.now)
+        }
         Log.event(
             .agent, "turn_done",
             [
@@ -631,6 +639,10 @@ public actor AgentRuntime {
 
     /// The owner's words right after a task, read as feedback on it ("no, the other one", "thanks", undo).
     private func noteFeedback(_ text: String, rule: String?) async {
+        if let fastestWay, learningOn,
+           let s: FeedbackSignal = rule == "agent.undo" ? .undo : FeedbackClassifier.classify(text), s.reward < 0 {
+            await fastestWay.penalizeLast(now: clock.now)
+        }
         guard learningOn, let last = lastTask, clock.now.timeIntervalSince(last.at) < 180,
               let repo = deps.stores?.learning else { return }
         guard let signal: FeedbackSignal = rule == "agent.undo" ? .undo : FeedbackClassifier.classify(text) else { return }
@@ -859,6 +871,15 @@ public actor AgentRuntime {
         if !slim, learningOn, let repo = deps.stores?.learning {
             let found = await Race.run(timeout: .milliseconds(80), clock: clock) { await WorkflowMemory(repo).recall(text) }
             workflows = WorkflowMemory.render(found ?? [])
+        }
+        if !slim, learningOn, let fastestWay {
+            let hint = await fastestWay.hint(for: text) ?? ""
+            let lessons = await fastestWay.lessonsBlock(now: clock.now)
+            workflows = [hint, workflows, lessons].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        if !slim {
+            let skill = await TeachSetup.plannerHint(for: text)
+            if !skill.isEmpty { workflows = [skill, workflows].filter { !$0.isEmpty }.joined(separator: "\n") }
         }
         var projects = ""
         if !slim, let lookup = deps.services.projects {

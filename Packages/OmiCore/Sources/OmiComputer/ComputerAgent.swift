@@ -112,6 +112,12 @@ public final class ComputerAgent: Sendable {
         var lastProgress = ""
         var usedSkill = false
         var lastBase: Observation?
+        /// Planner conversation: full screen first, then diffs while the window stays the same.
+        var convo = Planner.Conversation()
+        /// A look taken after the batch (for verification) that the next round can reuse instead of perceiving again.
+        var cachedLook: Observation?
+        /// "done" with an expectation the screen didn't show: allowed to bounce back to the planner once.
+        var doneRejections = 0
         var progress: @Sendable (String) -> Void
         var confirm: @Sendable (ComputerConfirmation) async -> Bool
 
@@ -232,6 +238,8 @@ public final class ComputerAgent: Sendable {
         run.layer = config.forceLayer ?? (next.isChrome && run.channel != nil ? .dom : .ax)
         run.maxLayer = max(run.maxLayer, run.layer)
         run.lastBase = nil
+        run.cachedLook = nil
+        run.convo.reset()
         run.progress(next.isChrome ? "Working in Chrome" : "Working in \(next.name)")
     }
 
@@ -278,6 +286,12 @@ public final class ComputerAgent: Sendable {
         case .ax:
             var obs = try AXPerceiver(budget: config.axBudget).perceive(target, handles: handles)
             if let url = run.lastBase?.url, target.isChrome { obs.url = url }
+            // Same window as last time: keep the ids the planner already saw (AX ids are positional otherwise).
+            if let prev = run.lastBase, prev.layer == .ax, prev.pid == obs.pid, (prev.windowTitle ?? "") == (obs.windowTitle ?? "") {
+                let (elements, renames) = ElementMatcher.reconcile(obs.elements, previous: prev.elements)
+                obs.elements = elements
+                handles.rename(renames)
+            }
             run.lastBase = obs
             return obs
         case .vision:
@@ -323,8 +337,15 @@ public final class ComputerAgent: Sendable {
             if let limit = checkLimits(run) { return limit }
             if run.layer == .cua { return try await runCUA(&run) }
             let tp = ContinuousClock.now
-            var obs = try await perceive(&run)
-            if obs.layer == .ax, obs.elements.count < 3, config.forceLayer == nil {
+            var obs: Observation
+            if let cached = run.cachedLook, cached.layer == run.layer {
+                obs = cached
+            } else {
+                obs = try await perceive(&run)
+            }
+            run.cachedLook = nil
+            // Accessibility first; a screenshot only when the AX tree is empty or too thin for this app.
+            if obs.isThinAX, config.forceLayer == nil {
                 if escalate(&run, reason: "the app shows almost nothing to the accessibility view") { continue }
             }
             if obs.layer == .vision, obs.screenshot == nil { throw ComputerError.permission("Screen Recording") }
@@ -333,7 +354,7 @@ public final class ComputerAgent: Sendable {
 
             run.steps += 1
             let t1 = ContinuousClock.now
-            let (plan, cost, model) = try await planStep(run, obs: obs, note: note)
+            let (plan, cost, model) = try await planStep(&run, obs: obs, note: note)
             note = nil
             let planMs = Int((ContinuousClock.now - t1).milliseconds)
             if !plan.progress.isEmpty, plan.progress != run.lastProgress {
@@ -352,10 +373,35 @@ public final class ComputerAgent: Sendable {
             run.timings[run.timings.count - 1].actMs = Int((ContinuousClock.now - t2).milliseconds)
             if let stop = outcome.stop { return stop }
 
+            // Verify the planner's expected end state locally (no model call): AX first, the window's pixels if needed.
+            var verification: VerificationResult?
+            if let expect = plan.expect, run.layer == .ax || run.layer == .dom {
+                if outcome.executed > 0 {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    if let look = try? await perceive(&run) { run.cachedLook = look; verification = await verify(expect, in: look, run: run) }
+                } else {
+                    verification = await verify(expect, in: obs, run: run)
+                }
+                if let v = verification { run.history.append(.init(ok: v.ok, text: v.line)) }
+            }
+
             switch plan.status {
             case .done where valid.isEmpty || outcome.allOK:
+                if let v = verification {
+                    if v.ok {
+                        return .init(status: .done, message: Self.clean(Verifier.doneMessage(plan.message, verified: v)), verified: v.observed)
+                    }
+                    if run.doneRejections == 0 {
+                        run.doneRejections += 1
+                        note = "You said done, but Omi checked the screen: \(v.line). Fix it, or say done with what it really shows."
+                        continue
+                    }
+                }
                 if valid.isEmpty { return .init(status: .done, message: Self.clean(plan.message.isEmpty ? "Done." : plan.message)) }
                 note = "You said done but also acted; confirm the result on screen."
+                continue
+            case .done where outcome.stoppedEarly:
+                note = "Your batch stopped early because the screen changed (see the last lines). Continue from what is on screen now."
                 continue
             case .blocked:
                 return .init(status: .blocked, message: Self.clean(plan.message.isEmpty ? "I couldn't finish that on screen." : plan.message))
@@ -372,7 +418,11 @@ public final class ComputerAgent: Sendable {
             // Progress bookkeeping: no visible change twice, or failures twice → a richer perception layer.
             if outcome.anyFailed { run.failedRounds += 1 } else { run.failedRounds = 0 }
             var unchanged = false
-            if !outcome.anyFailed, outcome.executed > 0, run.layer != .dom { unchanged = (try? await quickSignature(run)) == before }
+            if !outcome.anyFailed, outcome.executed > 0, run.layer != .dom {
+                // A full look (ids reconciled, so signatures compare) that the next round reuses instead of perceiving again.
+                if run.cachedLook == nil, run.layer == .ax, let look = try? await perceive(&run) { run.cachedLook = look }
+                if let look = run.cachedLook { unchanged = look.signature == before }
+            }
             if valid.isEmpty || unchanged {
                 run.noProgress += 1
             } else {
@@ -408,24 +458,33 @@ public final class ComputerAgent: Sendable {
         s.replacingOccurrences(of: "—", with: ",").replacingOccurrences(of: "–", with: ",").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func planStep(_ run: Run, obs: Observation, note: String?) async throws -> (PlannerOutput, Double, String?) {
-        let messages = Planner.messages(task: run.task, facts: run.facts, history: run.history, observation: obs, note: note,
-                                        maxScreenChars: config.maxScreenChars)
+    func planStep(_ run: inout Run, obs: Observation, note: String?) async throws -> (PlannerOutput, Double, String?) {
+        // Diff turn when the window is unchanged since the model's last look, else a full screen (restarts the thread).
+        let (messages, _) = Planner.nextTurn(task: run.task, facts: run.facts, history: run.history, observation: obs, note: note,
+                                             conversation: &run.convo, maxScreenChars: config.maxScreenChars)
         let job = obs.layer == .vision ? config.visionJob : config.textJob
         var request = LLMRequest(job: job, messages: messages, maxOutputTokens: 1500, taskID: run.id,
                                  responseFormat: ResponseFormat(name: "computer_plan", schema: Planner.schema),
                                  maskedExcerpt: "computer.do \(obs.layer.rawValue) step")
         request.promptCacheKey = "omi-computer-\(obs.layer.rawValue)"
         let spentBefore = await deps.llm.ledger?.spent(taskID: run.id) ?? 0
-        var completion = try await completeRetrying(request)
+        var completion: LLMCompletion
+        do {
+            completion = try await completeRetrying(request)
+        } catch {
+            run.convo.reset()
+            throw error
+        }
         var plan: PlannerOutput
         do {
             plan = try Planner.parse(completion.text)
+            run.convo.recordReply(completion.text)
         } catch {
-            // One retry with the parse error as a note and more room (a batch cut off at the token limit is not JSON).
-            request.messages[1].parts[0] = .text(Planner.userMessage(task: run.task, facts: run.facts, history: run.history,
-                                                                      screen: obs.render(maxChars: config.maxScreenChars),
-                                                                      note: Planner.retryNote))
+            // One retry on a full screen with the parse error as a note and more room (a batch cut off at the token
+            // limit is not JSON). The diff thread restarts after it.
+            run.convo.reset()
+            request.messages = Planner.messages(task: run.task, facts: run.facts, history: run.history, observation: obs,
+                                                note: Planner.retryNote, maxScreenChars: config.maxScreenChars)
             request.maxOutputTokens = Planner.retryMaxOutputTokens
             completion = try await completeRetrying(request)
             if let retried = try? Planner.parse(completion.text) {
@@ -439,6 +498,18 @@ public final class ComputerAgent: Sendable {
         }
         let spentAfter = await deps.llm.ledger?.spent(taskID: run.id) ?? spentBefore
         return (plan, max(0, spentAfter - spentBefore), completion.model?.rawValue)
+    }
+
+    /// Checks an expectation on a look; when the accessibility view can't show it (custom-drawn displays), reads the
+    /// window's text on device (OCR) if Screen Recording is allowed. Free either way.
+    func verify(_ expect: PlanExpectation, in look: Observation, run: Run) async -> VerificationResult {
+        let first = Verifier.check(expect, in: look)
+        guard !first.ok, look.layer == .ax, ScreenCapture.hasPermission, let target = run.target else { return first }
+        guard let (image, _) = try? await ScreenCapture.captureWindow(pid: target.pid, near: look.windowFrame, maxSide: 1600),
+              let png = ScreenCapture.png(image) else { return first }
+        let lines = await OCR.lines(in: png)
+        let second = Verifier.check(expect, in: look, ocr: lines)
+        return second.ok ? second : first
     }
 
     /// One LLM call, retried once after ~3 s when the error is transient (rate limit, overload, timeout).
@@ -458,7 +529,9 @@ public final class ComputerAgent: Sendable {
         var stop: ComputerRunResult?
         var executed = 0
         var anyFailed = false
-        var allOK: Bool { !anyFailed }
+        /// A precondition failed mid-batch (the screen changed): the rest was not run.
+        var stoppedEarly = false
+        var allOK: Bool { !anyFailed && !stoppedEarly }
     }
 
     func element(_ id: String?, in obs: Observation) -> UIElement? {
@@ -466,14 +539,21 @@ public final class ComputerAgent: Sendable {
         return obs.marks[id] ?? obs.element(id)
     }
 
-    /// Executes a validated batch with risk gating. DOM-able runs go to the page in one call.
+    /// Executes a validated batch with risk gating. DOM-able runs go to the page in one call. On the DOM and AX
+    /// layers a batch may chain up to `maxChained` screen-changing actions (calculator keys, toolbar buttons): before
+    /// each action after one of them, a fresh local look checks the target is still there with the same role and
+    /// label in the same window; if not, the batch stops and the planner re-plans on the new screen.
     func execute(_ actions: [ComputerAction], obs: Observation, run: inout Run) async throws -> BatchOutcome {
         var out = BatchOutcome()
         let executor = ActionExecutor(channel: run.channel, handles: handles, target: run.target)
         var pendingDOM: [(ComputerAction, UIElement?)] = []
         var stopAfter = false
+        var needLook = false
+        var chained = 0
+        var current = obs
+        let canChain = obs.layer == .ax || obs.layer == .dom
 
-        func flushDOM(_ run: inout Run) async throws {
+        func flushDOM(_ run: inout Run, obs: Observation) async throws {
             guard !pendingDOM.isEmpty else { return }
             let batch = pendingDOM
             pendingDOM = []
@@ -495,51 +575,89 @@ public final class ComputerAgent: Sendable {
             }
         }
 
-        for a in actions {
+        for planned in actions {
             try Task.checkCancellation()
-            if stopAfter { run.history.append(.init(ok: false, text: "\(a.brief): skipped, the screen changed first")); continue }
-            let el = element(a.id, in: obs)
-            let decision = RiskClassifier.classify(a, target: el, app: run.target?.name ?? obs.app, url: obs.url)
+            if stopAfter { run.history.append(.init(ok: false, text: "\(planned.brief): skipped, the screen changed first")); continue }
+            var a = planned
+            var el = element(a.id, in: obs)
+            if needLook {
+                try await flushDOM(&run, obs: current)
+                if out.anyFailed { break }
+                if chained >= config.limits.maxChained {
+                    run.history.append(.init(ok: false, text: "\(a.brief): not run, \(config.limits.maxChained) screen changes per batch is the limit"))
+                    out.stoppedEarly = true
+                    stopAfter = true
+                    continue
+                }
+                // Let the app redraw, then a local look (no model call) to check the precondition.
+                try await Task.sleep(for: .milliseconds(90))
+                let verdict: BatchGuard.Verdict
+                if let now = try? await perceive(&run) {
+                    verdict = BatchGuard.check(a, planned: el, planObs: obs, now: now)
+                    if case .proceed = verdict { current = now }
+                } else {
+                    verdict = .stop("the screen couldn't be read")
+                }
+                switch verdict {
+                case .proceed(let fresh, let freshEl):
+                    a = fresh
+                    if a.id != nil { el = freshEl }
+                case .stop(let why):
+                    run.history.append(.init(ok: false, text: "\(a.brief): not run, \(why)"))
+                    out.stoppedEarly = true
+                    stopAfter = true
+                    continue
+                }
+                needLook = false
+            }
+            let decision = RiskClassifier.classify(a, target: el, app: run.target?.name ?? current.app, url: current.url)
             if case .refuse(let why) = decision {
-                try await flushDOM(&run)
-                record(a, el, .fail(why), obs: obs, run: &run, risk: "refused", ms: 0)
+                try await flushDOM(&run, obs: current)
+                record(a, el, .fail(why), obs: current, run: &run, risk: "refused", ms: 0)
                 out.stop = .init(status: .blocked, message: why)
                 return out
             }
             if case .confirm(let category, let reason) = decision {
-                try await flushDOM(&run)
+                try await flushDOM(&run, obs: current)
                 if out.anyFailed { break }
-                let ok = await askOwner(category: category, reason: reason, action: a, element: el, obs: obs, run: run)
+                let ok = await askOwner(category: category, reason: reason, action: a, element: el, obs: current, run: run)
                 try Task.checkCancellation()
                 guard ok else {
-                    record(a, el, .fail("owner said no"), obs: obs, run: &run, risk: category.rawValue, ms: 0)
+                    record(a, el, .fail("owner said no"), obs: current, run: &run, risk: category.rawValue, ms: 0)
                     out.stop = .init(status: .declined, message: Self.declinedLine(category))
                     return out
                 }
                 let t = ContinuousClock.now
-                let r = try await runOne(a, el, obs: obs, executor: executor)
-                record(a, el, r, obs: obs, run: &run, risk: category.rawValue, ms: Int((ContinuousClock.now - t).milliseconds))
+                let r = try await runOne(a, el, obs: current, executor: executor)
+                record(a, el, r, obs: current, run: &run, risk: category.rawValue, ms: Int((ContinuousClock.now - t).milliseconds))
                 out.executed += 1
                 if !r.ok { out.anyFailed = true }
                 stopAfter = true
                 continue
             }
             // Safe: batch DOM ops; everything else runs now.
-            if obs.layer == .dom || (obs.layer == .vision && (el?.id.hasPrefix("e") ?? false)), ActionExecutor.domOp(a, element: el) != nil {
+            if current.layer == .dom || (current.layer == .vision && (el?.id.hasPrefix("e") ?? false)), ActionExecutor.domOp(a, element: el) != nil {
                 pendingDOM.append((a, el))
             } else {
-                try await flushDOM(&run)
+                try await flushDOM(&run, obs: current)
                 if out.anyFailed { break }
                 let t = ContinuousClock.now
-                let r = try await runOne(a, el, obs: obs, executor: executor)
-                record(a, el, r, obs: obs, run: &run, risk: "safe", ms: Int((ContinuousClock.now - t).milliseconds))
+                let r = try await runOne(a, el, obs: current, executor: executor)
+                record(a, el, r, obs: current, run: &run, risk: "safe", ms: Int((ContinuousClock.now - t).milliseconds))
                 out.executed += 1
                 if !r.ok { out.anyFailed = true; break }
                 if a.op == .openApp { retarget(&run, toApp: a.name ?? "") }
             }
-            if Self.endsBatch(a, el) { stopAfter = true }
+            if Self.endsBatch(a, el) {
+                if canChain, !BatchGuard.hardStop(a) {
+                    needLook = true
+                    chained += 1
+                } else {
+                    stopAfter = true
+                }
+            }
         }
-        try await flushDOM(&run)
+        try await flushDOM(&run, obs: current)
         return out
     }
 

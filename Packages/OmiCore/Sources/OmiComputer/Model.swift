@@ -329,12 +329,16 @@ public struct PlannerOutput: Sendable, Equatable, Codable {
     public var actions: [ComputerAction]
     public var status: Status
     public var message: String
+    /// What the screen should show once the batch ran (checked locally, no model call).
+    public var expect: PlanExpectation?
 
-    public init(progress: String = "", actions: [ComputerAction] = [], status: Status = .continue, message: String = "") {
+    public init(progress: String = "", actions: [ComputerAction] = [], status: Status = .continue, message: String = "",
+                expect: PlanExpectation? = nil) {
         self.progress = progress
         self.actions = actions
         self.status = status
         self.message = message
+        self.expect = expect
     }
 }
 
@@ -345,11 +349,14 @@ public struct ComputerLimits: Sendable, Equatable {
     public var maxCostINR: Double
     /// Actions in one planner batch.
     public var maxBatch: Int
+    /// Screen-changing actions (clicks, keys) chained in one batch, each after a local precondition check.
+    public var maxChained: Int
     /// Owner confirmation window.
     public var confirmTimeout: Duration
 
     public init(maxSteps: Int = 40, maxDuration: Duration = .seconds(180), maxCostINR: Double = 2, maxBatch: Int = 12,
-                confirmTimeout: Duration = .seconds(45)) {
+                confirmTimeout: Duration = .seconds(45), maxChained: Int = 5) {
+        self.maxChained = maxChained
         self.maxSteps = maxSteps
         self.maxDuration = maxDuration
         self.maxCostINR = maxCostINR
@@ -375,9 +382,13 @@ public struct ComputerRunResult: Sendable, Equatable {
     public var usedSkill: Bool
     /// Per-layer timings (perceive ms, plan ms) for the latency report.
     public var timings: [StepTiming]
+    /// The end state read back from the screen after the last batch (e.g. Calculator's display "42"); nil when the
+    /// run never checked one. Already folded into `message` for `.done`.
+    public var verified: String?
 
     public init(status: Status, message: String, steps: Int = 0, actions: Int = 0, costINR: Double = 0, wallMs: Int = 0,
-                layer: PerceptionLayer = .dom, usedSkill: Bool = false, timings: [StepTiming] = []) {
+                layer: PerceptionLayer = .dom, usedSkill: Bool = false, timings: [StepTiming] = [], verified: String? = nil) {
+        self.verified = verified
         self.status = status
         self.message = message
         self.steps = steps

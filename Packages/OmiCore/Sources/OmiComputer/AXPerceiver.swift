@@ -11,6 +11,15 @@ public final class AXHandleTable: @unchecked Sendable {
     public init() {}
     func set(_ m: [String: AXNode]) { lock.lock(); map = m; lock.unlock() }
     public func node(_ id: String) -> AXNode? { lock.lock(); defer { lock.unlock() }; return map[id] }
+    /// Applies stable-id renames (old id → new id) from `ElementMatcher.reconcile`.
+    func rename(_ renames: [String: String]) {
+        guard !renames.isEmpty else { return }
+        lock.lock()
+        var next: [String: AXNode] = [:]
+        for (id, node) in map { next[renames[id] ?? id] = node }
+        map = next
+        lock.unlock()
+    }
 }
 
 /// The app a task targets.
@@ -62,6 +71,9 @@ public struct AXPerceiver: Sendable {
             AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         }
     }
+
+    /// Traffic-light buttons: present in every window, so they don't count toward "the AX tree shows something".
+    static let windowControlSubroles: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
 
     static let chromiumBrowsers: Set<String> = ["com.google.Chrome", "com.google.Chrome.canary", "com.brave.Browser",
                                                 "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi"]
@@ -191,6 +203,7 @@ public struct AXPerceiver: Sendable {
                 if r.enabled == false { states.append("disabled") }
                 if r.focused == true { states.append("focused") }
                 if r.selected == true { states.append("selected") }
+                if let sub = r.subrole, Self.windowControlSubroles.contains(sub) { states.append("window-control") }
                 var value: String? = nil
                 if ["checkbox", "radio", "switch", "tab"].contains(mapped) {
                     if r.value == "1" { states.append("checked") }

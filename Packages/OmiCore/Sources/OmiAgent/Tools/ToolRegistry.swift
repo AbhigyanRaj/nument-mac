@@ -97,7 +97,7 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
                 + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
-                + ShortcutsPack.all + WatchPack.all + ComputerPack.all + RemindersPack.all + MailPack.all + LinksPack.all + TaskPack.all)
+                + ShortcutsPack.all + WatchPack.all + ComputerPack.all + RemindersPack.all + MailPack.all + LinksPack.all + TaskPack.all + TeachPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -192,6 +192,7 @@ public struct ToolRegistry: Sendable {
         let words = Self.words(lower)
         func any(_ list: [String]) -> Bool { Self.matches(lower: lower, words: words, list) }
         var packs: Set<ToolPack> = [.core]
+        if any(["watch me", "let me show you", "show you how", "dekho kaise", "teach", "taught", "skill", "skills"]) { packs.insert(.teach) }
         if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread", "bill", "statement", "due", "order", "delivery",
                 "booking", "ticket"]) { packs.insert(.gmail) }
         if any(["apple mail", "mail app"]) { packs.insert(.mail) }   // Gmail stays the default for "mail"

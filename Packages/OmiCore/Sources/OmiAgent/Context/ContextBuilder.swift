@@ -51,7 +51,7 @@ public struct ContextBudgets: Sendable, Equatable {
     public var liveContext = 400
     public var world = 350
     public var worldCompact = 60
-    public var workflows = 160
+    public var workflows = 320
     public var workingMemory = 2_500
     public init() {}
 

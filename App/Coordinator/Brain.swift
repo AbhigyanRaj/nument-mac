@@ -143,6 +143,7 @@ enum Brain {
         // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
         config.replayURL = AppPaths.standard.root.appendingPathComponent("replay.json")
+        config.fastestWayURL = AppPaths.standard.root.appendingPathComponent("fastest-way.json")
         config.doNotMask.formUnion(["Omi", "Voicely", "omi", "Nument", assistantName])   // the assistant is "me", never a hidden person
         // Background workers: same tools and confirmations, the thinking model, long budgets, no nested tasks.
         var workerDeps = deps
@@ -151,6 +152,11 @@ enum Brain {
         let workerConfig = config.backgroundWorker()
         let workerDependencies = workerDeps
         Task { await background.setFactory { AgentRuntime(configuration: workerConfig, dependencies: workerDependencies) } }
+        // Teach once: skills recorded between "watch me" and "done" stay on this Mac (Application Support/taught-skills).
+        Task { @MainActor in
+            TeachSetup.install(book: SkillBook(folder: AppPaths.standard.root.appendingPathComponent("taught-skills", isDirectory: true)),
+                               recorder: TeachRecorder())
+        }
         return AgentRuntime(configuration: config, dependencies: deps)
     }
 }

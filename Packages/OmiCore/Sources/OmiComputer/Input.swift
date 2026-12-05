@@ -3,7 +3,9 @@ import CoreGraphics
 import Foundation
 import OmiFoundation
 
-/// Synthetic mouse and keyboard (Step 2 fallback). Needs Accessibility. Points are global, top-left origin.
+/// Synthetic mouse and keyboard at the HID tap: the foreground last resort (moves the pointer briefly, needs the app in
+/// front). Background input goes through `InputRouter` / `BackgroundInput` first. Needs Accessibility. Points are
+/// global, top-left origin.
 public enum InputSynth {
     static var source: CGEventSource? {
         let s = CGEventSource(stateID: .hidSystemState)

@@ -35,7 +35,7 @@ extension ComputerAgent {
             }
             guard AXIsProcessTrusted() else { throw ComputerError.permission("Accessibility") }
             let obs = try AXPerceiver(budget: .milliseconds(250)).perceive(target, handles: AXHandleTable())
-            if obs.elements.count + obs.texts.count >= 4 {
+            if obs.contentElementCount + obs.texts.count >= 4 {
                 return ScreenRead(ok: true, text: obs.render(maxChars: maxChars), layer: .ax, costINR: 0)
             }
             guard ScreenCapture.hasPermission else {

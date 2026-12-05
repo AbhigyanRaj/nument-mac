@@ -57,7 +57,7 @@ let package = Package(
         lib("OmiMCP", ["OmiFoundation", "OmiSecrets", "OmiLLM"]),
         // Computer-use agent: DOM / AX / screenshot perception, planner loop, action engine, skills cache.
         lib("OmiComputer", ["OmiFoundation", "OmiAX", "OmiLLM", "OmiBridge"]),
-        lib("OmiAgent", ["OmiLLM", "OmiTools", "OmiMCP", "OmiComputer", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
+        lib("OmiAgent", ["OmiLLM", "OmiAX", "OmiTools", "OmiMCP", "OmiComputer", "OmiMemory", "OmiPrivacy", "OmiResolve", "OmiStore", "OmiBridge", "Yams"]),
         lib("OmiUI", ["OmiFoundation"], resources: [.process("Resources")]),
         // Nument account: browser sign-in (PKCE), device token, access checks, analytics upload.
         lib("OmiAccount", ["OmiFoundation", "OmiSecrets"]),

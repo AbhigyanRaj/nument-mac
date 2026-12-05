@@ -10,8 +10,17 @@ public enum Planner {
 
     How to act
     - Return a batch of actions you can do now without seeing their result: fill EVERY field you can answer in one batch \
-    (offscreen fields are listed too and scroll into view by themselves). End the batch after anything that changes the \
-    screen (Next, open, navigate, a menu).
+    (offscreen fields are listed too and scroll into view by themselves). End the batch after anything that opens a new \
+    view (Next, open, navigate, a menu, a dialog).
+    - Buttons that only update the same view (calculator keys, steppers, toggles, formatting buttons, list rows) can be \
+    chained: up to 5 such clicks or keys in one batch, e.g. Calculator "12+7=": click 1, click 2, click +, click 7, click =. \
+    Omi checks each target is still there before pressing it and stops early if the view changed.
+    - expect: what the screen should show when the batch is done, checked by Omi without asking you again: id of the \
+    element (or null for anywhere) and the text or number it should show (e.g. the display value "19"). Set it whenever \
+    the batch produces a visible result. If status is "done" and expect is set, Omi reads the screen and reports the \
+    real value to the owner.
+    - After the first look you may get only the CHANGES since your last look (+ added, - removed, ~ changed); ids you \
+    saw before still name the same elements.
     - Use only ids from the current screen. Fields: type (text, clear first), select (option text, works for native and \
     custom dropdowns), check (checked true/false for checkboxes, radios, switches). Click only buttons, links, tabs, rows.
     - Date fields take YYYY-MM-DD. Don't retype a field that already has the right value.
@@ -65,6 +74,10 @@ public enum Planner {
             .init("ms", .integer(), required: false),
         ]), maxItems: 16)),
         .init("status", .string(enumValues: ["continue", "done", "blocked", "ask_owner", "need_vision"])),
+        .init("expect", .nullable(.object([
+            .init("id", .nullable(.string())),
+            .init("text", .string(description: "Text or number the screen should show after the batch")),
+        ])), required: false),
         .init("message", .string(description: "Owner-facing line for done / blocked / ask_owner, else empty")),
     ])
 
@@ -118,6 +131,11 @@ public enum Planner {
         out.progress = (obj["progress"] as? String) ?? ""
         out.message = (obj["message"] as? String) ?? ""
         out.status = (obj["status"] as? String).flatMap(PlannerOutput.Status.init(rawValue:)) ?? .continue
+        if let e = obj["expect"] as? [String: Any] {
+            let text = (e["text"] as? String) ?? (e["text"] as? NSNumber)?.stringValue ?? (e["value"] as? String) ?? (e["value"] as? NSNumber)?.stringValue
+            let id = (e["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (e["id"] as? NSNumber)?.stringValue
+            if let text, !text.trimmingCharacters(in: .whitespaces).isEmpty { out.expect = PlanExpectation(id: id, text: text) }
+        }
         for raw in (obj["actions"] as? [[String: Any]]) ?? [] {
             guard let opName = raw["op"] as? String, let op = ComputerAction.Op(rawValue: opName) else { continue }
             func str(_ k: String) -> String? {
@@ -168,6 +186,85 @@ public enum Planner {
             valid.append(a)
         }
         return (valid, problems)
+    }
+}
+
+// MARK: Multi-turn diff conversation
+
+extension Planner {
+    /// The running planner conversation for one window: the first turn carries the full screen, later turns only the
+    /// changes since the last look plus the results of the last batch. The prefix stays identical between rounds, so
+    /// the provider's prompt cache absorbs it; a reset (new window, too long, vision) starts over with a full screen.
+    public struct Conversation: Sendable {
+        /// User / assistant turns after the system message.
+        public var turns: [Message] = []
+        /// The last screen the model saw (ids match the current snapshot after `ElementMatcher`).
+        public var seen: Observation?
+        /// History lines already shown to the model.
+        public var historySent = 0
+        public var maxRounds: Int
+        public var maxChars: Int
+
+        public init(maxRounds: Int = 6, maxChars: Int = 30_000) {
+            self.maxRounds = maxRounds
+            self.maxChars = maxChars
+        }
+
+        public var rounds: Int { turns.filter { $0.role == .user }.count }
+        public var chars: Int { turns.reduce(0) { $0 + $1.text.count } }
+
+        public mutating func reset() {
+            turns = []
+            seen = nil
+            historySent = 0
+        }
+
+        /// Appends the model's reply so the next turn can be a diff.
+        public mutating func recordReply(_ text: String) {
+            guard turns.last?.role == .user else { return }
+            turns.append(.assistant(text))
+        }
+
+        /// Whether the next turn can be a diff against `seen`, and that diff.
+        func diffable(_ obs: Observation) -> ScreenDiff? {
+            guard obs.layer == .ax || obs.layer == .dom, let seen, seen.layer == obs.layer, turns.last?.role == .assistant,
+                  rounds < maxRounds, chars < maxChars else { return nil }
+            let d = ScreenDiff.between(seen, obs)
+            return d.worthSending ? d : nil
+        }
+    }
+
+    /// The user text of a diff turn.
+    public static func diffMessage(newHistory: [HistoryLine], diff: ScreenDiff, observation: Observation, note: String?, maxChars: Int = 6_000) -> String {
+        var s = ""
+        if !newHistory.isEmpty {
+            s += "Results of your last batch:\n" + newHistory.suffix(14).map { ($0.ok ? "✓ " : "✗ ") + $0.text }.joined(separator: "\n") + "\n"
+        }
+        if let note { s += "Note: \(note)\n" }
+        s += "\nScreen now:\n" + diff.render(header: observation, maxChars: maxChars)
+        return s
+    }
+
+    /// Messages for the next round: a diff turn when the window is unchanged since the model's last look, else a full
+    /// screen (which restarts the conversation). Returns the messages and whether this round is a diff.
+    public static func nextTurn(task: String, facts: String, history: [HistoryLine], observation: Observation, note: String?,
+                                conversation: inout Conversation, maxScreenChars: Int = 14_000) -> (messages: [Message], isDiff: Bool) {
+        if let diff = conversation.diffable(observation) {
+            let fresh = Array(history.dropFirst(min(conversation.historySent, history.count)))
+            conversation.turns.append(.user(diffMessage(newHistory: fresh, diff: diff, observation: observation, note: note,
+                                                        maxChars: max(2_000, maxScreenChars / 2))))
+            conversation.seen = observation
+            conversation.historySent = history.count
+            return ([.system(systemPrompt)] + conversation.turns, true)
+        }
+        let full = messages(task: task, facts: facts, history: history, observation: observation, note: note, maxScreenChars: maxScreenChars)
+        conversation.reset()
+        if observation.layer == .ax || observation.layer == .dom {
+            conversation.turns = Array(full.dropFirst())
+            conversation.seen = observation
+            conversation.historySent = history.count
+        }
+        return (full, false)
     }
 }
 

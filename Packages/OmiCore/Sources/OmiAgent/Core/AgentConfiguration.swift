@@ -40,6 +40,8 @@ public struct AgentConfiguration: Sendable {
     public var dryRun = false
     /// Where Replay keeps its recipes; nil turns Replay off (tests, evals).
     public var replayURL: URL?
+    /// Where Fastest Way keeps per-request method stats and weekly lessons; nil turns it off (tests, evals).
+    public var fastestWayURL: URL?
     /// Text only; no nudges.
     public var quietMode = false
     /// Run NLTagger for unknown names when masking.
@@ -85,6 +87,8 @@ public struct AgentConfiguration: Sendable {
         c.longTaskNotice = .seconds(480)
         c.ackDelay = .zero
         c.oneRoundActions = false
+        c.replayURL = nil       // one writer per file: the foreground runtime owns Replay and Fastest Way
+        c.fastestWayURL = nil
         c.slimChat = false
         c.speculativeChat = false
         c.speculativeAgent = false

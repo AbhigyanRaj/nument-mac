@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
         startBridge()
-        OmiCursor.install(OmiCursorVisualizer())   // Omi's visible cursor for on-screen actions
+        OmiCursor.installOverlay()   // Omi's visible cursor for on-screen actions
         do {
             let env = try AppEnvironment()
             env.start(settings: settingsStore.snapshot)
