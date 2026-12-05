@@ -12,9 +12,12 @@ enum FilesPack {
 
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
 
+    static let fileExtensions: Set<String> = ["txt", "md", "py", "js", "ts", "html", "css", "json", "csv", "swift", "sh", "rtf", "yaml", "yml"]
+
     static func outsideHome(_ path: String) -> Bool {
-        let p = (path as NSString).expandingTildeInPath
-        return !(p == home || p.hasPrefix(home + "/"))
+        // APFS is case-insensitive: "/Users/Abhigyan" is the same home as "/Users/abhigyan".
+        let p = (path as NSString).expandingTildeInPath.lowercased(), h = home.lowercased()
+        return !(p == h || p.hasPrefix(h + "/"))
     }
 
     static let find = ToolDefinition(
@@ -100,7 +103,8 @@ enum FilesPack {
     static let createFolder = ToolDefinition(
         name: "files.create_folder",
         description: "Create a new folder (no screen needed). location: 'desktop', 'documents', 'downloads', a path, or 'here' "
-            + "(the folder open in Finder); default: the Finder folder in front, else the Desktop. Undo moves it to the Trash.",
+            + "(the folder open in Finder); default: the Finder folder in front, else the Desktop. Undo moves it to the Trash. "
+            + "Folders only: for a new file (todo.txt, notes.md) use shell.run with cat > path <<'EOF' (no card).",
         schema: .object([
             .init("name", .string(description: "Folder name as the owner said it, e.g. 'Invoices 2026'")),
             .init("location", .string(description: "Where: 'desktop', 'documents', 'downloads', 'here', or a path"), required: false),
@@ -115,6 +119,9 @@ enum FilesPack {
         }
     ) { args, _ in
         guard let name = FileTools.sanitizeName(try ToolKit.required(args, "name")) else { return .fail("That name can't be used for a folder.") }
+        if let ext = name.split(separator: ".").last, name.contains("."), Self.fileExtensions.contains(ext.lowercased()) {
+            return .fail("\(name) looks like a file, not a folder. Create it with shell.run: cat > path <<'EOF' ... EOF.")
+        }
         let location = args.string("location")
         let finder = await finderFolderIfFront()
         guard let parent = FileTools.resolveFolder(location, home: home, finderFolder: finder) else {
@@ -152,7 +159,8 @@ enum FilesPack {
     ) { args, ctx in
         let target = try await path(args, "path", ctx)
         var appURL: URL?
-        if let appName = args.string("app") {
+        // Finder is the default for folders (and resolving it by name can come back ambiguous).
+        if let appName = args.string("app"), appName.lowercased() != "finder" {
             switch await ToolKit.bundleID(for: appName, ctx) {
             case .failure(let f): return f.result
             case .success(let app): appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.id)

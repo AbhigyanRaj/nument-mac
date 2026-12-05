@@ -446,9 +446,9 @@ public enum Additive {
         guard !abs.contains("*"), !abs.contains("?") else { return false }
         let home = NSHomeDirectory()
         if abs.hasPrefix("/tmp/") || abs.hasPrefix("/private/tmp/") { return true }
-        guard abs.hasPrefix(home + "/") else { return false }
-        let rel = String(abs.dropFirst(home.count + 1))
-        return !(rel.hasPrefix("Library") || rel.hasPrefix(".") || rel.hasPrefix("Applications"))
+        guard abs.lowercased().hasPrefix(home.lowercased() + "/") else { return false }
+        let rel = String(abs.dropFirst(home.count + 1)).lowercased()
+        return !(rel.hasPrefix("library") || rel.hasPrefix(".") || rel.hasPrefix("applications"))
     }
 
     static func newPlace(_ path: String, cwd: String?) -> Bool {

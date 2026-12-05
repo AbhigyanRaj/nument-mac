@@ -21,9 +21,29 @@ enum FastPath {
     private static let compound = try! NSRegularExpression(
         pattern: #"\b(?:and|then|tell me|what|which|how|who|why|summari[sz]e|read|send|reply|answer)\b"#, options: [.caseInsensitive])
 
+    /// "open the OmiTest/r1 folder in Finder", "show my downloads folder": only when the folder really exists.
+    private static let folderRule = try! NSRegularExpression(
+        pattern: lead + #"(?:open|show|reveal)\s+(?:up\s+)?(?:the\s+|my\s+)?(?<v>[\w~./ -]{1,80}?)\s+folder(?:\s+in\s+(?:the\s+)?finder)?"# + tail,
+        options: [.caseInsensitive])
+
+    static func folderPath(_ name: String, home: String = NSHomeDirectory()) -> String? {
+        var n = name.trimmingCharacters(in: .whitespaces)
+        if n.hasPrefix("~/") { n = String(n.dropFirst(2)) }
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        let candidates = n.hasPrefix("/") ? [n] : [n, "Desktop/" + n, "Documents/" + n, n.capitalized].map { (home as NSString).appendingPathComponent($0) }
+        return candidates.first { fm.fileExists(atPath: $0, isDirectory: &isDir) && isDir.boolValue }
+    }
+
     static func match(_ utterance: String) -> RuleMatch? {
         let text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count <= 140 else { return nil }
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        if let m = folderRule.firstMatch(in: text, range: full),
+           compound.firstMatch(in: text, range: full) == nil,
+           let path = folderPath((text as NSString).substring(with: m.range(withName: "v"))) {
+            return RuleMatch(ruleID: "fast.open_folder", tool: "files.open", args: ["path": path], reply: "Opened.", language: .en, slots: [:])
+        }
         let ns = text as NSString
         for r in rules {
             guard let m = r.regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { continue }

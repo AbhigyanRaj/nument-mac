@@ -1558,6 +1558,8 @@ public actor AgentRuntime {
     }
 
     /// Confirm if needed → execute → verify → record → mask for the model.
+    static let nonReplayable: Set<String> = ["computer.do", "script.run", "screen.read", "dev.code", "dev.build", "skill.run"]
+
     private func executeCall(_ p: PreparedCall, _ run: TurnRun, masker: Masker) async throws -> CallOutcome {
         let def = p.definition
         var args = p.arguments
@@ -1625,6 +1627,10 @@ public actor AgentRuntime {
         try await closeIfCancelled(stepID, def, level: p.risk.level, run)
         await endStep(stepID, def, level: p.risk.level, result, confirmedBy: confirmedBy, run)
         if confirmedBy != nil || def.sendsContent || p.risk.needsConfirmation || result.verification != .verified { run.replayable = false }
+        // A reply built from fresh data (reads, screen, computed shell output) must never be replayed stale.
+        if !def.sideEffects || Self.nonReplayable.contains(def.name) { run.replayable = false }
+        if def.name == "shell.run", let cmd = args.string("command"),
+           CommandRisk.classify(cmd, cwd: args.string("cwd")) != .additive { run.replayable = false }
         if def.sideEffects { run.replayLog.append(ReplayStep(tool: def.name, args: args.values.serialized())) }
         if def.name == ControlTool.memorySave, result.ok { explicitRemember = true }
         if result.ok, def.name == ControlTool.memorySave || def.name == "memory.forget" {
