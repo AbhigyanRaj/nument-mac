@@ -199,7 +199,13 @@ public enum SkillBuilder {
             }
             out.append(e)
         }
-        return out
+        // An app that was only passed through (switching via the terminal, Omi's panel) did nothing: drop its "open" step
+        // when the next real action happens in another app.
+        return out.enumerated().filter { i, e in
+            guard e.kind == .app else { return true }
+            guard let next = out[(i + 1)...].first(where: { $0.kind != .app }) else { return i == out.count - 1 }
+            return next.app == e.app
+        }.map(\.element)
     }
 
     // MARK: Parameters

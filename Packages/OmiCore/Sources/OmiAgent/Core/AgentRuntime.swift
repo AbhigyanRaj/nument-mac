@@ -537,7 +537,13 @@ public actor AgentRuntime {
 
         var outcome: TurnOutcome
         var usedLLM = false
-        let ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil) ?? (deps.rules != nil ? FastPath.match(text) : nil)
+        var ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil) ?? (deps.rules != nil ? FastPath.match(text) : nil)
+        // Saying a taught skill's exact name runs it at once, no model call ("four times six", "morning routine").
+        if ruleMatch == nil, deps.rules != nil, !config.isBackgroundWorker,
+           let skill = await TeachSetup.book?.skill(named: text.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))),
+           skill.parameters.allSatisfy({ !$0.required }) {
+            ruleMatch = RuleMatch(ruleID: "skill.exact", tool: "skill.run", args: ["name": skill.name], reply: "", language: .en, slots: [:])
+        }
         await noteFeedback(text, rule: ruleMatch?.tool)
         do {
             if let match = ruleMatch, let ruled = try await runRule(match, run) {
