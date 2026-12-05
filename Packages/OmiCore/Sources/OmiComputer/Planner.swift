@@ -74,7 +74,7 @@ public enum Planner {
             .init("x", .number(), required: false),
             .init("y", .number(), required: false),
             .init("ms", .integer(), required: false),
-        ]), maxItems: 16)),
+        ]))),   // no maxItems: a length bound on this 14-field item made Gemini's grammar too big (400); the batch is capped in code
         .init("status", .string(enumValues: ["continue", "done", "blocked", "ask_owner", "need_vision"])),
         .init("expect", .nullable(.object([
             .init("id", .nullable(.string())),
@@ -138,7 +138,7 @@ public enum Planner {
             let id = (e["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (e["id"] as? NSNumber)?.stringValue
             if let text, !text.trimmingCharacters(in: .whitespaces).isEmpty { out.expect = PlanExpectation(id: id, text: text) }
         }
-        for raw in (obj["actions"] as? [[String: Any]]) ?? [] {
+        for raw in ((obj["actions"] as? [[String: Any]]) ?? []).prefix(16) {   // batch cap (not in the schema)
             guard let opName = raw["op"] as? String, let op = ComputerAction.Op(rawValue: opName) else { continue }
             func str(_ k: String) -> String? {
                 if let s = raw[k] as? String, !s.isEmpty { return s }

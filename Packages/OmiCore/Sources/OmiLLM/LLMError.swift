@@ -120,6 +120,9 @@ public enum LLMError: Error, Sendable, Equatable, CustomStringConvertible {
     /// The user-facing error (Appendix F).
     public var omiError: OmiError {
         let code: OmiError.Code
+        if ProcessInfo.processInfo.environment["OMI_DUMP_CALLS"] == "1" {
+            FileHandle.standardError.write(Data("LLMERR \(self) \(String(describing: detail).prefix(400))\n".utf8))
+        }
         switch self {
         case .http(let status, _, _):
             if proxyCode == "premium_required" {
