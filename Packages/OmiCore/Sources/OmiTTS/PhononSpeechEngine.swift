@@ -15,8 +15,11 @@ public final class PhononSpeechEngine: UnloadableSpeechEngine, @unchecked Sendab
     ]
 
     public static var modelDirectory: URL { AppPaths.standard.models.appendingPathComponent("phonon-31m-en", isDirectory: true) }
-    public static var isInstalled: Bool { PhononModels.isInstalled(at: modelDirectory) }
-    public static func isInstalled(at directory: URL) -> Bool { PhononModels.isInstalled(at: directory) }
+    public static var isInstalled: Bool { isInstalled(at: modelDirectory) }
+    /// The Phonon core uses Core ML stateful models (MLState, macOS 15+); on macOS 14 it counts as not installed so
+    /// routing falls back to the other voices.
+    public static var isSupported: Bool { if #available(macOS 15, *) { true } else { false } }
+    public static func isInstalled(at directory: URL) -> Bool { isSupported && PhononModels.isInstalled(at: directory) }
     /// The model's own sampling temperature (bundle.json), the middle of the Expressiveness slider.
     public static let defaultTemperature: Float = 0.3
 
