@@ -103,6 +103,8 @@ public actor AgentRuntime {
     private var bareAcknowledgement = false
     /// The owner's words this turn (for rules that depend on how they asked).
     private var currentUtterance = ""
+    /// Actions the owner cancelled (or let time out) recently: tool + exact arguments → when.
+    private var droppedActions: [String: Date] = [:]
     /// This turn is a short question (no background task for it).
     private var quickQuestion = false
     /// Omi learns (workflow memory, feedback) is part of Premium.
@@ -1538,6 +1540,13 @@ public actor AgentRuntime {
                 "Do this now yourself with one to five calls (calendar.agenda, a chat, a search, the terminal) and answer; "
                     + "background tasks are only for long multi-step jobs."))
         }
+        // The owner cancelled exactly this a little while ago: a later, unrelated request must not bring it back.
+        if def.sideEffects, let at = droppedActions[call.name + args.values.serialized()], clock.now.timeIntervalSince(at) < 3600,
+           !Self.asksToRetry(currentUtterance, tool: call.name) {
+            return .invalid(Self.errorPart(
+                call, "owner_cancelled", "The owner cancelled this exact action earlier. Don't do it again unless they ask for it "
+                    + "in this message. Carry on with what they asked now."))
+        }
         // A background worker that calls task.start again just hands the job to nobody: it must do it itself.
         if config.isBackgroundWorker, call.name == "task.start" {
             return .invalid(Self.errorPart(
@@ -1569,6 +1578,17 @@ public actor AgentRuntime {
     }
 
     /// Confirm if needed → execute → verify → record → mask for the model.
+    /// The new message itself asks for this kind of action again ("send it again", "whatsapp myself…").
+    static func asksToRetry(_ text: String, tool: String) -> Bool {
+        let t = text.lowercased()
+        if t.range(of: #"\b(again|retry|try again|resend|phir se|dobara)\b"#, options: .regularExpression) != nil { return true }
+        let family = tool.split(separator: ".").first.map(String.init) ?? tool
+        let words: [String: [String]] = ["whatsapp": ["whatsapp", "send", "message", "bhej", "text"], "gmail": ["mail", "email", "send", "reply"],
+                                         "mail": ["mail", "email", "send"], "shell": ["run", "command", "terminal"]]
+        let said = Set(t.split { !$0.isLetter }.map(String.init))
+        return (words[family] ?? [family]).contains { said.contains($0) }
+    }
+
     static func asksForBackground(_ text: String) -> Bool {
         text.range(of: #"(?i)\b(background|in the bg|meanwhile|while i|later|overnight|when you're done|let me know when|tell me when|peeche|baad mein)\b"#,
                    options: .regularExpression) != nil
@@ -1620,9 +1640,11 @@ public actor AgentRuntime {
                 confirmedBy = method
             case .rejected:
                 run.declined = true
+                droppedActions[def.name + args.values.serialized()] = clock.now
                 await endStep(stepID, def, level: p.risk.level, .fail("Cancelled by owner"), confirmedBy: nil, run, status: .cancelled)
                 return .stop(.cancelled, AgentCopy.cancelled(run.language))
             case .timeout:
+                droppedActions[def.name + args.values.serialized()] = clock.now
                 await endStep(stepID, def, level: p.risk.level, .fail("No answer"), confirmedBy: nil, run, status: .cancelled)
                 return .stop(.cancelled, AgentCopy.timedOut(run.language))
             case .revise(let instruction):

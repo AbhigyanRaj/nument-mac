@@ -23,3 +23,11 @@ import Testing
         #expect(AgentRuntime.nonReplayable.contains("screen.read"))
     }
 }
+
+@Suite struct CancelledActionTests {
+    @Test func unrelatedAskDoesNotRetry() {
+        #expect(!AgentRuntime.asksToRetry("open TextEdit and compute 45 times 12", tool: "whatsapp.send_message"))
+        #expect(AgentRuntime.asksToRetry("send it again", tool: "whatsapp.send_message"))
+        #expect(AgentRuntime.asksToRetry("whatsapp myself hi", tool: "whatsapp.send_message"))
+    }
+}

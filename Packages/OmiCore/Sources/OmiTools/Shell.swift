@@ -69,6 +69,9 @@ public enum CommandRisk {
         case "defaults": return args.first == "read" ? .readOnly : (args.contains { $0.hasPrefix("/Library") || $0 == "-globalDomain" } ? .critical : .write)
         case "gh":
             return ghClass(args)
+        case "unzip":
+            return args.contains { $0 == "-l" || $0 == "-t" || $0 == "-v" || $0 == "-Z" } ? .readOnly : .write
+        case "zipinfo": return .readOnly
         case "sed":
             return args.contains { $0 == "-i" || $0.hasPrefix("-i") || $0 == "--in-place" || $0.hasPrefix("--in-place") } ? .write : .readOnly
         case "pmset":
