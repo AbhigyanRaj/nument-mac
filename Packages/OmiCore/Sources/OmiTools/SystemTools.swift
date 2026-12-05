@@ -149,8 +149,28 @@ public actor AppleScriptRunner {
     }
 
     private var warmed = false
+    /// One lane per target app: a slow Reminders script no longer holds up Notes or Calendar (they used to queue
+    /// behind one actor, and the waiting call timed out even though its own script was quick).
+    private static let lanes = Mutex<[String: AppleScriptRunner]>([:])
+    private let isLane: Bool
+
+    public init() { isLane = false }
+    private init(lane: Bool) { isLane = lane }
+
+    static func laneKey(_ source: String) -> String {
+        guard let r = source.range(of: #"tell application "([^"]+)""#, options: .regularExpression) else { return "" }
+        return String(source[r]).lowercased()
+    }
 
     public func run(_ source: String) async -> Result<String, ScriptError> {
+        if !isLane {
+            let key = Self.laneKey(source)
+            let lane = Self.lanes.withLock { l -> AppleScriptRunner in
+                if let x = l[key] { return x }
+                let x = AppleScriptRunner(lane: true); l[key] = x; return x
+            }
+            return await lane.run(source)
+        }
         // The first NSAppleScript use must happen on the main thread (it loads the OSA component there); off-main it
         // can block forever, which looked like "Spotify didn't answer" or a tool timeout.
         if !warmed {

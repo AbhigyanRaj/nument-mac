@@ -758,6 +758,8 @@ public actor AgentRuntime {
     /// Replays a recipe step by step. nil (nothing run) when a step can't be run safely now; once a step has run,
     /// a failure ends the turn honestly instead of guessing.
     private func runReplay(_ recipe: ReplayRecipe, _ text: String, _ run: TurnRun) async throws -> TurnOutcome? {
+        // Recipes saved before a tool became non-replayable are skipped, never run.
+        if recipe.steps.contains(where: { Self.nonReplayable.contains($0.tool) }) { return nil }
         var prepared: [(ToolDefinition, ToolArguments)] = []
         for step in recipe.steps {
             guard let def = tools.definition(step.tool), def.exposedToModel, !def.sendsContent,

@@ -498,7 +498,8 @@ public enum Additive {
             if let i = raw.firstIndex(where: { $0 == ">" || $0 == ">>" }), i + 1 < raw.count { tokens.removeAll { $0 == raw[i + 1] } }
             // Loop scaffolding: `while IFS= read -r f; do <cmd>; done`, `for f in a b; do <cmd>; done`. The body is checked
             // like any other command; the header may only read.
-            while let k = tokens.first, ["do", "then", "else"].contains(k) { tokens.removeFirst() }
+            while let k = tokens.first, ["do", "then", "else", "{"].contains(k) { tokens.removeFirst() }
+            if tokens.last == "}" { tokens.removeLast() }   // { printf …; cat; } > new.md
             // `count=$(…)` / `X=1 cmd`: the assignment itself writes nothing (the $( ) part is checked as its own command).
             while let k = tokens.first, k.range(of: #"^[A-Za-z_][A-Za-z0-9_]*=\S*$"#, options: .regularExpression) != nil { tokens.removeFirst() }
             guard let head = tokens.first else { continue }

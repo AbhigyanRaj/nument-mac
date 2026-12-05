@@ -131,3 +131,10 @@ import Testing
         #expect(CommandRisk.classify(cmd) == .additive)
     }
 }
+
+@Suite struct AdditiveBraceTests {
+    @Test func braceGroupIntoNewFile() {
+        let cmd = "ps -axo comm=,rss= | head -5 | { printf '# Top\\n'; cat; } > OmiTest/b\(UUID().uuidString.prefix(6)).md"
+        #expect(CommandRisk.classify(cmd) == .additive)
+    }
+}
