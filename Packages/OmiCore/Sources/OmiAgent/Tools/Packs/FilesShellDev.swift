@@ -326,7 +326,8 @@ enum ShellPack {
             + "directly; anything that changes things (push, force push, rm, kill) asks first, so call it directly when asked "
             + "instead of refusing. Commands that only add things also run without asking: mkdir -p, new files (> newfile, "
             + "cat > new.py <<'EOF'), cp -n (never overwrites), and running a script you just wrote. Prefer these simple forms "
-            + "(e.g. ls -t ~/Desktop/Screenshot* | head -3 | xargs -I{} cp -n {} ~/dest/) over loops, which always ask.",
+            + "(e.g. ls -t ~/Desktop/Screenshot* | head -3 | xargs -I{} cp -n {} ~/dest/) over loops, which always ask. "
+            + "A python/node script that opens files for writing asks; have it print and redirect instead: python3 - <<'PY' > ~/new.csv.",
         schema: .object([
             .init("command", .string()),
             .init("cwd", .string(description: "Working directory: an absolute path or one of the owner's project names, e.g. 'voicely-omi'"),

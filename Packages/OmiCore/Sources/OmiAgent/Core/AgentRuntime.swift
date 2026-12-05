@@ -101,6 +101,8 @@ public actor AgentRuntime {
     private var taint = TaintTracker()
     /// This turn is only "ok", "cool", "theek hai" and Omi hadn't asked anything: it authorizes nothing.
     private var bareAcknowledgement = false
+    /// The owner's words this turn (for rules that depend on how they asked).
+    private var currentUtterance = ""
     /// This turn is a short question (no background task for it).
     private var quickQuestion = false
     /// Omi learns (workflow memory, feedback) is part of Premium.
@@ -517,6 +519,7 @@ public actor AgentRuntime {
         taint.addOwner(text)
         let omiAsked = await working.turns.last { $0.role == .assistant }?.text.contains("?") ?? false
         bareAcknowledgement = Self.isAcknowledgement(text) && !omiAsked
+        currentUtterance = text
         quickQuestion = Self.isQuickQuestion(text)
         longJob = Self.isLongJob(text)
         if Self.saysRemember(text) { explicitRemember = true }
@@ -1564,7 +1567,12 @@ public actor AgentRuntime {
     }
 
     /// Confirm if needed → execute → verify → record → mask for the model.
-    static let nonReplayable: Set<String> = ["computer.do", "script.run", "screen.read", "dev.code", "dev.build", "skill.run"]
+    static func asksForBackground(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(background|in the bg|meanwhile|while i|later|overnight|when you're done|let me know when|tell me when|peeche|baad mein)\b"#,
+                   options: .regularExpression) != nil
+    }
+
+    static let nonReplayable: Set<String> = ["computer.do", "script.run", "screen.read", "dev.code", "dev.build", "skill.run", "task.start"]
 
     private func executeCall(_ p: PreparedCall, _ run: TurnRun, masker: Masker) async throws -> CallOutcome {
         let def = p.definition

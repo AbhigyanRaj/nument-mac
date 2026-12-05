@@ -69,13 +69,13 @@ enum NotesPack {
 
     static let create = ToolDefinition(
         name: "notes.create", description: "Create a note in Apple Notes (the owner's words and script).",
-        schema: .object([.init("title", .string()), .init("body", .string())]), risk: .reversible, timeout: .seconds(10),
+        schema: .object([.init("title", .string()), .init("body", .string())]), risk: .reversible, timeout: .seconds(25),
         pack: .notes, outputClass: .c2
     ) { args, _ in await NotesTools.create(title: try ToolKit.required(args, "title"), body: args.string("body") ?? "") }
 
     static let append = ToolDefinition(
         name: "notes.append", description: "Add text to the end of a note (creates it if missing).",
-        schema: .object([.init("title", .string()), .init("text", .string())]), risk: .reversible, timeout: .seconds(10),
+        schema: .object([.init("title", .string()), .init("text", .string())]), risk: .reversible, timeout: .seconds(25),
         pack: .notes, outputClass: .c2
     ) { args, _ in
         await NotesTools.append(title: try ToolKit.required(args, "title"), text: try ToolKit.required(args, "text"))
