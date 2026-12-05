@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 import OmiFoundation
 import OmiLLM
 
@@ -36,7 +37,7 @@ public actor BackgroundTasks {
     /// At most this many tasks run at once.
     public let maxConcurrent: Int
 
-    public init(maxConcurrent: Int = 2) {
+    public init(maxConcurrent: Int = 3) {
         self.maxConcurrent = maxConcurrent
         (updates, sink) = AsyncStream.makeStream(of: Update.self, bufferingPolicy: .bufferingNewest(64))
     }
@@ -71,6 +72,7 @@ public actor BackgroundTasks {
         }
         tasks[id] = (info, job, runtime)
         order.append(id)
+        updateAwake()
         sink.yield(.started(info))
         Log.event(.agent, "background_task_started")
         return .success(info)
@@ -91,6 +93,7 @@ public actor BackgroundTasks {
         info.status = .cancelled
         tasks[key]?.info = info
         sink.yield(.finished(info))
+        updateAwake()
         return info
     }
 
@@ -115,6 +118,20 @@ public actor BackgroundTasks {
         tasks[id]?.info = info
         sink.yield(.finished(info))
         Log.event(.agent, "background_task_finished", ["status": .identifier(info.status.rawValue)])
+        updateAwake()
+    }
+
+    /// Keeps the Mac from idle-sleeping while any task runs (long and overnight jobs), released when none do.
+    private var awake: IOPMAssertionID = 0
+    private func updateAwake() {
+        if !running.isEmpty, awake == 0 {
+            var id: IOPMAssertionID = 0
+            if IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                           "Nument is finishing a background task" as CFString, &id) == kIOReturnSuccess { awake = id }
+        } else if running.isEmpty, awake != 0 {
+            IOPMAssertionRelease(awake)
+            awake = 0
+        }
     }
 
     /// The worker's instructions around the owner's goal.

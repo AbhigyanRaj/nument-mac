@@ -78,13 +78,14 @@ public struct AgentConfiguration: Sendable {
     public func backgroundWorker() -> AgentConfiguration {
         var c = self
         c.agentJob = .hard
-        c.maxSteps = 60
+        c.maxSteps = 150
         c.maxCostINR = 10
         // The ledger's per-task cap (₹5) would stop a worker halfway: its own ₹10 budget is the limit.
         c.costPreapproved = true
-        c.maxTaskDuration = .seconds(480)
-        c.interactiveBudget = .seconds(480)
-        c.longTaskNotice = .seconds(480)
+        // Long jobs: up to 30 minutes of work (the ₹ budget still ends a runaway task first).
+        c.maxTaskDuration = .seconds(1_800)
+        c.interactiveBudget = .seconds(1_800)
+        c.longTaskNotice = .seconds(1_800)
         c.ackDelay = .zero
         c.oneRoundActions = false
         c.replayURL = nil       // one writer per file: the foreground runtime owns Replay and Fastest Way
