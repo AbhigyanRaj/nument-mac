@@ -149,28 +149,40 @@ public actor AppleScriptRunner {
     }
 
     private var warmed = false
-    /// One lane per target app: a slow Reminders script no longer holds up Notes or Calendar (they used to queue
-    /// behind one actor, and the waiting call timed out even though its own script was quick).
-    private static let lanes = Mutex<[String: AppleScriptRunner]>([:])
-    private let isLane: Bool
+    /// NSAppleScript isn't thread-safe: one script runs in-process at a time. A second one arriving meanwhile (parallel
+    /// tool calls, a slow Reminders script) runs in its own osascript process instead of queueing behind it, so Notes no
+    /// longer times out waiting on Reminders and two apps can be driven at once.
+    private static let inProcessBusy = Mutex(false)
 
-    public init() { isLane = false }
-    private init(lane: Bool) { isLane = lane }
+    public init() {}
 
-    static func laneKey(_ source: String) -> String {
-        guard let r = source.range(of: #"tell application "([^"]+)""#, options: .regularExpression) else { return "" }
-        return String(source[r]).lowercased()
+    public nonisolated func run(_ source: String) async -> Result<String, ScriptError> {
+        let mine = Self.inProcessBusy.withLock { b -> Bool in if b { return false }; b = true; return true }
+        guard mine else { return await Self.runOutOfProcess(source) }
+        defer { Self.inProcessBusy.withLock { $0 = false } }
+        return await runInProcess(source)
     }
 
-    public func run(_ source: String) async -> Result<String, ScriptError> {
-        if !isLane {
-            let key = Self.laneKey(source)
-            let lane = Self.lanes.withLock { l -> AppleScriptRunner in
-                if let x = l[key] { return x }
-                let x = AppleScriptRunner(lane: true); l[key] = x; return x
-            }
-            return await lane.run(source)
+    static func runOutOfProcess(_ source: String, timeout: Duration = .seconds(30)) async -> Result<String, ScriptError> {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", source]
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return .failure(.failed(error.localizedDescription, -1)) }
+        let deadline = ContinuousClock.now + timeout
+        while p.isRunning {
+            if ContinuousClock.now > deadline || Task.isCancelled { p.terminate(); return .failure(.failed("The script took too long.", -1)) }
+            try? await Task.sleep(for: .milliseconds(20))
         }
+        let o = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let e = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        if p.terminationStatus == 0 { return .success(o) }
+        let code = e.range(of: #"\((-?\d+)\)\s*$"#, options: .regularExpression).flatMap { Int(e[$0].filter { $0 == "-" || $0.isNumber }) } ?? -1
+        return .failure(.failed(e.trimmingCharacters(in: .whitespacesAndNewlines), code))
+    }
+
+    private func runInProcess(_ source: String) async -> Result<String, ScriptError> {
         // The first NSAppleScript use must happen on the main thread (it loads the OSA component there); off-main it
         // can block forever, which looked like "Spotify didn't answer" or a tool timeout.
         if !warmed {
