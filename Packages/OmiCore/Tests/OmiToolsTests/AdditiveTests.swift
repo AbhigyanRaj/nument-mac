@@ -117,3 +117,17 @@ import Testing
         #expect(CommandRisk.classify("ps -axo comm,rss | head -5 > OmiTest/new\(UUID().uuidString.prefix(6)).md") == .additive)
     }
 }
+
+@Suite struct AdditiveEscapedTests {
+    @Test func backslashSpaces() throws {
+        let d = NSHomeDirectory() + "/OmiTest/esc\(UUID().uuidString.prefix(6))/shots"
+        try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        let cmd = #"cp -n ~/Downloads/WhatsApp\ Image\ 2026-12-05\ at\ 10.46.39\ \(2\).jpeg ~/Downloads/WhatsApp\ Image.jpeg "# + d + "/ && ls -l " + d
+        #expect(CommandRisk.classify(cmd) == .additive)
+    }
+    @Test func countIntoNewFile() {
+        let f = "~/OmiTest/cnt\(UUID().uuidString.prefix(6))"
+        let cmd = "count=$(find ~/Downloads -type f | wc -l | tr -d ' '); mkdir -p \(f); printf '%s\\n' \"$count\" > \(f)/count.txt; printf 'count=%s\\n' \"$(cat \(f)/count.txt)\""
+        #expect(CommandRisk.classify(cmd) == .additive)
+    }
+}

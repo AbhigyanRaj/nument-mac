@@ -499,6 +499,8 @@ public enum Additive {
             // Loop scaffolding: `while IFS= read -r f; do <cmd>; done`, `for f in a b; do <cmd>; done`. The body is checked
             // like any other command; the header may only read.
             while let k = tokens.first, ["do", "then", "else"].contains(k) { tokens.removeFirst() }
+            // `count=$(…)` / `X=1 cmd`: the assignment itself writes nothing (the $( ) part is checked as its own command).
+            while let k = tokens.first, k.range(of: #"^[A-Za-z_][A-Za-z0-9_]*=\S*$"#, options: .regularExpression) != nil { tokens.removeFirst() }
             guard let head = tokens.first else { continue }
             if head == "done" || head == "fi" { continue }
             if head == "while" || head == "until" {

@@ -93,16 +93,17 @@ public struct RiskEngine: Sendable {
 
         // Taint (Step 12.7): values that came only from content others wrote.
         if tool.sideEffects {
-            let tainted = taint.taintedValues(in: arguments.allStrings)
-            for value in tainted {
-                let line = TaintTracker.warning(for: value)
-                if !warnings.contains(line) { warnings.append(line) }
-            }
+            let tainted0 = taint.taintedValues(in: arguments.allStrings)
             // A command that can only read or add new files (cp -n of names listed by ls) can't be steered into harm.
             let harmlessShell = tool.name == "shell.run" && arguments.string("command").map {
                 let c = CommandRisk.classify($0, cwd: arguments.string("cwd")); return c == .readOnly || c == .additive
             } == true
-            if !tainted.isEmpty, !harmlessShell { level = max(level, .risky) }
+            let tainted = harmlessShell ? [] : tainted0
+            for value in tainted {
+                let line = TaintTracker.warning(for: value)
+                if !warnings.contains(line) { warnings.append(line) }
+            }
+            if !tainted.isEmpty { level = max(level, .risky) }
         }
 
         if let modelSuggested, modelSuggested > level {
