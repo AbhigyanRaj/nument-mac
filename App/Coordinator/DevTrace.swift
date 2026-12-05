@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OmiAgent
+import OmiComputer
 import OmiFoundation
 
 /// Dev-only test harness (OMI_DEV_SECRETS=1): accepts typed requests over a distributed notification and writes
@@ -19,6 +20,42 @@ enum DevTrace {
             guard let text = n.object as? String else { return }
             MainActor.assumeIsolated { submit(text) }
         }
+    }
+
+    /// Dev demo: three Omi cursors working at once (overlay only; the owner's mouse never moves).
+    static let cursorsName = Notification.Name("com.nument.dev.cursors")
+    private static var demoObserver: NSObjectProtocol?
+    static func listenDemo() {
+        guard enabled, demoObserver == nil else { return }
+        demoObserver = DistributedNotificationCenter.default().addObserver(forName: cursorsName, object: nil, queue: .main) { _ in
+            Task { await runCursorDemo() }
+        }
+    }
+
+    static func runCursorDemo() async {
+        let f = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let w = f.width, h = f.height
+        let lanes: [(id: String, label: String, pts: [CGPoint])] = [
+            ("demo-mail", "Mail · drafting", [CGPoint(x: w * 0.15, y: h * 0.25), CGPoint(x: w * 0.30, y: h * 0.40), CGPoint(x: w * 0.20, y: h * 0.60), CGPoint(x: w * 0.35, y: h * 0.30)]),
+            ("demo-notes", "Notes · writing", [CGPoint(x: w * 0.50, y: h * 0.70), CGPoint(x: w * 0.60, y: h * 0.50), CGPoint(x: w * 0.45, y: h * 0.40), CGPoint(x: w * 0.55, y: h * 0.75)]),
+            ("demo-web", "Chrome · searching", [CGPoint(x: w * 0.80, y: h * 0.30), CGPoint(x: w * 0.70, y: h * 0.55), CGPoint(x: w * 0.85, y: h * 0.65), CGPoint(x: w * 0.75, y: h * 0.25)]),
+        ]
+        for l in lanes { await OmiCursor.create(session: l.id, label: l.label) }
+        for round in 0..<3 {
+            for i in 0..<4 {
+                await withTaskGroup(of: Void.self) { g in
+                    for (n, l) in lanes.enumerated() {
+                        g.addTask {
+                            try? await Task.sleep(for: .milliseconds(n * 120))
+                            let p = l.pts[(i + round) % l.pts.count]
+                            await OmiCursor.move(session: l.id, to: p, label: l.label, action: i % 2 == 0 ? .click : .point)
+                        }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(450))
+            }
+        }
+        for l in lanes { await OmiCursor.finish(session: l.id) }
     }
 
     static func write(_ fields: [String: Any]) {

@@ -13,7 +13,7 @@ public enum Planner {
     (offscreen fields are listed too and scroll into view by themselves). End the batch after anything that opens a new \
     view (Next, open, navigate, a menu, a dialog).
     - Buttons that only update the same view (calculator keys, steppers, toggles, formatting buttons, list rows) can be \
-    chained: up to 5 such clicks or keys in one batch, e.g. Calculator "12+7=": click 1, click 2, click +, click 7, click =. \
+    chained: up to 5 such clicks or keys in one batch, e.g. a toolbar: click Bold, click Italic. \
     Omi checks each target is still there before pressing it and stops early if the view changed.
     - expect: what the screen should show when the batch is done, checked by Omi without asking you again: id of the \
     element (or null for anywhere) and the text or number it should show (e.g. the display value "19"). Set it whenever \
@@ -24,6 +24,8 @@ public enum Planner {
     - Use only ids from the current screen. Fields: type (text, clear first), select (option text, works for native and \
     custom dropdowns), check (checked true/false for checkboxes, radios, switches). Click only buttons, links, tabs, rows.
     - Date fields take YYYY-MM-DD. Don't retype a field that already has the right value.
+    - Keyboard beats clicking: for on-screen keypads (Calculator, number pads) don't click digit buttons; use one key \
+    action: type with no id and the whole input (e.g. "1234*5678="), then read the result.
     - key uses names like "cmd+l", "enter", "tab", "escape", "cmd+shift+t". open_app opens or switches to an app. \
     open_url navigates the current browser tab. menu runs a menu-bar command by path in text ("File > New Note", \
     "Format > Font > Bold"): prefer it over clicking through menus or guessing shortcuts in native apps.

@@ -332,6 +332,7 @@ public enum ScriptRisk {
             return writes.contains { lower.replacingOccurrences(of: " ", with: "").range(of: $0, options: .regularExpression) != nil
                 || lower.range(of: $0, options: .regularExpression) != nil } ? .write : .readOnly
         }
+        if harmlessOnly(code) { return .additive }
         for verb in appleScriptWrites where lower.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: verb) + #"\b"#, options: .regularExpression) != nil {
             return .write
         }
@@ -339,6 +340,23 @@ public enum ScriptRisk {
         let withoutLocals = lower.replacingOccurrences(of: #"\bset\s+(the\s+)?[a-z_][a-z0-9_]*\s+to\b"#, with: "", options: .regularExpression)
         if withoutLocals.range(of: #"\bset\b"#, options: .regularExpression) != nil { return .write }
         return .readOnly
+    }
+
+    /// Apps where typing, clicking and reading change nothing that matters (no documents, messages or settings).
+    static let harmlessApps: Set<String> = ["calculator", "clock", "dictionary", "weather", "maps", "grapher", "stocks", "character viewer"]
+
+    /// A script that only drives harmless apps (activate, keystrokes, clicks, reading values) runs without a card.
+    static func harmlessOnly(_ code: String) -> Bool {
+        let lower = code.lowercased()
+        let ns = lower as NSString
+        let re = try! NSRegularExpression(pattern: #"tell\s+(?:application|process|app)\s+"([^"]+)""#)
+        let targets = Set(re.matches(in: lower, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
+            .subtracting(["system events"])
+        guard !targets.isEmpty, targets.isSubset(of: harmlessApps) else { return false }
+        let stripped = stripStrings(lower)
+        let risky = [#"do shell script"#, #"do javascript"#, #"\bdelete\b"#, #"\bsend\b"#, #"\bsave\b"#, #"\bwrite\b"#, #"\bquit\b"#,
+                     #"set the clipboard"#, #"display (dialog|alert)"#, #"run script"#, #"\bopen\b"#, #"\bmove\b"#, #"\bmake\b"#]
+        return !risky.contains { stripped.range(of: $0, options: .regularExpression) != nil }
     }
 
     /// Drops "quoted text" so words inside strings don't count as commands.

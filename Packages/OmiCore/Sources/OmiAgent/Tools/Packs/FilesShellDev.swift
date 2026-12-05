@@ -276,7 +276,8 @@ enum ShellPack {
             guard let code = args.string("code") else { return nil }
             switch ScriptRisk.classify(code, javascript: args.string("language") == "javascript") {
             case .readOnly: return nil
-            case .write, .additive: return DynamicRisk(.risky, reason: "Changes something in an app")
+            case .additive: return DynamicRisk(.reversible, reason: "Only types into a harmless app")
+            case .write: return DynamicRisk(.risky, reason: "Changes something in an app")
             case .critical: return DynamicRisk(.critical, reason: "Asks for admin rights")
             case .refused: return .refuse(OmiError.Code.shellRefused.userMessage())
             }

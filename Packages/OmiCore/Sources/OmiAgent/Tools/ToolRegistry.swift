@@ -245,8 +245,11 @@ public struct ToolRegistry: Sendable {
         if any(["fill", "form", "forms", "click", "scroll", "navigate", "screen", "on my screen", "go to", "type in", "slack", "notion",
                 "sheet", "sheets", "spreadsheet", "excel", "settings", "system settings", "toggle", "enable", "disable", "turn on",
                 "turn off", "tick", "uncheck", "button", "field", "dropdown", "submit", "sign up", "register", "book",
-                "copy", "paste", "teams", "discord", "telegram", "figma", "finder", "textedit", "keynote", "bhar*", "daba*"]) {
+                "copy", "paste", "teams", "discord", "telegram", "figma", "finder", "textedit", "keynote", "bhar*", "daba*",
+                "calculator", "use it", "use the app", "in the app", "press", "tap", "select", "drag", "cursor", "cursors",
+                "pages", "numbers", "preview", "photos", "music app", "app store", "xcode", "postman", "canva"]) {
             packs.insert(.computer)
+            packs.insert(.shell)   // the fast path (AppleScript, terminal) sits next to clicking
         }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")

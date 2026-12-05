@@ -377,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
                 }
                 DevTrace.listen { text in panel.show(); voice.submitTyped(text) }
+                DevTrace.listenDemo()
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel.show(); voice.submitTyped(ask) }
                 }

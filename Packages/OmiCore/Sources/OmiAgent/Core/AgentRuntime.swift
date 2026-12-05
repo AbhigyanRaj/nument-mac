@@ -1028,6 +1028,9 @@ public actor AgentRuntime {
         return run.outcome(.limitReached, usedLLM: true)
     }
 
+    /// Actions that are safe to repeat (the second call changes nothing).
+    static let idempotent: Set<String> = ["apps.open", "apps.switch", "web.open_or_search", "chrome.switch_tab", "files.open", "files.create_folder"]
+
     /// Tool calls that may be acknowledged before they finish: real tools that need no confirmation (a card asks
     /// its own question) and aren't questions or tool loading.
     private func ackable(_ calls: [LLMCompletion.ToolCall]) -> Bool {
@@ -1392,6 +1395,9 @@ public actor AgentRuntime {
         var parts: [(Int, Part)] = []
         var batch: [(Int, PreparedCall)] = []
 
+        if ProcessInfo.processInfo.environment["OMI_DUMP_CALLS"] == "1" {
+            for c in calls { FileHandle.standardError.write(Data("CALL \(c.name) \(c.argumentsJSON.prefix(300))\n".utf8)) }
+        }
         for (index, call) in calls.enumerated() {
             if call.name == ControlTool.loadTools {
                 let pack = ToolPack(rawValue: ((try? JSONValue.parse(call.argumentsJSON))?["pack"]?.stringValue ?? ""))
@@ -1429,6 +1435,12 @@ public actor AgentRuntime {
             let repeats = readOnly ? (1...3).first { !seen.contains(key + "#\($0)") } : (seen.contains(key) ? nil : 0)
             if readOnly, let n = repeats, seen.contains(key) {
                 seen.insert(key + "#\(n)")
+            } else if seen.contains(key), Self.idempotent.contains(call.name), !seen.contains(key + "#again") {
+                // Opening the same app or page again isn't a loop: it's already open, so move on (once).
+                seen.insert(key + "#again")
+                parts.append((index, Self.errorPart(call, "already_done",
+                    "That already ran this turn and succeeded. Don't repeat it: do the next step of the request now.")))
+                continue
             } else if seen.contains(key) {
                 if let stop = try await flushBatch(&batch, into: &parts, run, masker: masker) { return .stop(stop) }
                 run.say(AgentCopy.loop(run.language))

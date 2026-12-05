@@ -138,7 +138,10 @@ enum Brain {
             confirmations: confirmations, services: services, rules: rules,
             stores: AgentStores(database: env.database),
             // People learned from conversations are recognised by name (masked, linked to their facts).
-            knownEntities: { [memory = env.memory] in (try? await memory.knownPeople()) ?? [] },
+            knownEntities: { [memory = env.memory] in
+                // An app name is never a person, even if memory once saved it as one ("Calculator").
+                ((try? await memory.knownPeople()) ?? []).filter { e in !e.names.contains { Brain.installedAppNames.contains($0.lowercased()) } }
+            },
             connectors: MCPConnectorTools(manager: env.connectors))
         // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
@@ -162,6 +165,21 @@ enum Brain {
 }
 
 /// Writes every LLM call (timings, tokens, ₹) to `llm_call` for History and the Speed page.
+extension Brain {
+    /// Lower-cased names of the apps in /Applications, /System/Applications and their Utilities folders.
+    static let installedAppNames: Set<String> = {
+        let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
+                    NSHomeDirectory() + "/Applications"]
+        var names = Set<String>()
+        for d in dirs {
+            for f in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where f.hasSuffix(".app") {
+                names.insert(String(f.dropLast(4)).lowercased())
+            }
+        }
+        return names
+    }()
+}
+
 struct StoreLLMCallRecorder: LLMCallRecorder {
     let repo: LLMCallRepository
     func record(_ c: LLMCallLog) async {
