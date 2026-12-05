@@ -167,7 +167,7 @@ enum Brain {
 /// Writes every LLM call (timings, tokens, ₹) to `llm_call` for History and the Speed page.
 extension Brain {
     /// Lower-cased names of the apps in /Applications, /System/Applications and their Utilities folders.
-    static let installedAppNames: Set<String> = {
+    nonisolated static let installedAppNames: Set<String> = {
         let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
                     NSHomeDirectory() + "/Applications"]
         var names = Set<String>()
