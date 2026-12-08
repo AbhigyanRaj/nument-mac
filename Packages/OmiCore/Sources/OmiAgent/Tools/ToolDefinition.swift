@@ -1,5 +1,4 @@
 import Foundation
-import OmiComputer
 import OmiFoundation
 import OmiLLM
 import OmiMemory
@@ -22,15 +21,12 @@ public struct ToolPack: RawRepresentable, Hashable, Sendable, Codable, Expressib
     public static let apps: ToolPack = "apps"
     public static let files: ToolPack = "files"
     public static let shell: ToolPack = "shell"
-    public static let dev: ToolPack = "dev"
     public static let spotify: ToolPack = "spotify"
     public static let notes: ToolPack = "notes"
     public static let gmail: ToolPack = "gmail"
     public static let calendar: ToolPack = "calendar"
     /// Apple Shortcuts (`shortcuts` CLI).
     public static let shortcuts: ToolPack = "shortcuts"
-    /// Reminders and watchers ("remind me at 6", "tell me when Rahul replies").
-    public static let watch: ToolPack = "watch"
     /// Tools the rules engine can run but the model never sees (`system.now`).
     public static let hidden: ToolPack = "hidden"
 }
@@ -150,11 +146,6 @@ public protocol CalendarService: Sendable {
 
 extension CalendarClient: CalendarService {}
 
-/// One Claude Code run (Step 17.6): streams parsed events.
-public protocol ClaudeCodeRunner: Sendable {
-    func run(prompt: String, directory: String) -> AsyncThrowingStream<ClaudeCodeEvent, any Error>
-}
-
 /// Runs a shell command (ShellRunner by default; fakes in tests).
 public protocol ShellExecuting: Sendable {
     func run(_ command: String, cwd: String?, timeout: Duration) async -> ShellCommandOutput
@@ -205,11 +196,9 @@ public struct ToolServices: Sendable {
     public var gmail: (@Sendable () async -> (any MailService)?)?
     public var calendar: (@Sendable () async -> (any CalendarService)?)?
     public var shell: any ShellExecuting
-    public var claudeCode: (any ClaudeCodeRunner)?
     public var memory: MemoryStore?
     public var recall: Recall?
     public var secrets: (any SecretStore)?
-    public var whatsapp: (@Sendable () async -> (any WhatsAppService)?)?
     public var chrome: ChromeTools?
     public var timeline: TimelineStore?
     public var lexicon: RelationshipLexicon?
@@ -218,33 +207,20 @@ public struct ToolServices: Sendable {
     public var meetingQA: MeetingQA?
     /// Web search through the Nument server (`web.search`): query, kind → text block of results. nil → not available.
     public var webSearch: (@Sendable (_ query: String, _ kind: String?) async throws -> String)?
-    /// Watchers and reminders (`watch.*` tools; the app's ProactiveEngine polls them).
-    public var watchers: ProactiveStore?
-    /// Computer-use agent for `computer.do` / `screen.read` (nil → those tools say it isn't set up).
-    public var computer: ComputerAgent?
     /// The Mac's own Calendar and Reminders (EventKit). nil outside the app (no usage strings) → those tools say so.
     public var localCalendar: AppleEventKit?
-    /// Opens a coding agent in a visible Terminal window (`dev.code`); evals inject a fake.
-    public var coding: any CodingHandoff
-    /// Long multi-step tasks running in the background (`task.start`); nil inside a worker (no nesting).
-    public var backgroundTasks: BackgroundTasks?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,
         people: PersonResolutionService? = nil, gmail: (@Sendable () async -> (any MailService)?)? = nil,
         calendar: (@Sendable () async -> (any CalendarService)?)? = nil, shell: any ShellExecuting = LoginShellExecutor(),
-        claudeCode: (any ClaudeCodeRunner)? = ProcessClaudeCodeRunner(), memory: MemoryStore? = nil, recall: Recall? = nil,
-        secrets: (any SecretStore)? = nil, whatsapp: (@Sendable () async -> (any WhatsAppService)?)? = nil,
+        memory: MemoryStore? = nil, recall: Recall? = nil,
+        secrets: (any SecretStore)? = nil,
         chrome: ChromeTools? = nil, timeline: TimelineStore? = nil, lexicon: RelationshipLexicon? = nil,
-        meetings: MeetingStore? = nil, watchers: ProactiveStore? = nil, computer: ComputerAgent? = nil,
-        localCalendar: AppleEventKit? = AppleEventKit.shared, coding: any CodingHandoff = TerminalCodingHandoff()
+        meetings: MeetingStore? = nil, localCalendar: AppleEventKit? = AppleEventKit.shared
     ) {
         self.localCalendar = localCalendar
-        self.coding = coding
-        self.watchers = watchers
         self.meetings = meetings
-        self.computer = computer
-        self.whatsapp = whatsapp
         self.chrome = chrome
         self.timeline = timeline
         self.lexicon = lexicon
@@ -254,7 +230,6 @@ public struct ToolServices: Sendable {
         self.gmail = gmail
         self.calendar = calendar
         self.shell = shell
-        self.claudeCode = claudeCode
         self.memory = memory
         self.recall = recall
         self.secrets = secrets

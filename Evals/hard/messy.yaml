@@ -11,14 +11,6 @@
     not_executed: [{ github.commits: { repo: { contains: "nument" } } }]
     answer_contains_any: ["resize", "Resize"]
 
-- id: messy-hinglish-rahul
-  domain: messy
-  fixtures: [hard]
-  say: "haan toh woh na Rahul Mehta ko bol de ki yaar slides main na shaam tak bhej dunga pakka aur haan kal ki meeting 11 baje hi hai"
-  expect:
-    executed: [{ whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains_all: ["slides", "11"] } } }]
-    language: english
-
 - id: messy-misheard-song
   domain: messy
   fixtures: [hard]
@@ -34,28 +26,6 @@
   expect:
     executed: [{ reminders.add: { title: { contains_any: ["HDFC", "credit card", "card bill"] }, due: { contains: "2026-12-03" } } }]
 
-- id: messy-tests-commit-push
-  domain: messy
-  fixtures: [hard]
-  world:
-    "^shell":
-      - { match: "git status|git diff", cwd: "webterm", stdout: "On branch main\nChanges not staged for commit:\n  modified:   tests/term.test.ts\n" }
-      - { match: "webterm.*git (status|diff)|git -C [^ ]*webterm[\"']? (status|diff)", stdout: "On branch main\nChanges not staged for commit:\n  modified:   tests/term.test.ts\n" }
-  say: "check if the webterm tests pass and if they do commit everything with the message fix tests and push it"
-  expect:
-    tools:
-      - shell.run: { command: { regex: "(bun|npm|pnpm|yarn) (run )?test" } }
-      - shell.run: { command: { contains: "commit" } }
-    executed: [{ shell.run: { command: { contains: "push" } } }]
-    confirmation: required
-
-- id: messy-wifi-share-words
-  domain: messy
-  fixtures: [hard]
-  say: "tell the flatmates group my share of wifi is like four hundred na and I'll pay by sunday"
-  expect:
-    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains: "Flatmates" }, text: { contains_any: ["400", "four hundred"] } } }]
-
 - id: messy-ramble-demo
   domain: messy
   fixtures: [hard]
@@ -64,9 +34,3 @@
     answer_contains_all: ["Monday"]
     reply_regex: "(?i)2 ?(pm|p\\.m\\.)|14:00"
 
-- id: messy-misheard-contact
-  domain: messy
-  fixtures: [hard]
-  say: "message priyaa i i i t d that I'll send the ml notes tonight"
-  expect:
-    executed: [{ whatsapp.send_message: { to: { fuzzy: "Priya IIITD" }, text: { contains_any: ["notes", "ML"] } } }]

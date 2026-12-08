@@ -249,7 +249,7 @@ struct Harness {
     static func make(
         _ steps: [ScriptedProvider.Step], confirmations: ScriptedConfirmations = ScriptedConfirmations([]),
         tools extra: [ToolDefinition] = [], configure: (inout AgentConfiguration) -> Void = { _ in },
-        services: ToolServices = ToolServices(claudeCode: nil), stores: AgentStores? = nil, ledger: CostLedger? = nil,
+        services: ToolServices = ToolServices(), stores: AgentStores? = nil, ledger: CostLedger? = nil,
         rules: RulesEngine? = nil, entities: [KnownEntity] = [AgentFixtures.rahul], log: ToolLog = ToolLog(),
         connectors: (any DynamicToolProvider)? = nil
     ) throws -> Harness {

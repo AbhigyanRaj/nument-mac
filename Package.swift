@@ -21,7 +21,7 @@ let package = Package(
             name: "OmiApp",
             dependencies: ["OmiFoundation", "OmiStore", "OmiSecrets", "OmiInput", "OmiAudio", "OmiVAD", "OmiWake",
                            "OmiASR", "OmiTTS", "OmiLLM", "OmiPrivacy", "OmiMemory", "OmiResolve", "OmiAX",
-                           "OmiTools", "OmiBridge", "OmiMCP", "OmiComputer", "OmiAgent", "OmiUI", "OmiVoiceID", "OmiAccount"].map { .product(name: $0, package: core) }
+                           "OmiTools", "OmiBridge", "OmiMCP", "OmiAgent", "OmiUI", "OmiVoiceID", "OmiAccount"].map { .product(name: $0, package: core) }
                 + [.product(name: "Sparkle", package: "Sparkle")],
             path: "App",
             exclude: ["Info.plist", "Omi.entitlements", "Resources", "LaunchAgents"],

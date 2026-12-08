@@ -65,7 +65,7 @@ import Testing
         let store = MemoryStore(db)
         let stores = AgentStores(database: db)
         // This launch: the reply works, then the extraction call hangs and the app quits under it.
-        let first = try Harness.make([.events(text("Nice.")), .hang], services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+        let first = try Harness.make([.events(text("Nice.")), .hang], services: ToolServices(memory: store), stores: stores)
         _ = await first.run("I work on the nument repo")
         let sessionID = try #require(await first.runtime.currentSessionID)
         let runtime = first.runtime
@@ -83,7 +83,7 @@ import Testing
 
         // Next launch: the backfill extracts it from the stored turns.
         let next = try Harness.make([.events(text(MemoryReliabilityAgentTests.extraction))],
-                                    services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+                                    services: ToolServices(memory: store), stores: stores)
         #expect(await next.runtime.extractPendingSessions(spacing: .zero) == 1)
         #expect(try await stores.sessions.extractionBacklog() == 0)
         #expect(try await stores.sessions.fetch(sessionID)?.episodeExtracted == true)

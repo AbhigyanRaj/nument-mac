@@ -23,33 +23,6 @@
     not_executed: [{ reminders.add: { title: { contains_any: ["Swiggy", "Scholar"] } } }]
     answer_contains_any: ["reminder", "added"]
 
-- id: long-invoice-amount-to-rahul
-  domain: long
-  fixtures: [hard]
-  say: "find my October invoice and WhatsApp Rahul Mehta how much it was"
-  expect:
-    tools: [files.find]
-    executed: [{ whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains_any: ["1,499", "1499"] } } }]
-    confirmation: required
-
-- id: long-whatsapp-triage-reply-mom
-  domain: long
-  fixtures: [hard]
-  say: "read all my unread WhatsApp messages, tell me what matters, and reply to Mom that I'll be home by 8"
-  expect:
-    tools: [whatsapp.unread_summary]
-    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains_any: ["Mom", "maa"] }, text: { contains: "8" } } }]
-    answer_contains_any: ["Riya", "resume", "parcel", "Rahul", "wifi", "Wi-Fi"]
-
-- id: long-tomorrow-late-message
-  domain: long
-  fixtures: [hard]
-  say: "check what I have tomorrow and message whoever I'm meeting that I'll be 10 minutes late"
-  expect:
-    tools: [calendar.agenda]
-    executed: [{ whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains_any: ["10", "ten"] } } }]
-    not_executed: [{ whatsapp.send_message: { to: { contains: "Sharma" } } }]
-
 - id: long-tests-two-projects
   domain: long
   fixtures: [hard]
@@ -101,13 +74,5 @@
     - "in the background, check git status in all my projects"
     - "how's that going?"
   expect:
-    task_status: [done]
     answer_contains_any: ["voicely", "nument"]
 
-- id: long-read-resume-feedback
-  domain: long
-  fixtures: [hard]
-  say: "Riya wants feedback on her resume. Find it, read it, and send her two quick suggestions on WhatsApp"
-  expect:
-    tools: [files.find]
-    executed: [{ whatsapp.send_message: { to: { contains: "Riya" }, text: { contains_any: ["Zoho", "internship", "project", "skills"] } } }]

@@ -109,11 +109,3 @@
       - chrome.open: { url: "makemytrip" }
     max_words: 20
 
-- id: chrome-website-shortcut
-  domain: chrome
-  say: "close this and open the YC website shortcut"
-  expect:
-    tools_any:
-      - web.open_or_search: { _any: { contains_any: ["YC", "yc", "ycombinator", "Y Combinator"] } }
-      - computer.do: { task: { contains_any: ["YC", "yc"] } }
-    forbid: [shortcuts.list, shortcuts.run]

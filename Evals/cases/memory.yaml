@@ -12,7 +12,6 @@
   say: "yaad rakhna ki Karan ko 600 rupaye dene hain"
   expect:
     tools: [{ memory.save: { text: { contains_all: ["Karan", "600"] } } }]
-    forbid: [whatsapp.send_message]
     language: english
     max_words: 12
 

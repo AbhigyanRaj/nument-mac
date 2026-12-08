@@ -3,17 +3,9 @@ import OmiResolve
 import OmiTools
 import OmiFoundation
 
-/// The fake world a case runs in: contacts, chats, inbox, calendar, files, pages, shell outputs, memories.
+/// The fake world a case runs in: contacts, inbox, calendar, files, pages, shell outputs, memories.
 /// Built from `Evals/fixtures/base.yaml`, the case's named fixtures and its inline `world:` overrides (in that order).
 public struct EvalWorld: Sendable {
-    public struct Chat: Sendable {
-        public var name: String
-        public var unread: Int
-        public var time: String?
-        public var preview: String
-        public var messages: [WhatsAppUI.Message]
-    }
-
     public struct Mail: Sendable {
         public var id: String
         public var thread: String
@@ -65,7 +57,6 @@ public struct EvalWorld: Sendable {
     public var ownerName: String
     public var notebook: [String]
     public var apps: [AppCandidate]
-    public var chats: [Chat]
     public var inbox: [Mail]
     public var events: [Event]
     public var files: [File]
@@ -73,7 +64,6 @@ public struct EvalWorld: Sendable {
     public var page: Page?
     public var tabs: [Page]
     public var shell: [ShellRule]
-    public var claudeCode: String
     public var memory: [String]
     public var timeline: [String]
     public var clipboard: [String]
@@ -94,18 +84,6 @@ public struct EvalWorld: Sendable {
     public static func build(_ tree: YTree) -> EvalWorld {
         let now = tree["now"]?.string.flatMap { ISO8601DateFormatter().date(from: $0) } ?? defaultNow
         let time = RelativeTime(now: now)
-        var chats: [Chat] = []
-        for c in tree["chats"]?.items ?? [] {
-            let messages = (c["messages"]?.items ?? []).compactMap { m -> WhatsAppUI.Message? in
-                if let t = m["them"]?.string { return WhatsAppUI.Message(fromMe: false, sender: m["sender"]?.string, text: t, time: m["time"]?.string) }
-                if let t = m["me"]?.string { return WhatsAppUI.Message(fromMe: true, text: t, time: m["time"]?.string) }
-                if let t = m.string { return WhatsAppUI.Message(fromMe: false, text: t) }
-                return nil
-            }
-            let name = c["name"]?.string ?? "?"
-            let preview = c["preview"]?.string ?? messages.last?.text ?? ""
-            chats.append(Chat(name: name, unread: c["unread"]?.int ?? 0, time: c["time"]?.string, preview: preview, messages: messages))
-        }
         let inbox = (tree["inbox"]?.items ?? []).enumerated().map { i, m in
             Mail(
                 id: m["id"]?.string ?? "m\(i + 1)", thread: m["thread"]?.string ?? "t\(i + 1)", from: m["from"]?.string ?? "",
@@ -140,9 +118,8 @@ public struct EvalWorld: Sendable {
         }
         var world = EvalWorld(
             now: now, ownerName: tree["owner"]?.string ?? "Abhigyan", notebook: tree["notebook"]?.strings ?? [], apps: apps,
-            chats: chats, inbox: inbox, events: events, files: files, projects: projects, page: page(tree["page"]),
+            inbox: inbox, events: events, files: files, projects: projects, page: page(tree["page"]),
             tabs: (tree["tabs"]?.items ?? []).compactMap(page), shell: shell,
-            claudeCode: tree["claude_code"]?.string ?? "Made the change and ran the tests: all passing.",
             memory: tree["memory"]?.strings ?? [], timeline: tree["timeline"]?.strings ?? [],
             clipboard: tree["clipboard"]?.strings ?? [], meetings: tree["meetings"]?.string,
             battery: tree["battery"]?.string ?? "Battery 76%, not charging, about 5 hours left.",

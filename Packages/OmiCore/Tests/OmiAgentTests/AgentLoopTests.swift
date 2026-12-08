@@ -391,7 +391,7 @@ import Testing
             FactDraft(subject: nil, predicate: "birthday", object: "3 March", text: "Sukku's birthday is on 3 March",
                       type: .personInfo, confidence: 0.95, importance: 0.8),
             tentative: false)
-        let services = ToolServices(claudeCode: nil, memory: store, recall: Recall(store: store, embedder: nil, factIndex: VectorIndex()))
+        let services = ToolServices(memory: store, recall: Recall(store: store, embedder: nil, factIndex: VectorIndex()))
         let h = try Harness.make([.events(text("3 March."))], services: services)
         _ = await h.run("when is Sukku's birthday?")
         let request = try #require(h.provider.captured.first)
@@ -400,21 +400,6 @@ import Testing
         #expect(context.contains("3 March"))
         // Core notebook goes in the cached prefix.
         #expect(request.cachePrefixEnd == 1 && request.messages[1].text.hasPrefix("## About Abhigyan"))
-    }
-
-    @Test func openLoopNudgeOncePerSession() async throws {
-        let db = try OmiDatabase.inMemory()
-        let store = MemoryStore(db)
-        try await store.addOpenLoop(text: "Send the Q4 invoices", counterpart: "contact:rahul")
-        let h = try Harness.make(
-            [.events(text("He's on WhatsApp.")), .events(text("Sure."))],
-            services: ToolServices(claudeCode: nil, memory: store))
-        let first = await h.run("is Rahul Mehta free today")
-        #expect(first.contains(.nudge("By the way, still open: Send the Q4 invoices.")))
-        #expect(first.spoken == "He's on WhatsApp. By the way, still open: Send the Q4 invoices.")
-        let second = await h.run("and Rahul Mehta tomorrow?")
-        #expect(!second.contains { if case .nudge = $0 { return true } else { return false } })
-        #expect(try await store.openLoops().first?.nudgedAt != nil)
     }
 
     @Test func workingMemoryCarriesThePreviousTurn() async throws {
@@ -454,7 +439,7 @@ import Testing
                     return text(json)
                 },
             ],
-            services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+            services: ToolServices(memory: store), stores: stores)
         _ = await h.run("Remember that Rahul Mehta is my manager")
         let written = await h.runtime.endSession()
         #expect(written == 1)

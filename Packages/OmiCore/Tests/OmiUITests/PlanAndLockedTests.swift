@@ -14,15 +14,15 @@ struct LockedCopyTests {
 
     @Test func titlesReadNaturally() {
         #expect(LockedCopy.title(feature("web_answers")) == "Live web answers are Premium")
-        #expect(LockedCopy.title(feature("whatsapp")) == "WhatsApp is Premium")
-        #expect(LockedCopy.title(feature("background_jobs")) == "Background jobs are Premium")
+        #expect(LockedCopy.title(feature("email_send")) == "Sending email is Premium")
+        #expect(LockedCopy.title(feature("extra_voices")) == "Extra voices are Premium")
         #expect(LockedCopy.title(feature("thinking_model")) == "Thinking model is Premium")
     }
 
     @Test func reasonNamesTheCost() {
         #expect(LockedCopy.reason(feature("web_answers"))
                 == "Nument is independent and bootstrapped. Every web answer costs us real money, so it lives in Premium.")
-        #expect(LockedCopy.reason(feature("whatsapp")).contains("WhatsApp runs on paid AI for every message it reads"))
+        #expect(LockedCopy.reason(feature("files_read")).contains("Reading documents sends long text to paid AI"))
     }
 
     @Test func everyPremiumFeatureHasItsOwnReasonAndNoun() {
@@ -38,9 +38,9 @@ struct LockedCopyTests {
     }
 
     @Test func recapLineBiggestFirst() {
-        let line = LockedCopy.recapLine(["background_jobs": 2, "whatsapp": 14, "web_answers": 9, "files_read": 0])
-        #expect(line == "Your Premium week: 14 WhatsApp messages, 9 web answers, 2 long jobs")
-        #expect(LockedCopy.recapLine(["whatsapp": 1]) == "Your Premium week: 1 WhatsApp message")
+        let line = LockedCopy.recapLine(["email_send": 2, "web_answers": 14, "thinking_model": 9, "files_read": 0])
+        #expect(line == "Your Premium week: 14 web answers, 9 hard questions, 2 emails sent")
+        #expect(LockedCopy.recapLine(["web_answers": 1]) == "Your Premium week: 1 web answer")
     }
 
     @Test func noDashesOrEmojiInCopy() {
@@ -79,7 +79,7 @@ struct LockedPanelModelTests {
 
     @Test func compactChipOpensTheFullCard() {
         let m = PanelModel()
-        m.showLocked(feature: FeatureCatalog.all.first { $0.key == "whatsapp" }!, state: .compact)
+        m.showLocked(feature: FeatureCatalog.all.first { $0.key == "web_answers" }!, state: .compact)
         m.expandLocked()
         guard case .locked(let info) = m.state else { Issue.record("not locked"); return }
         #expect(info.state == .offer)
@@ -204,7 +204,7 @@ struct PlanSnapshotTests {
         student.plan.seeAs = .student
         try host(SettingsView(model: student), size: NSSize(width: 1000, height: 1400), "plan-student.png")
         var asked = Entitlements.free
-        asked.request = .init(status: .pending, feature: "whatsapp", plan: .premium, createdAt: Date())
+        asked.request = .init(status: .pending, feature: "web_answers", plan: .premium, createdAt: Date())
         try host(SettingsView(model: settings(asked, today: PlanUsage(used: 0.4, cap: 5), month: PlanUsage(used: 3, cap: 60))),
                  size: NSSize(width: 1000, height: 1400), "plan-requested.png")
     }
@@ -237,10 +237,10 @@ struct PlanSnapshotTests {
 
     @Test func lockedCardStates() throws {
         let web = FeatureCatalog.all.first { $0.key == "web_answers" }!
-        let wa = FeatureCatalog.all.first { $0.key == "whatsapp" }!
+        let wa = FeatureCatalog.all.first { $0.key == "web_answers" }!
         let states: [(String, Entitlements.Feature, LockedState)] = [
             ("offer", web, .offer), ("requested", web, .requested), ("approved", wa, .approved(days: 7)),
-            ("expired", wa, .expired(recap: ["whatsapp": 14, "web_answers": 9, "background_jobs": 2])), ("compact", wa, .compact),
+            ("expired", wa, .expired(recap: ["web_answers": 9, "email_send": 3])), ("compact", wa, .compact),
         ]
         for dark in [false, true] {
             for (name, f, state) in states {

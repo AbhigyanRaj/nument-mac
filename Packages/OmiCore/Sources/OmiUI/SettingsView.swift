@@ -5,10 +5,10 @@ import SwiftUI
 /// each page reads/writes through `SettingsBindings` supplied by the app so OmiUI stays dependency-free.
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case meetings = "Meetings", dictations = "Dictations", dictionary = "Dictionary"
-    case general = "General", plan = "Plan", voice = "Voice", shortcuts = "Shortcuts", proactive = "Proactive"
+    case general = "General", plan = "Plan", voice = "Voice", shortcuts = "Shortcuts"
     case privacy = "Privacy"
-    case google = "Google", connectors = "Connectors", chrome = "Chrome", whatsapp = "WhatsApp", spotify = "Spotify"
-    case terminal = "Terminal & coding"
+    case google = "Google", connectors = "Connectors", chrome = "Chrome", spotify = "Spotify"
+    case terminal = "Terminal"
     case memory = "Memory", aboutYou = "About you"
     case history = "History", speed = "Speed & cost"
     case skills = "Skills", labs = "Labs", about = "About"
@@ -20,9 +20,9 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     var group: String {
         switch self {
         case .meetings, .dictations, .dictionary: "Nument"
-        case .general, .plan, .voice, .shortcuts, .proactive: "App"
+        case .general, .plan, .voice, .shortcuts: "App"
         case .privacy: "App"
-        case .google, .connectors, .chrome, .whatsapp, .spotify, .terminal: "Apps & accounts"
+        case .google, .connectors, .chrome, .spotify, .terminal: "Apps & accounts"
         case .memory, .aboutYou: "You"
         case .history, .speed: "Activity"
         case .skills, .labs, .about: "More"
@@ -30,9 +30,9 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     }
     var symbol: String {
         switch self {
-        case .general: "gearshape"; case .plan: "crown"; case .voice: "waveform"; case .shortcuts: "command"; case .proactive: "bell.badge"
+        case .general: "gearshape"; case .plan: "crown"; case .voice: "waveform"; case .shortcuts: "command"
         case .privacy: "lock.shield"
-        case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .whatsapp: "message"; case .spotify: "music.note"
+        case .google: "envelope"; case .connectors: "point.3.connected.trianglepath.dotted"; case .chrome: "globe"; case .spotify: "music.note"
         case .terminal: "terminal"; case .memory: "brain"; case .aboutYou: "person.crop.circle"
         case .meetings: "person.2.wave.2"; case .dictations: "text.bubble"; case .dictionary: "character.book.closed"
         case .history: "clock.arrow.circlepath"; case .speed: "gauge.with.dots.needle.33percent"
@@ -49,12 +49,10 @@ extension SettingsPage {
         case .plan: ("crown.fill", 0x556ADC, nil)
         case .voice: ("waveform", 0xFF9500, nil)
         case .shortcuts: ("command", 0x636366, nil)
-        case .proactive: ("bell.fill", 0xFF2D55, nil)
         case .privacy: ("hand.raised.fill", 0xFF3B30, nil)
         case .google: ("envelope.fill", 0x0A84FF, nil)
         case .connectors: ("puzzlepiece.extension.fill", 0x5E5CE6, nil)
         case .chrome: ("globe", 0x0A84FF, "com.google.Chrome")
-        case .whatsapp: ("message.fill", 0x34C759, "net.whatsapp.WhatsApp")
         case .spotify: ("music.note", 0x1DB954, "com.spotify.client")
         case .terminal: ("chevron.left.forwardslash.chevron.right", 0x5856D6, nil)
         case .memory: ("brain", 0x34C759, nil)
@@ -161,16 +159,6 @@ public final class SettingsModel {
     public var supertonicSteps = 8
     /// Library actions: "download", "cancel", "retry", "preview", "use", "delete" with the voice id.
     public var onVoiceLibrary: (_ action: String, _ voiceID: String) -> Void = { _, _ in }
-    // Proactive (times are minutes after midnight)
-    public var briefEnabled = true
-    public var briefMinutes = 8 * 60
-    public var proactiveSpeak = false
-    public var nudgesEnabled = true
-    public var maxNudgesPerHour = 3
-    public var quietHours = true
-    public var quietStart = 22 * 60
-    public var quietEnd = 7 * 60
-    public var memoryReview = true
     // Shortcuts
     public var gestureKey = "Control"
     public var omiKey = "Option"
@@ -183,9 +171,7 @@ public final class SettingsModel {
     /// Opt-in error reports (queued on this Mac; nothing is sent without an upload address).
     public var errorReports = false
     // Terminal & coding: the agent "dev.code" hands work to (display name).
-    public var codingEngine = "Claude Code"
-    public static let codingEngines = ["Claude Code", "Codex", "OpenCode"]
-    /// Live status rows per feature page (WhatsApp, Spotify, Terminal, About…).
+    /// Live status rows per feature page (Spotify, Terminal, About…).
     public var pageStatus: [String: [ConnectionRow]] = [:]
     public var cloudSpeechFallback = true
     public var listeningMode = "Smart"
@@ -195,12 +181,8 @@ public final class SettingsModel {
     public static let dictationLevels = ["Fast", "Balanced", "Polished"]
     public static let dictationTones = ["Auto", "Casual", "Professional", "Formal", "Concise"]
     // Labs
-    public var labsComputerControl = false
-    public var labsShellAndCode = false
-    public var labsWhatsAppSend = false
     public var labsGmail = false
     public var labsFileDelete = false
-    public var labsProactive = false
     public var labsSpeakerBargeIn = false
     public var voiceLab = true
     // Status rows
@@ -342,15 +324,11 @@ public struct SettingsView: View {
 
     /// Cheap change detector for persisted values.
     private var snapshotKey: String {
-        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.codingEngine)|\(model.errorReports)|\(model.dictationLevel)|\(model.dictationTone)" + proactiveKey + labsKey
+        "\(model.ownerName)|\(model.assistantName)|\(model.quietMode)|\(model.speakReplies)|\(model.followUpSeconds)|\(model.launchAtLogin)|\(model.heyOmi)|\(model.plainOmi)|\(model.sensitivity)|\(model.voiceID)|\(model.bargeIn)|\(model.earconVolume)|\(model.gestureKey)|\(model.omiKey)|\(model.fasterSingleTap)|\(model.localOnly)|\(model.cloudSpeechFallback)|\(model.voiceEnglish)|\(model.voiceHinglish)|\(model.voiceRate)|\(model.meetingsMode)|\(model.timelineEnabled)|\(model.clipboardEnabled)|\(model.phononExpressiveness)|\(model.pocketExpressiveness)|\(model.supertonicSteps)|\(model.listeningMode)|\(model.echoCancellation)|\(model.voiceLab)|\(model.errorReports)|\(model.dictationLevel)|\(model.dictationTone)" + labsKey
     }
 
     private var labsKey: String {
-        "|\(model.labsComputerControl)|\(model.labsShellAndCode)|\(model.labsWhatsAppSend)|\(model.labsGmail)|\(model.labsFileDelete)|\(model.labsProactive)|\(model.labsSpeakerBargeIn)"
-    }
-
-    private var proactiveKey: String {
-        "|\(model.briefEnabled)|\(model.briefMinutes)|\(model.proactiveSpeak)|\(model.nudgesEnabled)|\(model.maxNudgesPerHour)|\(model.quietHours)|\(model.quietStart)|\(model.quietEnd)|\(model.memoryReview)"
+        "|\(model.labsGmail)|\(model.labsFileDelete)|\(model.labsSpeakerBargeIn)"
     }
 
     /// A minutes-after-midnight value as a time picker.
@@ -384,14 +362,12 @@ public struct SettingsView: View {
         case .plan: "What your plan includes, what Premium adds, and what\u{2019}s coming next."
         case .voice: "How you call Omi, and how it sounds."
         case .shortcuts: "Keys for talking, dictating and stopping."
-        case .proactive: "Morning brief, nudges and reminders, and when Omi stays quiet."
         case .privacy: "What Omi can see, and what leaves this Mac."
         case .google: "Gmail and Calendar accounts."
         case .connectors: "Notion, Linear, Jira, GitHub and any other MCP server."
         case .chrome: "Chrome profiles Omi can use."
-        case .whatsapp: "How Omi reads and sends WhatsApp messages."
         case .spotify: "Music control and search."
-        case .terminal: "Commands, dev servers and Claude Code."
+        case .terminal: "Look things up in Terminal: git, ports, disk space."
         case .memory: "What Omi remembers about you. Stored only on this Mac."
         case .aboutYou: "The short notes Omi always keeps in mind."
         case .meetings: "Live transcripts, notes and chat for your calls."
@@ -486,39 +462,6 @@ public struct SettingsView: View {
                 row("Stop the current task", nil) { KeyCap("⌘ .") }
                 row("Cancel / close", nil) { KeyCap("esc") }
             }
-        case .proactive:
-            card {
-                row("Morning brief", "Calendar, reminders, important mail, unread WhatsApp and promises due, on your first minute at the Mac") {
-                    premium("proactive") {
-                        HStack(spacing: 10) {
-                            if model.briefEnabled { timePicker($model.briefMinutes) }
-                            Toggle("", isOn: $model.briefEnabled).toggleStyle(.switch)
-                        }
-                    }
-                }
-                row("Nudges", "Meetings 5 minutes before (who, and what you last discussed), and promises you made (at most 2 a day; say “done” or “later”)") {
-                    premium("proactive") { Toggle("", isOn: $model.nudgesEnabled).toggleStyle(.switch) }
-                }
-                row("At most", "\(model.maxNudgesPerHour) nudges an hour") {
-                    Stepper("", value: $model.maxNudgesPerHour, in: 1...10).labelsHidden()
-                }
-                row("Say them out loud", "Otherwise Omi only shows a card") { Toggle("", isOn: $model.proactiveSpeak).toggleStyle(.switch) }
-                row("Weekly memory check", "Once a week: what Omi learned about you, to keep or forget") {
-                    Toggle("", isOn: $model.memoryReview).toggleStyle(.switch)
-                }
-            }
-            groupHeader("Quiet hours")
-            card {
-                row("Quiet hours", "No brief or nudges. Reminders you asked for still come.") {
-                    Toggle("", isOn: $model.quietHours).toggleStyle(.switch)
-                }
-                if model.quietHours {
-                    row("From", nil) { timePicker($model.quietStart) }
-                    row("Until", nil) { timePicker($model.quietEnd) }
-                }
-            }
-            Text("Never during calls or dictation. Reminders and watches: say “remind me at 6 to call Maa” or “tell me when Rahul replies”.")
-                .font(Paper.ui(12)).foregroundStyle(Paper.ink3).fixedSize(horizontal: false, vertical: true)
         case .privacy:
             card {
                 row("Meeting notes", "Google Meet calls in Chrome. Audio is deleted after the call.") {
@@ -556,23 +499,13 @@ public struct SettingsView: View {
             GooglePage(x: model.extras)
         case .connectors:
             ConnectorsPage(x: model.extras)
-        case .whatsapp:
-            statusCard(model.pageStatus["whatsapp"] ?? [], empty: "")
-            examplesCard(["Any unread on WhatsApp?", "Read Maa's last messages", "Message Rahul: running 10 min late", "Call Papa on WhatsApp"])
-            Text("Omi reads the WhatsApp app on your Mac and always asks before sending or calling.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
         case .spotify:
             statusCard(model.pageStatus["spotify"] ?? [], empty: "")
             examplesCard(["Play lo-fi", "Next song", "What's playing?", "Pause the music"])
         case .terminal:
             statusCard(model.pageStatus["terminal"] ?? [], empty: "")
-            card {
-                row("Coding agent", "Opens in a Terminal window in the project folder. Say “ask Codex…” to pick another for one task.") {
-                    Picker("", selection: $model.codingEngine) { ForEach(SettingsModel.codingEngines, id: \.self) { Text($0) } }
-                        .labelsHidden().frame(width: 170)
-                }
-            }
-            examplesCard(["Start the dev server for nument", "Is port 3000 busy?", "Ask Claude Code to fix the failing test", "Ask Codex to add tests in omi", "What's my git status?"])
-            Text("Risky commands always need your OK. Coding work runs where you can see it, in Terminal.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
+            examplesCard(["Is port 3000 busy?", "What's my git status in nument?", "How much disk space is left?", "Open omi in my editor"])
+            Text("Omi only runs commands that look things up or add new files. Anything that changes things, you run yourself.").font(Paper.ui(12)).foregroundStyle(Paper.ink3)
         case .meetings, .dictations, .dictionary:
             EmptyView()
         case .labs:
@@ -602,17 +535,8 @@ public struct SettingsView: View {
             }
             groupHeader("Actions")
             card {
-                row("Control any app", "Omi clicks and types in apps it has no direct tool for. Slow, and can get it wrong.") {
-                    premium("app_control") { Toggle("", isOn: $model.labsComputerControl).toggleStyle(.switch) }
-                }
-                row("Coding agents", "Hand coding work to Claude Code, Codex or OpenCode. Terminal commands work without this.") {
-                    premium("coding_agents") { Toggle("", isOn: $model.labsShellAndCode).toggleStyle(.switch) }
-                }
                 row("Move files to Trash", "Lets Omi delete files (it always asks first)") {
                     premium("files_trash") { Toggle("", isOn: $model.labsFileDelete).toggleStyle(.switch) }
-                }
-                row("Suggestions and watchers", "Nudges before meetings, and \u{201C}tell me when Rahul replies\u{201D}") {
-                    premium("proactive") { Toggle("", isOn: $model.labsProactive).toggleStyle(.switch) }
                 }
             }
         case .skills:

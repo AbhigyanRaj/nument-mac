@@ -53,26 +53,6 @@ import Testing
     }
 }
 
-@Suite struct CodingGuardTests {
-    @Test(arguments: ["Investigate and fix the login bug in the Omi project", "Use Codex to add tests to webterm",
-                      "Ask Claude Code to list the TODO comments"])
-    func codingGoals(_ goal: String) { #expect(AgentRuntime.looksLikeCoding(goal)) }
-
-    @Test(arguments: ["Find every invoice PDF on the Desktop and move them into Invoices", "Open my GitHub and tell me the 7th commit"])
-    func otherGoals(_ goal: String) { #expect(!AgentRuntime.looksLikeCoding(goal)) }
-}
-
-@Suite struct TaskStatusRuleTests {
-    @Test(arguments: ["how's that background task going?", "what is the status of the task", "is the task done yet", "task status"])
-    func statusPhrasesRunTaskStatus(_ text: String) {
-        #expect(RulesFixtures.engine.match(text)?.tool == "task.status")
-    }
-
-    @Test func otherTalkIsNotTaskStatus() {
-        #expect(RulesFixtures.engine.match("how's the weather going to be")?.tool != "task.status")
-    }
-}
-
 @Suite struct AcknowledgementTests {
     @Test(arguments: ["ok cool", "Okay.", "theek hai", "got it, thanks", "haan"])
     func acknowledgements(_ text: String) { #expect(AgentRuntime.isAcknowledgement(text)) }
@@ -88,14 +68,6 @@ import Testing
     @Test(arguments: ["what's my next meeting? tell whoever's in it I'm late", "go through my unread emails and add reminders",
                       "check all my projects and tell me which have changes", "open my GitHub and tell me the 7th commit"])
     func notQuickQuestions(_ text: String) { #expect(!AgentRuntime.isQuickQuestion(text)) }
-
-    @Test(arguments: ["in the background, check git status in all my projects", "check all my projects and tell me which have changes",
-                      "go through my unread emails and add reminders for anything I need to do"])
-    func longJobs(_ text: String) { #expect(AgentRuntime.isLongJob(text)) }
-
-    @Test(arguments: ["summarize the flatmates group", "Flatmates group mein kya chal raha hai", "how long do I have before my standup?",
-                      "do a long thing"])
-    func notLongJobs(_ text: String) { #expect(!AgentRuntime.isLongJob(text)) }
 
     @Test func wrongCantsPointAtTheTool() {
         #expect(AgentRuntime.toolForUnsupported("make this more formal and email it to Prof Sharma") == "gmail.send")

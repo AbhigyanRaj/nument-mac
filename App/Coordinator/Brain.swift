@@ -116,7 +116,6 @@ enum Brain {
         let recall = env.memoryIndexer.map { Recall(store: env.memory, indexer: $0) }
             ?? Recall(store: env.memory, embedder: nil, factIndex: VectorIndex())
         let lexicon = (try? Data(contentsOf: res.appendingPathComponent("Lexicons/relationships.json"))).flatMap { try? RelationshipLexicon(data: $0) }
-        let whatsapp = AppWhatsApp(vision: WhatsAppVisionReader(llm: llm))
         var gmail: (@Sendable () async -> (any MailService)?)?
         var calendar: (@Sendable () async -> (any CalendarService)?)?
         if let google {
@@ -125,14 +124,10 @@ enum Brain {
         }
         var services = ToolServices(apps: { appResolver }, gmail: gmail, calendar: calendar,
                                     memory: env.memory, recall: recall, secrets: env.secrets,
-                                    whatsapp: { whatsapp }, chrome: bridge.map(ChromeTools.init(bridge:)),
-                                    timeline: env.timeline, lexicon: lexicon, meetings: meetings,
-                                    watchers: ProactiveStore(env.database),
-                                    computer: ComputerSetup.makeAgent(llm: llm, secrets: env.secrets, bridge: bridge))
+                                    chrome: bridge.map(ChromeTools.init(bridge:)),
+                                    timeline: env.timeline, lexicon: lexicon, meetings: meetings)
         services.meetingQA = meetings.map { MeetingQA(store: $0, llm: llm) }
         services.webSearch = Brain.webSearch
-        let background = BackgroundTasks()
-        services.backgroundTasks = background
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res, assistantName: assistantName),
             confirmations: confirmations, services: services, rules: rules,
@@ -145,21 +140,7 @@ enum Brain {
             connectors: MCPConnectorTools(manager: env.connectors))
         // Never "there": memory extraction writes facts about the owner by this name ("there lives in Pune").
         var config = AgentConfiguration(ownerName: ownerName.isEmpty ? "the owner" : ownerName)
-        config.replayURL = AppPaths.standard.root.appendingPathComponent("replay.json")
-        config.fastestWayURL = AppPaths.standard.root.appendingPathComponent("fastest-way.json")
         config.doNotMask.formUnion(["Omi", "Voicely", "omi", "Nument", assistantName])   // the assistant is "me", never a hidden person
-        // Background workers: same tools and confirmations, the thinking model, long budgets, no nested tasks.
-        var workerDeps = deps
-        workerDeps.services.backgroundTasks = nil
-        workerDeps.rules = nil
-        let workerConfig = config.backgroundWorker()
-        let workerDependencies = workerDeps
-        Task { await background.setFactory { AgentRuntime(configuration: workerConfig, dependencies: workerDependencies) } }
-        // Teach once: skills recorded between "watch me" and "done" stay on this Mac (Application Support/taught-skills).
-        Task { @MainActor in
-            TeachSetup.install(book: SkillBook(folder: AppPaths.standard.root.appendingPathComponent("taught-skills", isDirectory: true)),
-                               recorder: TeachRecorder())
-        }
         return AgentRuntime(configuration: config, dependencies: deps)
     }
 }
@@ -195,27 +176,4 @@ struct StoreLLMCallRecorder: LLMCallRecorder {
 extension Notification.Name {
     /// An AI call through the Nument proxy finished (spend changed).
     static let numentSpent = Notification.Name("com.nument.spent")
-}
-
-/// WhatsAppService backed by the MainActor driver (one shared driver). `vision` adds the screenshot fallback for
-/// owner-initiated chat list reads; background polls never use it.
-final class AppWhatsApp: WhatsAppService, @unchecked Sendable {
-    @MainActor private static let driver = WhatsAppDriver()
-    init(vision: WhatsAppVisionReader? = nil) {
-        guard let vision else { return }
-        Task { @MainActor in Self.driver.vision = { pid in try await vision.read(pid: pid) } }
-    }
-    func chats() async throws -> [WhatsAppUI.ChatRow] { try await Task { @MainActor in try await Self.driver.chats() }.value }
-    func chatList(front: Bool) async throws -> WhatsAppUI.ChatListRead {
-        try await Task { @MainActor in try await Self.driver.chatList(front: front) }.value
-    }
-    func read(_ chat: String, limit: Int) async throws -> [WhatsAppUI.Message] {
-        try await Task { @MainActor in try await Self.driver.readMessages(chat, limit: limit) }.value
-    }
-    func send(_ text: String, to chat: String) async throws -> ToolResult {
-        try await Task { @MainActor in try await Self.driver.send(text, to: chat) }.value
-    }
-    func call(_ chat: String, video: Bool) async throws -> ToolResult {
-        try await Task { @MainActor in try await Self.driver.call(chat, video: video) }.value
-    }
 }

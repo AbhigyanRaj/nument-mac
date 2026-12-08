@@ -82,13 +82,12 @@ struct OnboardingModelTests {
         }
     }
 
-    @Test func requiredPermissionsExcludeScreenRecording() {
+    @Test func requiredPermissionsAreMicAccessibilityAndInput() {
         let m = OnboardingModel()
         m.micAllowed = true; m.accessibilityAllowed = true
         #expect(!m.requiredPermissionsGranted)
         m.inputMonitoringAllowed = true
         #expect(m.requiredPermissionsGranted)
-        #expect(!m.screenAllowed)
     }
 
     @Test func missingFontsFallBack() {

@@ -5,7 +5,7 @@ import SwiftUI
 //
 // API for the core side (all on `PanelModel`, main actor):
 //
-//   panel.model.showLocked(feature: Entitlements.Feature,     // the catalog entry ("web_answers", "whatsapp"…)
+//   panel.model.showLocked(feature: Entitlements.Feature,     // the catalog entry ("web_answers", "email_send"…)
 //                          state: LockedState,                // .offer, .requested, .approved(days:), .expired(recap:), .compact
 //                          prices: Entitlements.Prices,       // entitlements.prices
 //                          studentEligible: Bool,             // entitlements.studentEligible
@@ -17,8 +17,8 @@ import SwiftUI
 //   .offer              first time today: "<Feature> is Premium", the reason, price chips, Request 7 days / See Premium
 //   .requested          "Requested · we'll email you" with a pulsing dot (the card switches to it by itself on Request)
 //   .approved(days: 7)  a light confetti burst and "Premium is on · 7 days" (show it on the next open after approval)
-//   .expired(recap:)    "Your Premium week: 14 WhatsApp messages, 9 web answers, 2 long jobs", then Request again.
-//                       Keys are feature keys ("whatsapp", "web_answers", "background_jobs"…), values are counts.
+//   .expired(recap:)    "Your Premium week: 9 web answers, 3 emails sent", then Request again.
+//                       Keys are feature keys ("web_answers", "email_send"…), values are counts.
 //   .compact            a small lock chip for repeats the same day; tapping it opens the full card
 //
 // `LockedCopy.spokenLine(for:)` is the one calm line Omi can say ("Live web answers are part of Premium. I've put the
@@ -76,10 +76,10 @@ public extension PanelModel {
 
 /// Words and symbols for features: lock titles, the cost reason, recap nouns, and an icon per feature key.
 public enum LockedCopy {
-    /// "Live web answers are Premium", "WhatsApp is Premium".
+    /// "Live web answers are Premium", "Thinking model is Premium".
     public static func title(_ f: Entitlements.Feature) -> String { subject(f) + " Premium" }
 
-    /// "Live web answers are", "WhatsApp is".
+    /// "Live web answers are", "Sending email is".
     static func subject(_ f: Entitlements.Feature) -> String {
         titles[f.key] ?? f.title + (plural(f.title) ? " are" : " is")
     }
@@ -94,7 +94,7 @@ public enum LockedCopy {
         "\(subject(f)) part of Premium. I\u{2019}ve put the details on your screen."
     }
 
-    /// "Your Premium week: 14 WhatsApp messages, 9 web answers, 2 long jobs".
+    /// "Your Premium week: 9 web answers, 3 emails sent".
     public static func recapLine(_ recap: [String: Int]) -> String {
         let parts = recapItems(recap).map { "\($0.count) \($0.noun)" }
         return parts.isEmpty ? "Your Premium week is over." : "Your Premium week: " + parts.joined(separator: ", ")
@@ -124,57 +124,39 @@ public enum LockedCopy {
         "files_read": "Reading documents is",
         "files_trash": "Moving files to Trash is",
         "speaker_bargein": "Talking over Omi is",
-        "learning": "Learning from you is",
-        "proactive": "Morning briefs and nudges are",
         "wake_word": "The \u{201C}Omi\u{201D} wake word is",
     ]
 
     /// Short, honest cost reasons (no trailing full stop).
     static let reasons: [String: String] = [
-        "whatsapp": "WhatsApp runs on paid AI for every message it reads",
         "web_answers": "Every web answer costs us real money",
         "page_summary": "Reading a whole page means one large, paid AI call",
-        "screen_vision": "Looking at your screen uses a costly vision model",
         "email_send": "Writing mail you can send takes a stronger, paid model",
         "calendar_create": "Creating events safely takes extra AI checks",
         "files_read": "Reading documents sends long text to paid AI",
         "files_trash": "Deleting by voice runs extra safety checks on every file",
         "polished_dictation": "A full rewrite runs a bigger AI model on every dictation",
         "thinking_model": "The thinking model costs about ten times more per question",
-        "app_control": "The Omi cursor looks and thinks at every step, and each step costs us",
-        "background_jobs": "Long jobs run many AI steps in a row",
         "mac_scripts": "Scripts are still in beta and each one gets extra AI checks",
-        "terminal_changes": "Commands that change things get an extra AI safety check",
-        "coding_agents": "Coding jobs run long, paid AI sessions",
-        "proactive": "Briefs and watchers keep working in the background all day",
         "extra_voices": "Natural voices are large models we host and keep improving",
         "wake_word": "Hands-free listening is still in beta and costly to tune",
         "speaker_bargein": "Talking over Omi on speakers is still in beta",
-        "learning": "Learning from you runs extra AI after every task",
     ]
 
     /// Recap nouns (one, many).
     static let nouns: [String: (String, String)] = [
-        "whatsapp": ("WhatsApp message", "WhatsApp messages"),
         "web_answers": ("web answer", "web answers"),
         "page_summary": ("page summary", "page summaries"),
-        "screen_vision": ("screen look", "screen looks"),
         "email_send": ("email sent", "emails sent"),
         "calendar_create": ("event created", "events created"),
         "files_read": ("document read", "documents read"),
         "files_trash": ("file tidied", "files tidied"),
         "polished_dictation": ("polished dictation", "polished dictations"),
         "thinking_model": ("hard question", "hard questions"),
-        "app_control": ("Omi cursor task", "Omi cursor tasks"),
-        "background_jobs": ("long job", "long jobs"),
         "mac_scripts": ("Mac script", "Mac scripts"),
-        "terminal_changes": ("terminal change", "terminal changes"),
-        "coding_agents": ("coding job", "coding jobs"),
-        "proactive": ("brief or nudge", "briefs and nudges"),
         "extra_voices": ("reply in a new voice", "replies in a new voice"),
         "wake_word": ("hands-free ask", "hands-free asks"),
         "speaker_bargein": ("interruption", "interruptions"),
-        "learning": ("thing learned", "things learned"),
     ]
 }
 

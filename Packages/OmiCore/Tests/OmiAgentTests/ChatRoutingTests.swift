@@ -20,7 +20,7 @@ import Testing
     }
 
     @Test func extraPacksOrScreenContextUseAgent() {
-        #expect(!ChatRouting.isConversational("how are you?", packs: [.core, .whatsapp], live: LiveContext()))
+        #expect(!ChatRouting.isConversational("how are you?", packs: [.core, .gmail], live: LiveContext()))
         #expect(!ChatRouting.isConversational("what does this say?", packs: [.core], live: LiveContext(selection: "hello")))
         #expect(!ChatRouting.isConversational("what is this about?", packs: [.core], live: LiveContext(pageTitle: "Rust")))
     }

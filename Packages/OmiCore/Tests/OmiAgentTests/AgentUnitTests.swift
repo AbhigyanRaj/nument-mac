@@ -33,9 +33,10 @@ import Testing
     @Test func shellClassifierDrivesRisk() {
         let shell = ShellPack.run
         #expect(engine.assess(shell, arguments: ToolArguments(["command": "git status"])).level == .safe)
-        #expect(engine.assess(shell, arguments: ToolArguments(["command": "npm install"])).level == .risky)
-        #expect(engine.assess(shell, arguments: ToolArguments(["command": "sudo rm /tmp/x"])).level == .critical)
-        #expect(engine.assess(shell, arguments: ToolArguments(["command": "git push --force"])).requiresStrongAuth)
+        // 1.4: terminal changes are out of scope, refused like dangerous commands.
+        for cmd in ["npm install", "sudo rm /tmp/x", "git push --force", "git commit -am x"] {
+            #expect(engine.assess(shell, arguments: ToolArguments(["command": cmd])).refused, "\(cmd)")
+        }
         let refused = engine.assess(shell, arguments: ToolArguments(["command": "rm -rf ~"]))
         #expect(refused.refused && !refused.needsConfirmation)
     }
@@ -162,11 +163,11 @@ import Testing
         for n in [
             "system.set_volume", "system.change_volume", "system.mute", "system.battery", "system.screenshot", "system.dark_mode",
             "system.sleep_display", "apps.open", "apps.quit", "apps.hide", "windows.arrange", "files.find", "files.move",
-            "files.trash", "shell.run", "dev.code", "spotify.control", "spotify.now_playing", "spotify.play",
+            "files.trash", "shell.run", "spotify.control", "spotify.now_playing", "spotify.play",
             "spotify.search", "notes.create", "notes.append", "notes.search", "gmail.inbox_summary", "gmail.send",
             "calendar.agenda", "calendar.create_event", "memory.search", "memory.save", "memory.forget", "ask_user",
             "report_unsupported", "tools.load", "files.create_folder", "files.rename", "files.open", "files.reveal",
-            "system.get_volume", "system.open_settings", "chrome.profiles", "chrome.open", "whatsapp.reply", "reminders.list",
+            "system.get_volume", "system.open_settings", "chrome.profiles", "chrome.open", "reminders.list",
             "reminders.add", "reminders.complete", "mail.unread_count", "mail.latest", "mail.draft", "mail.send", "links.open",
             "calendar.join_meeting",
         ] {
@@ -187,7 +188,7 @@ import Testing
     @Test func preselection() {
         #expect(ToolRegistry.preselect(text: "check my inbox").contains(.gmail))
         #expect(ToolRegistry.preselect(text: "kal meeting hai kya").contains(.calendar))
-        #expect(ToolRegistry.preselect(text: "fix the failing test", frontmostApp: nil).contains(.dev))
+        #expect(ToolRegistry.preselect(text: "what's my git status", frontmostApp: nil).contains(.shell))
         #expect(ToolRegistry.preselect(text: "what is this", frontmostApp: "Terminal").contains(.shell))
     }
 
@@ -214,16 +215,15 @@ import Testing
         let names = Set(ToolRegistry.standard().all.map(\.name))
         for tool in LabsTools.groups.values.flatMap({ $0 }) { #expect(names.contains(tool), "\(tool) missing from the catalog") }
         let off = LabsTools.hidden(enabled: [])
-        #expect(off.contains("computer.do") && off.contains("dev.code") && off.contains("files.trash"))
-        // 1.2: WhatsApp sending and Gmail are always on (they confirm before sending).
-        #expect(!off.contains("whatsapp.send_message") && !off.contains("gmail.send") && !off.contains("spotify.play"))
+        #expect(off.contains("files.trash"))
+        #expect(!off.contains("gmail.send") && !off.contains("spotify.play"))
         #expect(!LabsTools.hidden(enabled: ["fileDelete"]).contains("files.trash"))
     }
 
     @Test func switchedOffToolsSayWhichSwitchTurnsThemOn() {
-        let hidden = LabsTools.hidden(enabled: Set(LabsTools.groups.keys).subtracting(["shellAndCode"]))
-        #expect(LabsTools.offSwitch(for: "dev.code", hidden: hidden) == "Coding agents")
-        #expect(LabsTools.offSwitch(for: "computer.do", hidden: hidden) == nil)
+        let hidden = LabsTools.hidden(enabled: [])
+        #expect(LabsTools.offSwitch(for: "files.trash", hidden: hidden) == "Move files to Trash")
+        #expect(LabsTools.offSwitch(for: "spotify.play", hidden: hidden) == nil)
         #expect(LabsTools.switchNames.keys.sorted() == LabsTools.groups.keys.sorted())
     }
 }

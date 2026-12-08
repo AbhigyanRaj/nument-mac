@@ -324,8 +324,8 @@ struct PremiumCard: View {
     let premium: [Entitlements.Feature]
     @State private var showAll = false
 
-    static let highlights = ["whatsapp", "web_answers", "app_control", "email_send", "polished_dictation", "wake_word"]
-    static let short: [String: String] = ["whatsapp": "WhatsApp", "web_answers": "Live web answers", "app_control": "Omi cursor",
+    static let highlights = ["web_answers", "email_send", "polished_dictation", "wake_word"]
+    static let short: [String: String] = ["web_answers": "Live web answers",
                                           "email_send": "Send email", "polished_dictation": "Polished writing",
                                           "wake_word": "\u{201C}Omi\u{201D} wake word"]
 
@@ -434,7 +434,7 @@ struct PremiumCard: View {
         switch e.plan {
         case .admin: "Every Premium feature, with no limits."
         case .premium, .student: "Every Premium feature is unlocked, with a bigger daily allowance."
-        case .free: "WhatsApp, live answers from the web, and Omi working your apps for you. Free for 7 days while we launch."
+        case .free: "Live answers from the web, sending email, polished writing and the \u{201C}Omi\u{201D} wake word. Free for 7 days while we launch."
         }
     }
 

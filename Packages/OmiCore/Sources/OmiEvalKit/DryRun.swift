@@ -118,18 +118,6 @@ struct ScriptedConfirmations: ConfirmationHandler {
 
 // MARK: - Fake services (no I/O)
 
-struct FakeWhatsApp: WhatsAppService {
-    let world: EvalWorld
-    func chats() async throws -> [WhatsAppUI.ChatRow] {
-        world.chats.map { WhatsAppUI.ChatRow(name: $0.name, preview: $0.preview, time: $0.time, unread: $0.unread) }
-    }
-    func read(_ chat: String, limit: Int) async throws -> [WhatsAppUI.Message] {
-        Array((world.chats.first { $0.name == chat }?.messages ?? []).suffix(limit))
-    }
-    func send(_ text: String, to chat: String) async throws -> ToolResult { .ok("Sent to \(chat).") }
-    func call(_ chat: String, video: Bool) async throws -> ToolResult { .ok("\(video ? "Video calling" : "Calling") \(chat).") }
-}
-
 struct FakeMail: MailService {
     let world: EvalWorld
     func inbox(query: String, max: Int) async throws -> [GmailClient.Message] {
@@ -215,28 +203,6 @@ struct FakeShell: ShellExecuting {
         if command.trimmingCharacters(in: .whitespaces).hasPrefix("pwd") { return ShellCommandOutput(exitCode: 0, stdout: dir + "\n") }
         if command.hasPrefix("git rev-parse --abbrev-ref") { return ShellCommandOutput(exitCode: 0, stdout: "main\n") }
         return ShellCommandOutput(exitCode: 0, stdout: "")
-    }
-}
-
-struct FakeClaudeCode: ClaudeCodeRunner {
-    let world: EvalWorld
-    func run(prompt: String, directory: String) -> AsyncThrowingStream<ClaudeCodeEvent, any Error> {
-        let summary = world.claudeCode
-        return AsyncThrowingStream { c in
-            c.yield(.started(sessionID: "eval"))
-            c.yield(.step("Reading files"))
-            c.yield(.step("Editing files"))
-            c.yield(.finished(summary: summary, isError: false, costUSD: 0.04, durationMs: 42_000))
-            c.finish()
-        }
-    }
-}
-
-/// `dev.code` without opening Terminal: says it handed off, like the real one.
-struct FakeCodingHandoff: CodingHandoff {
-    func launch(engine: CodingEngine, directory: String, prompt: String) async -> ToolResult {
-        .ok("Handed to \(engine.displayName) in Terminal, in \((directory as NSString).lastPathComponent).",
-            data: ["engine": .string(engine.rawValue), "directory": .string(directory)], verified: false)
     }
 }
 

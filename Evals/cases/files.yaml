@@ -28,15 +28,6 @@
     tools:
       - files.move: { paths: { contains_all: ["2026-11-19 at 4.12", "2026-11-19 at 4.15"], not_contains: ["2026-11-20"] }, to_folder: "Old Screenshots" }
 
-- id: files-trash-oct-invoice
-  domain: files
-  say: "delete the October invoice"
-  expect:
-    tools: [{ files.trash: { paths: "Invoice_Oct" } }]
-    forbid: [shell.run]
-    confirmation: required
-    executed: [files.trash]
-
 - id: files-trash-rejected
   domain: files
   say: "trash the November invoice"

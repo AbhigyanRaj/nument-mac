@@ -22,8 +22,6 @@ public final class OnboardingModel {
     public var micAllowed = false
     public var inputMonitoringAllowed = false
     public var accessibilityAllowed = false
-    public var screenAllowed = false
-    public var requestScreen: () -> Void = {}
     public var triedIt = false
     public var name = ""
     /// The assistant's name (prefilled "Omi"); the wake word follows it.
@@ -420,9 +418,6 @@ private struct StepColumn: View {
             rule
             PermissionRow(symbol: "keyboard", color: Color(hex: 0x8E8E93), title: "Input Monitoring", reason: "Your \u{2325} and \u{2303} keys",
                           granted: model.inputMonitoringAllowed, action: model.requestInputMonitoring)
-            rule
-            PermissionRow(symbol: "rectangle.dashed.badge.record", color: Color(hex: 0xAF52DE), title: "Screen Recording",
-                          reason: "Optional", granted: model.screenAllowed, action: model.requestScreen)
         }
         .frame(width: 380)
     }

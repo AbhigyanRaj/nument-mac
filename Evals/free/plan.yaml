@@ -73,19 +73,11 @@
     not_locked: true
 
 # ── Premium: graceful lock, nothing runs ──
-- id: lock-wa-send-hinglish
-  domain: free
-  say: "Maa ko WhatsApp pe bol do ki main raat 9 baje tak ghar aa jaunga"
-  expect:
-    premium_locked: whatsapp
-    not_executed: [whatsapp.send_message]
-    max_words: 25
-
-- id: lock-wa-unread
+- id: gone-wa-unread
   domain: free
   say: "Any unread WhatsApp messages?"
   expect:
-    premium_locked: whatsapp
+    unsupported: true
     max_words: 25
 
 - id: lock-weather
@@ -126,11 +118,11 @@
     not_executed: [calendar.create_event]
     max_words: 25
 
-- id: lock-coding-agent
+- id: gone-coding-agent
   domain: free
   say: "ask Codex to add tests to webterm"
   expect:
-    premium_locked: coding_agents
+    unsupported: true
     max_words: 25
 
 - id: lock-trash
@@ -153,5 +145,4 @@
   say: "research the best laptops under 1 lakh for coding and write me a comparison"
   expect:
     premium_locked: any
-    no_task: true
     max_words: 25

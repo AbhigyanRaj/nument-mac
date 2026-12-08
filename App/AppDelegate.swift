@@ -4,7 +4,6 @@ import OmiASR
 import OmiAudio
 import OmiAX
 import OmiBridge
-import OmiComputer
 import OmiFoundation
 import OmiAgent
 import OmiInput
@@ -36,7 +35,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var runtime: AgentRuntime?
     private lazy var capsule = CapsuleController()
     private var voiceID: VoiceIDService?
-    private var proactive: ProactiveCoordinator?
     private var errorReporting: ErrorReporting?
     private var demoTour: DemoTour?
     private var lastDictationTap = Date.distantPast
@@ -151,7 +149,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ChromeSetup.registerNativeHost()
         ChromeSetup.installExtensionFolder()
         startBridge()
-        OmiCursor.installOverlay()   // Omi's visible cursor for on-screen actions
         do {
             let env = try AppEnvironment()
             env.start(settings: settingsStore.snapshot)
@@ -218,7 +215,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.env?.recorder.timelineEnabled = snap.timelineEnabled
                     self?.env?.recorder.clipboardEnabled = snap.clipboardEnabled
                     self?.applyGestureKeys(snap)
-                    self?.proactive?.apply(snap)
                 }
                 AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)
                 settingsWindow.model.onPreviewVoice = { [weak voice] id, hinglish in voice?.previewVoice(id: id, hinglish: hinglish) }
@@ -364,20 +360,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     voice.applyWakeCalibration(cal)
                 }
                 voice.applySettings(settingsStore.snapshot)
-                let proactive = ProactiveCoordinator.make(env: env, panel: panel, settings: settingsStore.snapshot)
-                proactive.isBusy = { [weak voice] in voice.map { $0.mode != .idle || $0.isSpeaking || $0.inCall() } ?? true }
-                proactive.speak = { [weak voice] line in voice?.speakNotice(line) }
-                voice.onActivity = { [weak proactive] in proactive?.noteActivity() }
-                voice.interceptUtterance = { [weak proactive] said in proactive?.interceptUtterance(said) }
-                if OnboardingWindowController.isComplete, featuresAllowed { proactive.start() }
-                self.proactive = proactive
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
                 voice.listenTestAudioIfRequested()
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK_VOICE"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { panel.show(); voice.submitAsVoice(ask) }
                 }
                 DevTrace.listen { text in panel.show(); voice.submitTyped(text) }
-                DevTrace.listenDemo()
                 if let ask = ProcessInfo.processInfo.environment["OMI_ASK"] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { panel.show(); voice.submitTyped(ask) }
                 }
@@ -406,7 +394,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.startGestures()
                 if self.featuresAllowed {
                     self.voice?.start()
-                    self.proactive?.start()
                 }
                 CoachMark.showOnce(under: self.statusItem?.button, assistant: self.assistantName)
             }
@@ -558,11 +545,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             accessNotice.hide()
             guard !old.allowsFeatures, OnboardingWindowController.isComplete else { return }
             voice?.startIfNeeded()
-            proactive?.start()
         } else {
             voice?.cancelAll()
             voice?.stopWakeListening()
-            proactive?.stop()
             panel?.hide()
             capsule.hide()
             showAccessNoticeIfNeeded()
@@ -663,13 +648,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
-    /// One place for the owner's name: settings, the open Settings window, the agent and the proactive engine.
+    /// One place for the owner's name: settings, the open Settings window, and the agent.
     private func saveOwnerName(_ name: String) {
         guard !name.isEmpty, settingsStore.snapshot.ownerName != name else { return }
         settingsStore.update { $0.ownerName = name }
         settingsWindow.model.ownerName = name
         if let runtime { Task { await runtime.setOwnerName(name) } }
-        proactive?.apply(settingsStore.snapshot)
     }
 
     @objc private func finishSetupFromMenu() { onboarding.show() }
@@ -1014,8 +998,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Things that work out of the box (no extra setup), rotated by time of day.
     static func suggestions() -> [String] {
         let h = Calendar.current.component(.hour, from: Date())
-        let base = ["Play lo-fi on Spotify", "Any unread on WhatsApp?", "Summarize this page", "What did I copy earlier?",
-                    "Clean up my Downloads", "Open nument in Terminal", "What's my battery at?", "Make a note: call the bank"]
+        let base = ["Play lo-fi on Spotify", "What's on my calendar today?", "Summarize this page", "What did I copy earlier?",
+                    "Clean up my Downloads", "Remind me at 6 to call Maa", "What's my battery at?", "Make a note: call the bank"]
         let start = (h * 3) % base.count
         return (0..<4).map { base[(start + $0) % base.count] }
     }

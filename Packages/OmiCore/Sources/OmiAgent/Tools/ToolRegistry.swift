@@ -6,18 +6,13 @@ import OmiLLM
 /// runnable. Defaults to nothing hidden, so tests and evals see the full catalog.
 public enum LabsTools {
     /// Labs switch → the tools it unlocks.
-    /// WhatsApp sending and Gmail left Labs in 1.2 (they always confirm before sending); shell.run is always on.
     public static let groups: [String: [String]] = [
-        "computerControl": ["computer.do"],
-        "shellAndCode": ["dev.code", "dev.build"],
         "fileDelete": ["files.trash"],
-        "proactive": ["watch.add", "watch.cancel", "watch.list"],
     ]
 
     /// The switch's name in Settings › Labs.
     public static let switchNames: [String: String] = [
-        "computerControl": "Control any app", "shellAndCode": "Coding agents", "fileDelete": "Move files to Trash",
-        "proactive": "Suggestions and watchers",
+        "fileDelete": "Move files to Trash",
     ]
 
     /// The Labs switch that hides `tool` right now, by its Settings name.
@@ -95,9 +90,9 @@ public struct ToolRegistry: Sendable {
     /// The v1 catalog (Appendix A subset): core, system, apps, files, shell, dev, spotify, notes, gmail, calendar.
     public static func standard() -> ToolRegistry {
         ToolRegistry(
-            CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + DevPack.all + SpotifyPack.all
-                + NotesPack.all + GmailPack.all + CalendarPack.all + WhatsAppPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
-                + ShortcutsPack.all + WatchPack.all + ComputerPack.all + RemindersPack.all + MailPack.all + LinksPack.all + TaskPack.all + TeachPack.all)
+            CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + SpotifyPack.all
+                + NotesPack.all + GmailPack.all + CalendarPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
+                + ShortcutsPack.all + RemindersPack.all + MailPack.all + LinksPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -192,7 +187,6 @@ public struct ToolRegistry: Sendable {
         let words = Self.words(lower)
         func any(_ list: [String]) -> Bool { Self.matches(lower: lower, words: words, list) }
         var packs: Set<ToolPack> = [.core]
-        if any(["watch me", "let me show you", "show you how", "dekho kaise", "teach", "taught", "skill", "skills"]) { packs.insert(.teach) }
         if any(["mail", "email", "emails", "inbox", "gmail", "reply", "unread", "bill", "statement", "due", "order", "delivery",
                 "booking", "ticket"]) { packs.insert(.gmail) }
         if any(["apple mail", "mail app"]) { packs.insert(.mail) }   // Gmail stays the default for "mail"
@@ -226,18 +220,9 @@ public struct ToolRegistry: Sendable {
                 "readme", "lsof", "brew", "github", "repo*", "commits", "cursor", "vscode", "vs code", "xcode", "editor"]) {
             packs.insert(.shell)
         }
-        if any(["code", "bug", "fix", "refactor", "test", "tests", "repo", "project", "claude", "implement", "feature", "add",
-                "backend", "frontend", "app", "claude code", "cloud code", "codex", "opencode", "open code"]) {
-            packs.insert(.dev)
-            packs.insert(.shell)
-        }
         if any(["spotify", "song", "songs", "music", "play", "playlist", "gaana", "gana", "track", "pause", "next",
                 "lofi", "lo-fi", "bajao"]) { packs.insert(.spotify) }
         if any(["note", "notes", "jot", "write down", "likh"]) { packs.insert(.notes) }
-        if any(["whatsapp", "message*", "msg", "text", "bhej*", "bol*", "call", "chat*", "maa", "mom", "papa", "unread", "tell",
-                "reply", "group", "forward", "sister", "brother", "didi", "bhai*", "dad", "mummy", "ping", "wish", "padh*"]) {
-            packs.insert(.whatsapp)
-        }
         if any(["chrome", "page", "tab", "tabs", "youtube", "you tube", "yt", "website", "site", "browser", "video", "article", "link", "gist",
                 "profile", "profiles", "incognito", "new window"]) {
             packs.insert(.chrome)
@@ -246,27 +231,14 @@ public struct ToolRegistry: Sendable {
                 "was looking", "i saw", "viewed", "history", "browsing"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
         if any(["shortcut", "shortcuts"]) { packs.insert(.shortcuts) }
-        if any(["remind", "reminder", "reminders", "yaad dila", "notify", "let me know", "tell me when", "ping me when", "alert me",
-                "bata dena", "batana jab", "watching", "watches"]) { packs.insert(.watch) }
-        // Anything on screen without a dedicated tool: forms, buttons, settings, other apps, multi-app flows.
-        if any(["fill", "form", "forms", "click", "scroll", "navigate", "screen", "on my screen", "go to", "type in", "slack", "notion",
-                "sheet", "sheets", "spreadsheet", "excel", "settings", "system settings", "toggle", "enable", "disable", "turn on",
-                "turn off", "tick", "uncheck", "button", "field", "dropdown", "submit", "sign up", "register", "book",
-                "copy", "paste", "teams", "discord", "telegram", "figma", "finder", "textedit", "keynote", "bhar*", "daba*",
-                "calculator", "use it", "use the app", "in the app", "press", "tap", "select", "drag", "cursor", "cursors",
-                "pages", "numbers", "preview", "photos", "music app", "app store", "xcode", "postman", "canva"]) {
-            packs.insert(.computer)
-            packs.insert(.shell)   // the fast path (AppleScript, terminal) sits next to clicking
-        }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):
-            packs.formUnion([.shell, .dev])
+            packs.insert(.shell)
         case .some(let app) where app.contains("spotify"): packs.insert(.spotify)
         case .some(let app) where app.contains("notes"): packs.insert(.notes)
         case .some(let app) where app.contains("mail"): packs.formUnion([.gmail, .mail])
-        case .some(let app) where app.contains("finder"): packs.formUnion([.files, .dev])
-        case .some(let app) where app.contains("whatsapp"): packs.insert(.whatsapp)
+        case .some(let app) where app.contains("finder"): packs.insert(.files)
         case .some(let app) where app.contains("chrome"): packs.insert(.chrome)
         default: break
         }

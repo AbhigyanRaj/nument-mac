@@ -17,11 +17,6 @@ import Testing
     @Test func fileNamesAreNotFolders() {
         #expect(FilesPack.fileExtensions.contains("txt"))
     }
-
-    @Test func dataToolsAreNotReplayed() {
-        #expect(AgentRuntime.nonReplayable.contains("computer.do"))
-        #expect(AgentRuntime.nonReplayable.contains("screen.read"))
-    }
 }
 
 @Suite struct CancelledActionTests {

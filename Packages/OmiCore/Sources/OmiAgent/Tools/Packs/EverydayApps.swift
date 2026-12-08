@@ -10,7 +10,7 @@ extension ToolPack {
     public static let mail: ToolPack = "mail"
 }
 
-/// Apple Reminders on this Mac. `watch.add` stays the way to have Omi itself remind the owner at a time.
+/// Apple Reminders on this Mac ("remind me at 6" is a reminder with a due time).
 enum RemindersPack {
     static let all: [ToolDefinition] = [list, add, complete]
     static let notReady = "Apple Reminders isn't available here."
@@ -41,7 +41,7 @@ enum RemindersPack {
     static let add = ToolDefinition(
         name: "reminders.add",
         description: "Add an item to the owner's Apple Reminders app ('add milk to my reminders', 'put it in my Groceries list'). "
-            + "For 'remind me at 6' by Omi itself, use watch.add.",
+            + "For 'remind me at 6', set due: Reminders notifies at that time.",
         schema: .object([
             .init("title", .string()), .init("due", .string(description: "ISO date-time, if it has one"), required: false),
             .init("list", .string(description: "Reminders list name"), required: false),

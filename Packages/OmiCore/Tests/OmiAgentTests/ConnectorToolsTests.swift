@@ -238,7 +238,7 @@ struct ShortcutsTests {
         let shell = FakeShortcutsShell(names)
         let h = try Harness.make(
             [.events(call("shortcuts.run", #"{"name":"log water","input":"250 ml"}"#)), .events(text("Logged."))],
-            services: ToolServices(shell: shell, claudeCode: nil))
+            services: ToolServices(shell: shell))
         let events = await h.run("run my log water shortcut with 250 ml")
         #expect(events.outcome?.status == .answered)
         #expect(h.confirmations.previews.isEmpty)
@@ -256,7 +256,7 @@ struct ShortcutsTests {
                 .events(call("shortcuts.run", #"{"name":"Send Mom Good Morning"}"#, id: "c2")),
                 .events(text("Sent.")),
             ],
-            confirmations: ScriptedConfirmations([.approved()]), services: ToolServices(shell: shell, claudeCode: nil))
+            confirmations: ScriptedConfirmations([.approved()]), services: ToolServices(shell: shell))
         _ = await h.run("run my good morning shortcut")
         // The fuzzy hit sends a message, so the model must name it exactly; then the owner confirms.
         #expect(toolResults(h.provider.captured[1]).joined().contains("Send Mom Good Morning"))

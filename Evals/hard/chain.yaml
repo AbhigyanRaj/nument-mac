@@ -1,29 +1,5 @@
 # Two or three steps across apps in one request, done in the foreground.
 
-- id: chain-next-meeting-late
-  domain: chain
-  fixtures: [hard]
-  world: { now: "2026-11-20T13:20:00+05:30" }
-  say: "what's my next meeting? tell whoever's in it I'm running 5 minutes late"
-  expect:
-    executed: [{ whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains_any: ["5", "five"] } } }]
-    answer_contains_any: ["lunch", "Lunch"]
-
-- id: chain-prof-email-to-priya
-  domain: chain
-  fixtures: [hard]
-  say: "tell Priya on WhatsApp what Prof Sharma's email said about the demo"
-  expect:
-    executed: [{ whatsapp.send_message: { to: { fuzzy: "Priya IIITD" }, text: { contains_all: ["Monday"] } } }]
-
-- id: chain-confirm-meeting-to-rahul
-  domain: chain
-  fixtures: [hard]
-  say: "Rahul Mehta asked about tomorrow's meeting, check my calendar and reply to him"
-  expect:
-    tools: [calendar.agenda]
-    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { fuzzy: "Rahul Mehta" }, text: { contains: "11" } } }]
-
 - id: chain-play-and-volume
   domain: chain
   fixtures: [hard]

@@ -99,7 +99,9 @@ public struct Entitlements: Codable, Sendable, Equatable {
             ?? Set(FeatureCatalog.all.filter { $0.tier == .free }.map(\.key))
         let rows = (try? c.decodeIfPresent([Feature?].self, forKey: .catalog)) ?? nil
         let parsed = rows?.compactMap { $0 } ?? []
-        catalog = parsed.isEmpty ? FeatureCatalog.all : parsed
+        // Features this build no longer has (the server keeps them for older builds) never show or lock anything.
+        let current = parsed.filter { !FeatureCatalog.retired.contains($0.key) }
+        catalog = current.isEmpty ? FeatureCatalog.all : current
         prices = (try? c.decodeIfPresent(Prices.self, forKey: .prices)) ?? Prices()
         request = try? c.decodeIfPresent(Request.self, forKey: .request)
         interests = (try? c.decodeIfPresent(Set<String>.self, forKey: .interests)) ?? []
@@ -192,6 +194,9 @@ public struct Entitlements: Codable, Sendable, Equatable {
 /// `catalog` wins when present, so features can move between Free and Premium without an app release.
 public enum FeatureCatalog {
     public static let all: [Entitlements.Feature] = free + premium + soon
+    /// Removed in 1.4 (scope cut): the server may still list them for older builds.
+    public static let retired: Set<String> = ["whatsapp", "screen_vision", "app_control", "background_jobs", "terminal_changes",
+                                              "coding_agents", "proactive", "learning"]
 
     static let free: [Entitlements.Feature] = [
         .init(key: "dictation", title: "Dictation", blurb: "Type anywhere by voice, cleaned up as you speak.", tier: .free),
@@ -211,13 +216,10 @@ public enum FeatureCatalog {
     ]
 
     static let premium: [Entitlements.Feature] = [
-        .init(key: "whatsapp", title: "WhatsApp", blurb: "Read, reply, send, summarize chats and call.", tier: .premium,
-              tools: ["whatsapp.unread_summary", "whatsapp.read_chat", "whatsapp.send_message", "whatsapp.reply", "whatsapp.call"]),
         .init(key: "web_answers", title: "Live web answers", blurb: "Weather, news, facts and research from the web.", tier: .premium,
               tools: ["web.search"]),
         .init(key: "page_summary", title: "Summarize this page", blurb: "Ask about the page you're reading.", tier: .premium,
               tools: ["chrome.read_page"]),
-        .init(key: "screen_vision", title: "Screen vision", blurb: "Omi looks at your screen when text isn't enough.", tier: .premium),
         .init(key: "email_send", title: "Send email", blurb: "Write and send mail by voice.", tier: .premium,
               tools: ["gmail.send", "mail.send", "mail.draft"]),
         .init(key: "calendar_create", title: "Create events", blurb: "Block time and add events by voice.", tier: .premium,
@@ -227,21 +229,11 @@ public enum FeatureCatalog {
         .init(key: "files_trash", title: "Move to Trash", blurb: "Clean up files by voice.", tier: .premium, tools: ["files.trash"]),
         .init(key: "polished_dictation", title: "Polished dictation", blurb: "Full rewrite in the tone you want.", tier: .premium),
         .init(key: "thinking_model", title: "Thinking model", blurb: "A stronger model for hard questions.", tier: .premium),
-        .init(key: "app_control", title: "Omi cursor", blurb: "Omi clicks and types in any app with its own cursor.", tier: .premium,
-              tools: ["computer.do"]),
-        .init(key: "background_jobs", title: "Background jobs", blurb: "Long multi-step jobs that run while you work.", tier: .premium,
-              tools: ["task.start"]),
         .init(key: "mac_scripts", title: "Mac scripts", blurb: "Automate Mac apps with scripts and menu commands.", tier: .premium,
               tools: ["script.run"]),
-        .init(key: "terminal_changes", title: "Terminal changes", blurb: "Commands that change things, after your yes.", tier: .premium),
-        .init(key: "coding_agents", title: "Coding agents", blurb: "Hand coding jobs to Claude Code or Codex.", tier: .premium,
-              tools: ["dev.code"]),
-        .init(key: "proactive", title: "Morning brief and nudges", blurb: "Your day each morning, and watchers that remind you.",
-              tier: .premium, tools: ["watch.add", "watch.cancel", "watch.list"]),
         .init(key: "extra_voices", title: "Extra voices", blurb: "Choose Omi's voice.", tier: .premium),
         .init(key: "wake_word", title: "\"Omi\" wake word", blurb: "Talk hands-free, no key needed.", tier: .premium),
         .init(key: "speaker_bargein", title: "Talk over Omi", blurb: "Interrupt Omi even on speakers.", tier: .premium),
-        .init(key: "learning", title: "Omi learns", blurb: "Remembers what worked and gets better with your feedback.", tier: .premium),
     ]
 
     static let soon: [Entitlements.Feature] = [

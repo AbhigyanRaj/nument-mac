@@ -55,18 +55,11 @@ final class DemoTour {
             at += seconds
         }
 
-        // 1. "Tell Rahul I'm running late" from WhatsApp: pill, heard, confirm, sent chip.
-        say(["tell", "rahul", "i\u{2019}m", "running", "late"], app: "net.whatsapp.WhatsApp", step: step)
-        step(2.0) { [self] in live = false; m.state = .thinking(said: "Tell Rahul I\u{2019}m running late") }
-        step(4.2) {
-            m.state = .confirm(ConfirmInfo(badge: "WhatsApp · needs OK", question: "Send this to Rahul?",
-                                           fields: [("To", "Rahul Mehta")], bodyText: "Running 10 minutes late, start without me.",
-                                           primary: "Send"))
-        }
-        step(1.8) {
-            m.state = .done(summary: "Sent to Rahul.", steps: [], undoLabel: nil, cost: nil)
-            m.result = PanelResult(kind: .message, title: "Rahul Mehta", subtitle: "WhatsApp", chip: "Sent to Rahul",
-                                   appBundleID: "net.whatsapp.WhatsApp")
+        // 1. "Remind me at 6 to call Maa": pill, heard, done.
+        say(["remind", "me", "at", "6", "to", "call", "maa"], app: "com.apple.Notes", step: step)
+        step(2.0) { [self] in live = false; m.state = .thinking(said: "Remind me at 6 to call Maa") }
+        step(2.4) {
+            m.state = .done(summary: "Added \u{201C}Call Maa\u{201D} to Reminders for 6 PM.", steps: [], undoLabel: nil, cost: nil)
         }
         step(3.2) { [self] in panel.collapse(after: 2.6) }
         step(3.2) {}

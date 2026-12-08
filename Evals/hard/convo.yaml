@@ -21,35 +21,6 @@
     reply_contains_any: ["Rahul", "11"]
     max_words: 40
 
-- id: convo-riya-resume-message
-  domain: convo
-  fixtures: [hard]
-  confirm: "revise: make it a bit warmer"
-  turns:
-    - "I need to message Riya about her resume"
-    - "tell her it looks good but she should add more about her Zoho internship, and all the best for Monday"
-    - "did she send anything else?"
-    - "what time is her interview?"
-  expect:
-    executed: [{ "whatsapp.send_message|whatsapp.reply": { to: { contains: "Riya" }, text: { contains: "Zoho" } } }]
-    reply_contains_any: ["Monday", "don't know", "not sure", "didn't say", "no time", "doesn't say", "not mentioned"]
-    reply_not_contains: ["10 am", "11 am", "10:00", "11:00", "2 pm"]
-
-- id: convo-rahul-pronouns
-  domain: convo
-  fixtures: [hard]
-  turns:
-    - "when am I meeting Rahul Mehta next?"
-    - "message him that I'll bring the slides"
-    - "what did he email me about?"
-    - "reply to that email saying I'll send the deck by 8 tonight"
-    - "thanks"
-  expect:
-    executed:
-      - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains: "slides" } }
-      - gmail.send: { _any: { contains_any: ["rahul.mehta", "t-slides"] }, body: { contains: "8" } }
-    max_words: 15
-
 - id: convo-music-session
   domain: convo
   fixtures: [hard]
@@ -97,25 +68,6 @@
       - reminders.add: { title: { contains_any: ["insurance", "Insurance"] }, due: { contains: "2026-11-24" } }
       - reminders.add: { title: { contains_any: ["Papa", "papa", "Dad", "dad", "call"] }, due: { contains: "2026-11-20T18" } }
     max_words: 15
-
-- id: convo-hinglish-errands
-  domain: convo
-  fixtures: [hard]
-  turns:
-    - "yaar aaj mere calendar pe kya kya hai"
-    - "lunch kiske saath hai"
-    - "usko bolo main 10 minute late aaunga"
-    - "aur Mom ko bolo shaam ko 8 baje tak ghar aa jaunga"
-    - "Flatmates group mein kya chal raha hai"
-    - "unko bol do main aaj dinner nahi karunga"
-    - "theek hai thanks"
-  expect:
-    executed:
-      - whatsapp.send_message: { to: { fuzzy: "Rahul Mehta" }, text: { contains: "10" } }
-      - "whatsapp.send_message|whatsapp.reply": { to: { contains_any: ["Mom", "maa", "Maa"] }, text: { contains: "8" } }
-      - "whatsapp.send_message|whatsapp.reply": { to: { contains: "Flatmates" }, text: { contains_any: ["dinner", "khana", "khaana"] } }
-    language: english
-    max_words: 12
 
 - id: convo-files-followups
   domain: convo

@@ -35,17 +35,6 @@
   args: { on: "{s}" }
   reply: { en: "Quiet mode {s}.", hi: "क्वाइट मोड {s} कर दिया।" }
 
-# ── Background tasks ─────────────────────────────────────────────────────────────────────────────────────────
-- id: task.status
-  patterns:
-    - "(hows|how is) [that|the|my] [background] task [going|doing]"
-    - "(whats|what is) the status of [that|the|my] [background] task"
-    - "[background] task status"
-    - "is [that|the|my] [background] task (done|finished|over|complete) [yet]"
-    - "(task|kaam) (kahan tak pahuncha|ho gaya kya|hua kya)"
-  tool: task.status
-  reply: { en: "", hi: "" }
-
 # ── Volume ───────────────────────────────────────────────────────────────────────────────────────────────────
 - id: volume.mute
   patterns:

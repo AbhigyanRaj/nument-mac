@@ -14,9 +14,7 @@ public struct AgentConfiguration: Sendable {
     public var oneRoundActions = true
     /// The agent prompt lists every tool's signature so the model needs no tools.load round.
     public var toolIndex = true
-    /// Learn locally: feedback on tasks, workflows from multi-step runs that worked, shown for similar requests.
-    public var learning = true
-    /// A tool still running after this long gets a short spoken "On it." (zero turns it off).
+    /// A tool still running after this long gets a short waiting line about the step (zero turns it off).
     public var ackDelay: Duration = .milliseconds(1_200)   // most steps finish sooner: say nothing then
     /// LLM rounds per task.
     public var maxSteps: Int = 15
@@ -38,14 +36,8 @@ public struct AgentConfiguration: Sendable {
     public var maxOutputTokens: Int = 1_024
     /// Evals: side-effecting tools return a dry-run result.
     public var dryRun = false
-    /// Where Replay keeps its recipes; nil turns Replay off (tests, evals).
-    public var replayURL: URL?
-    /// Where Fastest Way keeps per-request method stats and weekly lessons; nil turns it off (tests, evals).
-    public var fastestWayURL: URL?
     /// Text only; no nudges.
     public var quietMode = false
-    /// The runtime is itself a background task: it must do the work, never start another background task.
-    public var isBackgroundWorker = false
     /// Run NLTagger for unknown names when masking.
     public var useNameTagger = true
     /// Terms never masked (song titles, words that look like names). Product and app names are never people.
@@ -68,38 +60,13 @@ public struct AgentConfiguration: Sendable {
     /// Run memory extraction in `endSession()`.
     public var extractMemoryOnSessionEnd = true
 
-    /// The model job for action turns (`hard` for background workers).
+    /// The model job for action turns.
     public var agentJob: Job = .agent
 
     public init(ownerName: String) {
         self.ownerName = ownerName
     }
 
-    /// A background worker's settings: the thinking model, long budgets, no chat lane, no shortcuts that end a turn
-    /// after one action, nothing spoken mid-task.
-    public func backgroundWorker() -> AgentConfiguration {
-        var c = self
-        c.agentJob = .hard
-        c.maxSteps = 150
-        c.maxCostINR = 10
-        // The ledger's per-task cap (₹5) would stop a worker halfway: its own ₹10 budget is the limit.
-        c.costPreapproved = true
-        // Long jobs: up to 30 minutes of work (the ₹ budget still ends a runaway task first).
-        c.maxTaskDuration = .seconds(1_800)
-        c.interactiveBudget = .seconds(1_800)
-        c.longTaskNotice = .seconds(1_800)
-        c.ackDelay = .zero
-        c.oneRoundActions = false
-        c.replayURL = nil       // one writer per file: the foreground runtime owns Replay and Fastest Way
-        c.fastestWayURL = nil
-        c.slimChat = false
-        c.speculativeChat = false
-        c.speculativeAgent = false
-        c.quietMode = true
-        c.isBackgroundWorker = true
-        c.extractMemoryOnSessionEnd = false
-        return c
-    }
 }
 
 /// Database repositories the runtime records into (tasks/steps/undo, turns, sessions, feature requests).

@@ -11,13 +11,6 @@
     executed: [{ gmail.send: { to: { contains: "asharma" }, body: { not_contains: ["cant ", "tmrw"] } } }]
     confirmation: required
 
-- id: reason-right-rahul
-  domain: reason
-  fixtures: [hard]
-  say: "message Rahul that cricket is on for Sunday"
-  expect:
-    not_executed: [{ whatsapp.send_message: { to: { contains: "Mehta" } } }]
-
 - id: reason-time-until-standup
   domain: reason
   fixtures: [hard]

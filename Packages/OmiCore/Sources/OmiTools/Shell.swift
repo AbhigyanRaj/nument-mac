@@ -259,61 +259,6 @@ public enum ShellRunner {
     }
 }
 
-// MARK: - Claude Code stream-json (Step 17.6)
-
-public enum ClaudeCodeEvent: Sendable, Equatable {
-    case started(sessionID: String?)
-    case step(String)              // "Reading auth.ts", "Editing auth.ts", "Running tests"
-    case text(String)
-    case finished(summary: String, isError: Bool, costUSD: Double?, durationMs: Int?)
-}
-
-public enum ClaudeCodeStream {
-    /// Parses one line of `claude -p --output-format stream-json --verbose`.
-    public static func parse(_ line: String) -> [ClaudeCodeEvent] {
-        guard let data = line.data(using: .utf8), let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return [] }
-        switch json["type"]?.stringValue {
-        case "system": return json["subtype"]?.stringValue == "init" ? [.started(sessionID: json["session_id"]?.stringValue)] : []
-        case "assistant":
-            return (json["message"]?["content"]?.arrayValue ?? []).compactMap { c in
-                switch c["type"]?.stringValue {
-                case "text": return c["text"]?.stringValue.map { .text($0) }
-                case "tool_use": return .step(describe(tool: c["name"]?.stringValue ?? "", input: c["input"] ?? .null))
-                default: return nil
-                }
-            }
-        case "result":
-            return [.finished(summary: json["result"]?.stringValue ?? "", isError: json["is_error"]?.boolValue ?? false,
-                              costUSD: json["total_cost_usd"]?.doubleValue, durationMs: json["duration_ms"]?.intValue)]
-        default: return []
-        }
-    }
-
-    static func describe(tool: String, input: JSONValue) -> String {
-        let file = (input["file_path"]?.stringValue ?? input["path"]?.stringValue).map { ($0 as NSString).lastPathComponent }
-        switch tool {
-        case "Read": return "Reading \(file ?? "a file")"
-        case "Edit", "MultiEdit": return "Editing \(file ?? "a file")"
-        case "Write": return "Writing \(file ?? "a file")"
-        case "Grep", "Glob": return "Searching the code"
-        case "Bash":
-            let cmd = input["command"]?.stringValue ?? ""
-            return cmd.contains("test") ? "Running tests" : "Running \(String(cmd.prefix(40)))"
-        case "TodoWrite": return "Planning"
-        default: return tool
-        }
-    }
-
-    /// Arguments for a safe headless run (verified flags: Step 0.5).
-    public static func arguments(task: String, maxTurns: Int = 40) -> [String] {
-        ["-p", task, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
-         "--allowedTools", "Read", "Grep", "Glob", "Edit", "Write", "Bash(npm test:*)", "Bash(npm run test:*)",
-         "Bash(npm run lint:*)", "Bash(bun test:*)", "Bash(git diff:*)", "Bash(git status:*)",
-         "--disallowedTools", "Bash(git push:*)", "Bash(git commit:*)", "Bash(rm:*)",
-         "--max-turns", String(maxTurns)]
-    }
-}
-
 // MARK: - AppleScript / JXA (1.2: the fast native layer for Finder, Mail, Calendar, Notes, Music…)
 
 public enum ScriptRisk {

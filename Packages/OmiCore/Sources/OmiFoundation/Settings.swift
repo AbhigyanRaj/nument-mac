@@ -60,27 +60,13 @@ public enum SettingsKeys {
     public static let clipboardEnabled = "clipboard.enabled"
     public static let clipboardRetentionDays = "clipboard.retentionDays"
     public static let meetingsMode = "meetings.mode"
-    public static let whatsappOpenChatsForSummary = "whatsapp.openChatsForSummary"
     public static let devBranchSafety = "dev.branchSafety"
-    public static let devCodingEngine = "dev.codingEngine"
     public static let remindersBackend = "reminders.backend"
     public static let backupEnabled = "backup.enabled"
     public static let backupFolder = "backup.folder"
-    public static let proactiveBriefEnabled = "proactive.brief.enabled"
-    public static let proactiveBriefMinutes = "proactive.brief.minutes"
-    public static let proactiveSpeak = "proactive.speak"
-    public static let proactiveNudges = "proactive.nudges.enabled"
-    public static let proactiveMaxNudgesPerHour = "proactive.nudges.maxPerHour"
-    public static let proactiveQuietStart = "proactive.quiet.start"
-    public static let proactiveQuietEnd = "proactive.quiet.end"
-    public static let proactiveMemoryReview = "proactive.memoryReview"
     /// Labs (Settings → Labs): unfinished features, off by default.
-    public static let labsComputerControl = "labs.computerControl"
-    public static let labsShellAndCode = "labs.shellAndCode"
-    public static let labsWhatsAppSend = "labs.whatsappSend"
     public static let labsGmail = "labs.gmail"
     public static let labsFileDelete = "labs.fileDelete"
-    public static let labsProactive = "labs.proactive"
     public static let labsSpeakerBargeIn = "labs.speakerBargeIn"
     public static let featureFlagPrefix = "ff."
 
@@ -109,22 +95,6 @@ public enum DictationTone: String, CaseIterable, Sendable, Codable { case auto, 
 /// When the mic stays open for the wake word. Smart: only while the owner is at the Mac (not locked, idle or in a call).
 public enum ListeningMode: String, CaseIterable, Sendable, Codable { case always, smart, keyOnly }
 public enum RemindersBackend: String, CaseIterable, Sendable, Codable { case googleCalendar, appleReminders }
-
-/// The coding agent `dev.code` hands work to (Settings → Terminal & coding; a name in the request wins).
-public enum CodingEngine: String, CaseIterable, Sendable, Codable {
-    case claude, codex, opencode
-    public var displayName: String {
-        switch self {
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .opencode: "OpenCode"
-        }
-    }
-    /// The engine stored in Settings (the default when unset or unknown). Safe off the main actor.
-    public static var current: CodingEngine {
-        OmiIdentifiers.defaults.string(forKey: SettingsKeys.devCodingEngine).flatMap(CodingEngine.init(rawValue:)) ?? .claude
-    }
-}
 
 // MARK: - Setting values
 
@@ -252,7 +222,6 @@ extension DictationLevel: SettingValueConvertible {}
 extension DictationTone: SettingValueConvertible {}
 extension ListeningMode: SettingValueConvertible {}
 extension RemindersBackend: SettingValueConvertible {}
-extension CodingEngine: SettingValueConvertible {}
 
 // MARK: - Snapshot
 
@@ -322,28 +291,13 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var clipboardEnabled = true
     public var clipboardRetentionDays = 7
     public var meetingsMode = MeetingsMode.ask
-    public var whatsappOpenChatsForSummary = false
     public var devBranchSafety = true
-    public var devCodingEngine = CodingEngine.claude
     public var remindersBackend = RemindersBackend.googleCalendar
     public var backupEnabled = true
     public var backupFolder = SettingsSnapshot.defaultBackupFolder
-    /// Proactive (Settings → Proactive): morning brief, nudges, quiet hours. Times are minutes after midnight.
-    public var proactiveBriefEnabled = true
-    public var proactiveBriefMinutes = 8 * 60
-    public var proactiveSpeak = false
-    public var proactiveNudges = true
-    public var proactiveMaxNudgesPerHour = 3
-    public var proactiveQuietStart = 22 * 60
-    public var proactiveQuietEnd = 7 * 60
-    public var proactiveMemoryReview = true
     /// Labs: still in development, off until the owner turns them on.
-    public var labsComputerControl = false
-    public var labsShellAndCode = false
-    public var labsWhatsAppSend = false
     public var labsGmail = false
     public var labsFileDelete = false
-    public var labsProactive = false
     /// Talking over Omi while it plays through the laptop speakers (needs echo cancellation). Headphones always work.
     public var labsSpeakerBargeIn = false
     public var featureFlags = FeatureFlags()
@@ -353,12 +307,11 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public static let defaults = SettingsSnapshot()
 
     /// The assistant's name, trimmed; "Omi" when empty.
-    /// Premium-only settings off for a plan without them (wake word, morning brief and nudges, chosen voices, talking
+    /// Premium-only settings off for a plan without them (wake word, chosen voices, talking
     /// over Omi on speakers, Polished dictation).
     public func gated(allowing features: Set<String>) -> SettingsSnapshot {
         var s = self
         if !features.contains("wake_word") { s.wakeHeyEnabled = false; s.wakePlainEnabled = false }
-        if !features.contains("proactive") { s.proactiveBriefEnabled = false; s.proactiveNudges = false; s.labsProactive = false }
         if !features.contains("extra_voices") { s.ttsVoiceEnglish = ""; s.ttsVoiceHinglish = "" }
         if !features.contains("speaker_bargein") { s.labsSpeakerBargeIn = false }
         if !features.contains("polished_dictation"), s.dictationLevel == .polished { s.dictationLevel = .balanced }
@@ -476,26 +429,12 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.clipboardEnabled, \.clipboardEnabled),
             field(K.clipboardRetentionDays, \.clipboardRetentionDays),
             field(K.meetingsMode, \.meetingsMode),
-            field(K.whatsappOpenChatsForSummary, \.whatsappOpenChatsForSummary),
             field(K.devBranchSafety, \.devBranchSafety),
-            field(K.devCodingEngine, \.devCodingEngine),
             field(K.remindersBackend, \.remindersBackend),
             field(K.backupEnabled, \.backupEnabled),
             field(K.backupFolder, \.backupFolder),
-            field(K.proactiveBriefEnabled, \.proactiveBriefEnabled),
-            field(K.proactiveBriefMinutes, \.proactiveBriefMinutes),
-            field(K.proactiveSpeak, \.proactiveSpeak),
-            field(K.proactiveNudges, \.proactiveNudges),
-            field(K.proactiveMaxNudgesPerHour, \.proactiveMaxNudgesPerHour),
-            field(K.proactiveQuietStart, \.proactiveQuietStart),
-            field(K.proactiveQuietEnd, \.proactiveQuietEnd),
-            field(K.proactiveMemoryReview, \.proactiveMemoryReview),
-            field(K.labsComputerControl, \.labsComputerControl),
-            field(K.labsShellAndCode, \.labsShellAndCode),
-            field(K.labsWhatsAppSend, \.labsWhatsAppSend),
             field(K.labsGmail, \.labsGmail),
             field(K.labsFileDelete, \.labsFileDelete),
-            field(K.labsProactive, \.labsProactive),
             field(K.labsSpeakerBargeIn, \.labsSpeakerBargeIn),
         ]
         return base + FeatureFlag.allCases.map(flagField)

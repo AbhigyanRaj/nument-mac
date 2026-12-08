@@ -39,10 +39,10 @@ final class TestDefaults {
         #expect(Set(keys).count == keys.count)
         #expect(keys.contains("ff.speculativeLLM"))
         #expect(keys.contains("wake.plain.sensitivity"))
-        #expect(keys.count == 73 + FeatureFlag.allCases.count)   // +assistantName, +analyticsConsent, +omiKey, +3 per-voice options, +8 proactive, +listening mode, +voice lab, +codingEngine, +2 error reports
+        #expect(keys.count == 59 + FeatureFlag.allCases.count)   // 1.4 dropped WhatsApp, proactive, coding and 4 Labs keys (-14)
         #expect(keys.contains("privacy.errorReports") && SettingsSnapshot().privacyErrorReports == false)
         #expect(SettingsSnapshot().privacyErrorReportsEndpoint.isEmpty)
-        #expect(keys.contains("proactive.brief.minutes"))
+        #expect(!keys.contains("proactive.brief.minutes"))
     }
 
     @Test func roundTripThroughDefaults() throws {
@@ -144,7 +144,7 @@ final class TestDefaults {
         #expect(!store.snapshot.echoCancellation)
         #expect(store.snapshot.quietMode)          // untouched keys keep the owner's choice
         #expect(store.snapshot.dictationLearnFromDictation)
-        #expect(!store.snapshot.labsComputerControl)
+        #expect(!store.snapshot.labsFileDelete)
         // Choices made after the upgrade stick.
         store.update { $0.wakeHeyEnabled = true }
         #expect(SettingsStore(defaults: td.defaults).snapshot.wakeHeyEnabled)

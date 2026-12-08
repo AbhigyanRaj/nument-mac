@@ -10,13 +10,9 @@ public struct PromptLibrary: Sendable {
         case memoryExtract = "memory-extract"
         case polish
         case summarizeInbox = "summarize-inbox"
-        case summarizeWhatsApp = "summarize-whatsapp"
         case summarizeMeetingMap = "summarize-meeting-map"
         case summarizeMeetingReduce = "summarize-meeting-reduce"
         case digest
-        case claudeTask = "claude-task"
-        /// Morning brief (ProactiveEngine): one short, masked summary of the day.
-        case brief
     }
 
     public enum PromptError: Error, Equatable {

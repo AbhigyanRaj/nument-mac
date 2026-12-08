@@ -63,9 +63,6 @@ final class OnboardingWindowController {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             Self.openPane("Privacy_Accessibility")
         }
-        model.requestScreen = {
-            if !ComputerSetup.requestScreenRecording() { Self.openPane("Privacy_ScreenCapture") }
-        }
         model.quit = { NSApp.terminate(nil) }
         model.finish = { [weak self] name in
             OmiIdentifiers.defaults.set(true, forKey: "onboarding.completed")
@@ -188,7 +185,6 @@ final class OnboardingWindowController {
         m.requestMic = { later(0.8) { m.micAllowed = true } }
         m.requestInputMonitoring = { later(1.0) { m.inputMonitoringAllowed = true } }
         m.openAccessibility = { later(1.0) { m.accessibilityAllowed = true } }
-        m.requestScreen = { later(1.0) { m.screenAllowed = true } }
         m.voices = [
             .init(id: "phonon:Juniper", name: "Juniper", detail: "Warm, natural"),
             .init(id: "phonon:Harper", name: "Harper", detail: "Bright, friendly"),
@@ -231,7 +227,7 @@ final class OnboardingWindowController {
         }
         m.finish = { _ in
             // Loop back to the start with everything un-granted.
-            m.micAllowed = false; m.inputMonitoringAllowed = false; m.accessibilityAllowed = false; m.screenAllowed = false
+            m.micAllowed = false; m.inputMonitoringAllowed = false; m.accessibilityAllowed = false
             m.enrolled = [false, false, false]; m.name = ""; m.triedIt = false
             m.optionFelt = false; m.controlFelt = false
             m.sendErrorReports = false; m.speaksHindi = false; m.chosenVoice = "phonon:Juniper"
@@ -411,13 +407,12 @@ final class OnboardingWindowController {
 
     private func refresh() {
         guard !demo else { return }
-        let before = [model.micAllowed, model.inputMonitoringAllowed, model.accessibilityAllowed, model.screenAllowed]
+        let before = [model.micAllowed, model.inputMonitoringAllowed, model.accessibilityAllowed]
         model.micAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         model.inputMonitoringAllowed = GestureTap.hasPermission
         model.accessibilityAllowed = AXIsProcessTrusted()
-        model.screenAllowed = ComputerSetup.screenRecordingGranted
-        let after = [model.micAllowed, model.inputMonitoringAllowed, model.accessibilityAllowed, model.screenAllowed]
-        for (i, name) in ["microphone", "input_monitoring", "accessibility", "screen_recording"].enumerated() where after[i] && !before[i] {
+        let after = [model.micAllowed, model.inputMonitoringAllowed, model.accessibilityAllowed]
+        for (i, name) in ["microphone", "input_monitoring", "accessibility"].enumerated() where after[i] && !before[i] {
             if permissionsSeen.insert(name).inserted { Telemetry.record("permission_granted", ["permission": .string(name)]) }
         }
         updateMeter()

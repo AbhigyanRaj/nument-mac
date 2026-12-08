@@ -153,40 +153,10 @@ final class SettingsWindowController {
         model.echoCancellation = s.echoCancellation
         model.dictationLevel = s.effectiveDictationLevel.rawValue.capitalized
         model.dictationTone = s.dictationTone.rawValue.capitalized
-        model.labsComputerControl = s.labsComputerControl
-        model.labsShellAndCode = s.labsShellAndCode
-        model.labsWhatsAppSend = s.labsWhatsAppSend
         model.labsGmail = s.labsGmail
         model.labsFileDelete = s.labsFileDelete
-        model.labsProactive = s.labsProactive
         model.labsSpeakerBargeIn = s.labsSpeakerBargeIn
-        model.codingEngine = s.devCodingEngine.displayName
         model.errorReports = s.privacyErrorReports
-        loadProactive(s)
-    }
-
-    /// Settings → Proactive. Quiet hours "off" is stored as start == end.
-    private func loadProactive(_ s: SettingsSnapshot) {
-        model.briefEnabled = s.proactiveBriefEnabled
-        model.briefMinutes = s.proactiveBriefMinutes
-        model.proactiveSpeak = s.proactiveSpeak
-        model.nudgesEnabled = s.proactiveNudges
-        model.maxNudgesPerHour = s.proactiveMaxNudgesPerHour
-        model.memoryReview = s.proactiveMemoryReview
-        model.quietHours = s.proactiveQuietStart != s.proactiveQuietEnd
-        model.quietStart = s.proactiveQuietStart
-        model.quietEnd = model.quietHours ? s.proactiveQuietEnd : SettingsSnapshot.defaults.proactiveQuietEnd
-    }
-
-    private static func saveProactive(_ m: SettingsModel, into s: inout SettingsSnapshot) {
-        s.proactiveBriefEnabled = m.briefEnabled
-        s.proactiveBriefMinutes = m.briefMinutes
-        s.proactiveSpeak = m.proactiveSpeak
-        s.proactiveNudges = m.nudgesEnabled
-        s.proactiveMaxNudgesPerHour = m.maxNudgesPerHour
-        s.proactiveMemoryReview = m.memoryReview
-        s.proactiveQuietStart = m.quietStart
-        s.proactiveQuietEnd = m.quietHours && m.quietEnd != m.quietStart ? m.quietEnd : (m.quietHours ? (m.quietStart + 9 * 60) % 1_440 : m.quietStart)
     }
 
     /// Installed voices, best first (re-read on every open and after each voice-library change).
@@ -332,16 +302,10 @@ final class SettingsWindowController {
             s.dictationLevel = level
             s.dictationPolish = level != .fast
             s.dictationTone = DictationTone(rawValue: m.dictationTone.lowercased()) ?? .auto
-            s.labsComputerControl = m.labsComputerControl
-            s.labsShellAndCode = m.labsShellAndCode
-            s.labsWhatsAppSend = m.labsWhatsAppSend
             s.labsGmail = m.labsGmail
             s.labsFileDelete = m.labsFileDelete
-            s.labsProactive = m.labsProactive
             s.labsSpeakerBargeIn = m.labsSpeakerBargeIn
-            s.devCodingEngine = CodingEngine.allCases.first { $0.displayName == m.codingEngine } ?? .claude
             s.privacyErrorReports = m.errorReports
-            Self.saveProactive(m, into: &s)
         }
         let snap = store.snapshot
         let dictName = Self.keyNames.first { $0.0 == snap.gestureKey }?.1 ?? "Control"
@@ -358,18 +322,10 @@ final class SettingsWindowController {
         func row(_ id: String, _ title: String, _ detail: String, _ ok: Bool, _ good: String, _ bad: String) -> ConnectionRow {
             ConnectionRow(id: id, title: title, detail: detail, status: ok ? good : bad, ok: ok)
         }
-        let wa = app("net.whatsapp.WhatsApp"), sp = app("com.spotify.client")
-        let ax = AXIsProcessTrusted()
-        let claude = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", NSHomeDirectory() + "/.local/bin/claude", NSHomeDirectory() + "/.claude/local/claude"]
-            .contains { FileManager.default.isExecutableFile(atPath: $0) }
-        model.pageStatus["whatsapp"] = [
-            row("wa.app", "WhatsApp for Mac", "Needed to read and send messages", wa.installed, wa.running ? "Open" : "Installed", "Not installed"),
-            row("wa.ax", "Accessibility", "Lets Nument read and press things in WhatsApp", ax, "Allowed", "Off"),
-        ]
+        let sp = app("com.spotify.client")
         model.pageStatus["spotify"] = [row("sp.app", "Spotify", "Play, pause, skip, search", sp.installed, sp.running ? "Open" : "Installed", "Not installed")]
         model.pageStatus["terminal"] = [
-            row("t.app", "Terminal", "Runs commands and dev servers in tabs", true, "Ready", ""),
-            row("t.claude", "Claude Code", "Coding tasks are handed to it", claude, "Found", "Not found (install Claude Code CLI)"),
+            row("t.app", "Terminal", "Looks things up: git, ports, disk space", true, "Ready", ""),
         ]
         let info = Bundle.main.infoDictionary
         model.pageStatus["about"] = [
@@ -385,9 +341,6 @@ final class SettingsWindowController {
                           status: AXIsProcessTrusted() ? "Allowed" : "Off", ok: AXIsProcessTrusted()),
             ConnectionRow(id: "listen", title: "Input Monitoring", detail: "Option and Control taps",
                           status: GestureTap.hasPermission ? "Allowed" : "Off", ok: GestureTap.hasPermission),
-            ConnectionRow(id: "screen", title: "Screen Recording", detail: "Seeing and working in any app (computer use)",
-                          status: ComputerSetup.screenRecordingGranted ? "Allowed" : "Off (System Settings → Privacy → Screen Recording)",
-                          ok: ComputerSetup.screenRecordingGranted),
         ]
     }
 }

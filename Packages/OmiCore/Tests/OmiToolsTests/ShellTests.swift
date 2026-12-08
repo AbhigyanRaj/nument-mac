@@ -56,20 +56,6 @@ import Testing
     }
 }
 
-@Suite struct ClaudeCodeStreamTests {
-    @Test func parsesTypicalStream() {
-        let lines = [
-            #"{"type":"system","subtype":"init","session_id":"s1"}"#,
-            #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/r/src/auth.ts"}}]}}"#,
-            #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm test"}}]}}"#,
-            #"{"type":"result","subtype":"success","is_error":false,"result":"Fixed 401 status.\nTests pass.\nCheck login.","total_cost_usd":0.12,"duration_ms":41000}"#,
-        ]
-        let events = lines.flatMap(ClaudeCodeStream.parse)
-        #expect(events == [.started(sessionID: "s1"), .step("Reading auth.ts"), .step("Running tests"),
-                           .finished(summary: "Fixed 401 status.\nTests pass.\nCheck login.", isError: false, costUSD: 0.12, durationMs: 41000)])
-    }
-}
-
 @Suite struct ScriptRiskTests {
     @Test(arguments: [
         "tell application \"Finder\" to get name of every item of (selection as list)",

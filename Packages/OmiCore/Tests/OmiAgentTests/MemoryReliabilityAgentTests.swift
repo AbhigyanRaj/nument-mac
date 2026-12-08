@@ -33,7 +33,7 @@ import Testing
         let store = MemoryStore(db)
         let stores = AgentStores(database: db)
         let pastID = try await seedPastSession(stores)
-        let h = try Harness.make([.events(text(Self.extraction))], services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+        let h = try Harness.make([.events(text(Self.extraction))], services: ToolServices(memory: store), stores: stores)
 
         #expect(try await stores.sessions.extractionBacklog() == 1)
         let done = await h.runtime.extractPendingSessions(spacing: .zero)
@@ -58,7 +58,7 @@ import Testing
         _ = try await seedPastSession(stores)
         let h = try Harness.make(
             [.events(text("this is not JSON")), .events(text(Self.extraction))],
-            services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+            services: ToolServices(memory: store), stores: stores)
         #expect(await h.runtime.extractPendingSessions(spacing: .zero) == 0)
         #expect(try await stores.sessions.extractionBacklog() == 1)
         #expect(await h.runtime.extractPendingSessions(spacing: .zero) == 1)
@@ -75,7 +75,7 @@ import Testing
             try db.execute(sql: "INSERT INTO episode (id, session_id, started_at, ended_at, summary) VALUES ('e1', ?, 0, 0, 'done before')",
                            arguments: [id])
         }
-        let h = try Harness.make([], services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+        let h = try Harness.make([], services: ToolServices(memory: store), stores: stores)
         _ = await h.runtime.extractPendingSessions(spacing: .zero)
         #expect(h.provider.callCount == 0)
         #expect(try await stores.sessions.extractionBacklog() == 0)
@@ -86,7 +86,7 @@ import Testing
         let store = MemoryStore(db)
         let stores = AgentStores(database: db)
         let h = try Harness.make([.events(text("Nice.")), .events(text(Self.extraction))],
-                                 services: ToolServices(claudeCode: nil, memory: store), stores: stores)
+                                 services: ToolServices(memory: store), stores: stores)
         _ = await h.run("I work on the nument repo")
         let id = try #require(await h.runtime.currentSessionID)
         #expect(await h.runtime.extractNow() == 1)
@@ -154,7 +154,7 @@ import Testing
                 .events(text("Got it.")),
                 .events(text("Filter coffee.")),
             ],
-            services: ToolServices(claudeCode: nil, memory: store), stores: AgentStores(database: db))
+            services: ToolServices(memory: store), stores: AgentStores(database: db))
         _ = await h.run("hi")   // fills the notebook cache before the save
         _ = await h.run("remember that I like filter coffee in the morning")
         let saved = try #require(try await store.allActiveFacts().first)

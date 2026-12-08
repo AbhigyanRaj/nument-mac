@@ -23,12 +23,6 @@ final class TurnRun: @unchecked Sendable {
     var spoken = ""
     var display = ""
     var steps: [AgentStep] = []
-    /// Argument names of each step (by step id), for workflow memory.
-    var argNames: [String: [String]] = [:]
-    /// Every executed call, for Replay; `replayable` turns false once a step needed a card, sent content or wasn't verified.
-    var replayLog: [ReplayStep] = []
-    var replayable = true
-    var replayed = false
     /// The owner turned down a confirmation this turn.
     var declined = false
     /// A real tool ran this turn (so a question now is informed, not a guess).
@@ -105,14 +99,6 @@ public actor AgentRuntime {
     private var currentUtterance = ""
     /// Actions the owner cancelled (or let time out) recently: tool + exact arguments → when.
     private var droppedActions: [String: Date] = [:]
-    /// This turn is a short question (no background task for it).
-    private var quickQuestion = false
-    /// Omi learns (workflow memory, feedback) is part of Premium.
-    private var learningOn: Bool { config.learning && LabsTools.lockedFeature("learning") == nil }
-    private var longJob = false
-    private var nudged = false
-    /// The last finished task, for feedback from the next turn.
-    private var lastTask: (id: String, workflowID: String?, at: Date)?
     private var explicitRemember = false
     private var doNotRemember = false
     private var loadedPacks: Set<ToolPack> = []
@@ -147,14 +133,9 @@ public actor AgentRuntime {
     /// Sessions whose memory extraction is running (end of session, backfill), so none is extracted twice.
     private var extracting: Set<String> = []
     private var backfillRunning = false
-    /// Replay recipes (nil in tests and evals: the app sets `config.replayURL`).
-    private let replay: ReplayBook?
-    private let fastestWay: FastestWay?
 
     public init(configuration: AgentConfiguration, dependencies: AgentDependencies) {
         self.config = configuration
-        self.replay = configuration.replayURL.map { ReplayBook(url: $0) }
-        self.fastestWay = configuration.fastestWayURL.map { FastestWay(url: $0) }
         self.deps = dependencies
         self.builder = ContextBuilder(budgets: configuration.budgets)
         self.chatBuilder = ContextBuilder(budgets: configuration.chatBudgets)
@@ -167,8 +148,6 @@ public actor AgentRuntime {
     public var currentSessionID: String? { sessionID }
     public var quietMode: Bool { config.quietMode }
     public func setQuietMode(_ on: Bool) { config.quietMode = on }
-    /// Long tasks running in the background for this runtime (the app speaks their results).
-    public nonisolated var backgroundTasks: BackgroundTasks? { deps.services.backgroundTasks }
     /// The owner changed their name (setup finished, Settings → General): prompts and greetings use it from the next turn.
     public func setOwnerName(_ name: String) { config.ownerName = name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -343,7 +322,6 @@ public actor AgentRuntime {
         await working.reset()
         log = []
         taint = TaintTracker()
-        nudged = false
         explicitRemember = false
         doNotRemember = false
         loadedPacks = []
@@ -522,8 +500,6 @@ public actor AgentRuntime {
         let omiAsked = await working.turns.last { $0.role == .assistant }?.text.contains("?") ?? false
         bareAcknowledgement = Self.isAcknowledgement(text) && !omiAsked
         currentUtterance = text
-        quickQuestion = Self.isQuickQuestion(text)
-        longJob = Self.isLongJob(text)
         if Self.saysRemember(text) { explicitRemember = true }
         if let id = sessionID, let turns = deps.stores?.turns {
             await persist("turn_append_failed") {
@@ -533,25 +509,14 @@ public actor AgentRuntime {
 
         let masker = await makeMasker()
         let mentioned = mentionedEntities(text, masker: masker)
-        let nudge = await nudgeCandidate(mentioned: mentioned)
 
         var outcome: TurnOutcome
         var usedLLM = false
-        var ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil) ?? (deps.rules != nil ? FastPath.match(text) : nil)
-        // Saying a taught skill's exact name runs it at once, no model call ("four times six", "morning routine").
-        if ruleMatch == nil, deps.rules != nil, !config.isBackgroundWorker,
-           let skill = await TeachSetup.book?.skill(named: text.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))),
-           skill.parameters.allSatisfy({ !$0.required }) {
-            ruleMatch = RuleMatch(ruleID: "skill.exact", tool: "skill.run", args: ["name": skill.name], reply: "", language: .en, slots: [:])
-        }
-        await noteFeedback(text, rule: ruleMatch?.tool)
+        let ruleMatch = deps.rules?.match(text, language: config.replyInEnglish ? .en : nil) ?? (deps.rules != nil ? FastPath.match(text) : nil)
         do {
             if let match = ruleMatch, let ruled = try await runRule(match, run) {
                 prefetched?.cancel()
                 outcome = ruled
-            } else if let recipe = await replay?.lookup(text), let replayed = try await runReplay(recipe, text, run) {
-                prefetched?.cancel()
-                outcome = replayed
             } else {
                 usedLLM = true
                 outcome = try await runLLM(text, run, masker: masker, mentioned: mentioned, prefetched: prefetched)
@@ -568,25 +533,12 @@ public actor AgentRuntime {
         }
         if Task.isCancelled, outcome.status != .cancelled { outcome = run.outcome(.cancelled, usedLLM: usedLLM) }
 
-        if let loop = nudge, outcome.status == .answered || outcome.status == .ruleExecuted, !nudged, !config.quietMode {
-            let line = AgentCopy.nudge(loop.text, language)
-            nudged = true
-            run.say(line)
-            run.emit(.nudge(line))
-            try? await deps.services.memory?.markNudged(loop.id)
-            outcome.spoken = run.spoken
-        }
-
         await finishTurn(text, run, outcome)
         run.emit(.done(outcome))
     }
 
     private func finishTurn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome) async {
         let now = clock.now
-        if let replay, !run.replayed, outcome.status == .answered, outcome.usedLLM, run.replayable, !run.replayLog.isEmpty,
-           run.steps.allSatisfy({ $0.status == .done }), !config.dryRun {
-            await replay.record(text, steps: run.replayLog, reply: run.spoken, now: now)
-        }
         let cutoff = now.addingTimeInterval(-Self.stickyWindow)
         stickyPacks = stickyPacks.filter { $0.value > cutoff }
         for pack in run.offeredPacks.union(run.usedPacks).subtracting([.core]) { stickyPacks[pack] = now }
@@ -621,16 +573,9 @@ public actor AgentRuntime {
                 if spent > 0 { try await tasks.addCost(taskID, inr: spent) }
                 try await tasks.finish(taskID, status: status, models: models)
             }
-            await learn(text, run, outcome, taskID: taskID)
         }
         // One structured line per turn for the local log: ids, route, models and tool names only (no content).
         let ms = Int(clock.now.timeIntervalSince(run.started) * 1000)
-        if let fastestWay, learningOn, !config.dryRun, outcome.status != .cancelled, outcome.status != .needsInput,
-           run.replayed || !run.steps.isEmpty {
-            let method = FastestWay.method(route: run.route, tools: run.steps.map(\.tool))
-            let ok = (outcome.status == .answered || outcome.status == .ruleExecuted) && run.steps.allSatisfy { $0.status == .done }
-            await fastestWay.record(text: Self.learningIntent(text), method: method, ok: ok, ms: ms, now: clock.now)
-        }
         Log.event(
             .agent, "turn_done",
             [
@@ -646,46 +591,6 @@ public actor AgentRuntime {
     /// Tester analytics for one turn (only when the app installed a sink: signed in and agreed in setup). The
     /// request and reply are masked like personal data (names, phones, emails, links, amounts, OTPs, passwords,
     /// card numbers) before they leave this actor.
-    // MARK: - Learning (I2, I4)
-
-    /// The owner's words right after a task, read as feedback on it ("no, the other one", "thanks", undo).
-    private func noteFeedback(_ text: String, rule: String?) async {
-        if let fastestWay, learningOn,
-           let s: FeedbackSignal = rule == "agent.undo" ? .undo : FeedbackClassifier.classify(text), s.reward < 0 {
-            await fastestWay.penalizeLast(now: clock.now)
-        }
-        guard learningOn, let last = lastTask, clock.now.timeIntervalSince(last.at) < 180,
-              let repo = deps.stores?.learning else { return }
-        guard let signal: FeedbackSignal = rule == "agent.undo" ? .undo : FeedbackClassifier.classify(text) else { return }
-        lastTask = nil   // one signal per task
-        await persist("feedback_failed") {
-            try await repo.addFeedback(taskID: last.id, signal: signal)
-            if signal.reward < 0, let w = last.workflowID { try await repo.markFailure(workflowID: w) }
-        }
-        Log.event(.agent, "feedback", ["signal": .identifier(signal.rawValue)])
-    }
-
-    /// After a turn: a multi-step run that worked becomes (or reinforces) a workflow; a declined confirmation is
-    /// recorded as feedback. The task is kept as `lastTask` for the next turn's feedback.
-    private func learn(_ text: String, _ run: TurnRun, _ outcome: TurnOutcome, taskID: String) async {
-        guard learningOn, let repo = deps.stores?.learning else { return }
-        if run.declined { await persist("feedback_failed") { try await repo.addFeedback(taskID: taskID, signal: .declined) } }
-        var workflowID: String?
-        if outcome.status == .answered, outcome.usedLLM, !run.declined,
-           let steps = WorkflowMemory.template(run.steps.map { ($0.tool, run.argNames[$0.id] ?? [], $0.status == .done) }) {
-            let intent = Self.learningIntent(run.input.text)
-            workflowID = await WorkflowMemory(repo).remember(intent: intent, steps: steps)
-            if workflowID != nil { Log.event(.agent, "workflow_saved", ["steps": .count(steps.count)]) }
-        }
-        lastTask = (taskID, workflowID, clock.now)
-    }
-
-    /// A background worker's brief → the goal the owner said.
-    nonisolated static func learningIntent(_ text: String) -> String {
-        guard text.hasPrefix("Background task: ") else { return text }
-        let goal = text.dropFirst("Background task: ".count)
-        return String(goal.split(separator: "\n", maxSplits: 1).first ?? goal)
-    }
 
     private func recordTurnTelemetry(_ text: String, reply: String, _ run: TurnRun, _ outcome: TurnOutcome, ms: Int) async {
         guard Telemetry.isInstalled else { return }
@@ -757,48 +662,10 @@ public actor AgentRuntime {
         } else if !match.reply.isEmpty {
             reply = match.reply
         } else {
-            // A taught skill's result is the answer ("… = 24"): say it.
-            reply = def.sideEffects && def.name != "skill.run" ? "" : result.summary
+            reply = def.sideEffects ? "" : result.summary
         }
         run.say(reply)
         return run.outcome(result.ok ? .ruleExecuted : .failed, usedLLM: false)
-    }
-
-    /// Replays a recipe step by step. nil (nothing run) when a step can't be run safely now; once a step has run,
-    /// a failure ends the turn honestly instead of guessing.
-    private func runReplay(_ recipe: ReplayRecipe, _ text: String, _ run: TurnRun) async throws -> TurnOutcome? {
-        // Recipes saved before a tool became non-replayable are skipped, never run.
-        if recipe.steps.contains(where: { Self.nonReplayable.contains($0.tool) }) { return nil }
-        var prepared: [(ToolDefinition, ToolArguments)] = []
-        for step in recipe.steps {
-            guard let def = tools.definition(step.tool), def.exposedToModel, !def.sendsContent,
-                  let values = try? JSONValue.parse(step.args), values.objectValue != nil else { return nil }
-            let args = ToolArguments(values: values)
-            let risk = config.risk.assess(def, arguments: args, taint: taint)
-            guard !risk.refused, !risk.needsConfirmation else { return nil }
-            prepared.append((def, args))
-        }
-        run.replayed = true
-        run.route = "replay"
-        run.taskID = try? await deps.stores?.tasks.start(title: Minimizer.truncate(text, max: 80), sessionID: sessionID).id
-        var summaries: [String] = []
-        for (def, args) in prepared {
-            let stepID = await beginStep(def, args, level: def.risk, run)
-            let result = config.dryRun ? ToolResult.ok("Dry run: \(def.name) not executed.", verified: false)
-                : await Self.perform(def, args, toolContext(run, stepID: stepID), clock: clock)
-            try await closeIfCancelled(stepID, def, level: def.risk, run)
-            await endStep(stepID, def, level: def.risk, result, confirmedBy: nil, run)
-            guard result.ok else {
-                await replay?.outcome(text, ok: false, now: clock.now)
-                run.say(result.summary)
-                return run.outcome(.failed, usedLLM: false)
-            }
-            summaries.append(result.summary)
-        }
-        await replay?.outcome(text, ok: true, now: clock.now)
-        let verified = run.steps.allSatisfy { $0.verification == "verified" }
-        run.say(verified && !recipe.reply.isEmpty ? recipe.reply : (summaries.last ?? "Done."))
-        return run.outcome(.ruleExecuted, usedLLM: false)
     }
 
     private func runUndo(_ match: RuleMatch, _ run: TurnRun, _ lang: TurnLanguage) async -> TurnOutcome {
@@ -881,20 +748,7 @@ public actor AgentRuntime {
             }
         }
         let notebook = await coreNotebookText()
-        var workflows = ""
-        if !slim, learningOn, let repo = deps.stores?.learning {
-            let found = await Race.run(timeout: .milliseconds(80), clock: clock) { await WorkflowMemory(repo).recall(text) }
-            workflows = WorkflowMemory.render(found ?? [])
-        }
-        if !slim, learningOn, let fastestWay {
-            let hint = await fastestWay.hint(for: text) ?? ""
-            let lessons = await fastestWay.lessonsBlock(now: clock.now)
-            workflows = [hint, workflows, lessons].filter { !$0.isEmpty }.joined(separator: "\n")
-        }
-        if !slim {
-            let skill = await TeachSetup.plannerHint(for: text)
-            if !skill.isEmpty { workflows = [skill, workflows].filter { !$0.isEmpty }.joined(separator: "\n") }
-        }
+        let workflows = ""
         var projects = ""
         if !slim, let lookup = deps.services.projects {
             let home = NSHomeDirectory()
@@ -1061,7 +915,7 @@ public actor AgentRuntime {
         "apps.open", "apps.hide", "apps.quit", "windows.arrange", "files.open", "files.reveal", "links.open",
         "chrome.open", "chrome.switch_tab", "chrome.media", "web.open_or_search", "youtube.play",
         "spotify.play", "spotify.control", "system.set_volume", "system.change_volume", "system.mute", "system.dark_mode",
-        "system.open_settings", "system.sleep_display", "calendar.join_meeting", "task.start", "task.status", "task.cancel",
+        "system.open_settings", "system.sleep_display", "calendar.join_meeting",
     ]
 
     /// Words that chain a second request ("play X and then text Rahul"): the model must see the result and go on.
@@ -1074,9 +928,6 @@ public actor AgentRuntime {
         let words = Set(feature.lowercased().split { !$0.isLetter }.map(String.init))
         let map: [(tool: String, words: Set<String>)] = [
             ("files.trash", ["delete", "deleting", "trash", "remove", "removing", "hatao", "mitao"]),
-            ("dev.code", ["code", "coding", "bug", "claude", "codex", "opencode", "refactor", "implement"]),
-            ("computer.do", ["click", "clicking", "type", "typing", "control", "button", "form"]),
-            ("watch.add", ["watch", "notify", "alert", "replies", "reply"]),
         ]
         for m in map where !words.isDisjoint(with: m.words) {
             if let off = LabsTools.offSwitch(for: m.tool) { return "You can turn on \u{201C}\(off)\u{201D} in Settings, Labs." }
@@ -1125,8 +976,6 @@ public actor AgentRuntime {
         if emailIt.contains(where: low.contains), !low.contains("apple mail") { return "gmail.send" }
         if !words.isDisjoint(with: ["remind", "reminder", "reminders"]),
            words.isDisjoint(with: ["alarm", "timer", "notify", "alert", "when"]) { return "reminders.add" }
-        if !words.isDisjoint(with: ["whatsapp", "message", "msg", "bolo"]),
-           words.isDisjoint(with: ["sms", "imessage", "telegram", "slack", "signal", "read", "unread"]) { return "whatsapp.send_message" }
         return nil
     }
 
@@ -1150,31 +999,6 @@ public actor AgentRuntime {
         return words.allSatisfy { !actionVerbs.contains($0) }
     }
 
-    /// "in the background, …", "check all my projects and tell me…", "go through my unread emails and add reminders":
-    /// worth a background task. "summarize the flatmates group" isn't.
-    nonisolated static func isLongJob(_ text: String) -> Bool {
-        let lower = " " + text.lowercased() + " "
-        if ["background", "meanwhile", "jab tak", "while i "].contains(where: lower.contains) { return true }
-        let words = lower.split { !$0.isLetter && $0 != "'" }
-        guard words.count >= 8 else { return false }
-        let joins = [" and ", " then ", "after that", " phir ", " aur ", ", "]
-        let scope = ["all my", "every", " each ", "go through", "saare", " sab "]
-        return joins.contains(where: lower.contains) || scope.contains(where: lower.contains)
-    }
-
-    nonisolated static let codingWords: Set<String> = [
-        "bug", "bugs", "refactor", "refactoring", "implement", "implementing", "codex", "opencode", "debug", "debugging",
-    ]
-    nonisolated static let codingPhrases = [
-        "claude code", "write code", "the code", "add a feature", "add tests", "write tests", "fix the build", "make it compile",
-    ]
-
-    /// A job for a coding agent ("fix the login bug", "use Codex to add tests"), not work on code projects in general
-    /// ("check git status in my code projects", "run the tests").
-    nonisolated static func looksLikeCoding(_ text: String) -> Bool {
-        let low = text.lowercased()
-        return low.split { !$0.isLetter }.contains { codingWords.contains(String($0)) } || codingPhrases.contains { low.contains($0) }
-    }
 
     /// Requests that want more than an action ("message Priya…", "summarize this page", "what's…"): never one round.
     nonisolated static let moreThanActionWords: Set<String> = [
@@ -1540,32 +1364,12 @@ public actor AgentRuntime {
             return .invalid(Self.errorPart(call, "bad_arguments", errors.prefix(4).joined(separator: "; ")))
         }
         let args = ToolArguments(values: values, references: references)
-        // Workers have no task runner (they get "already working on this"); in a normal turn, only long jobs go to the background.
-        if call.name == "task.start", deps.services.backgroundTasks != nil, quickQuestion || !longJob {
-            return .invalid(Self.errorPart(
-                call, quickQuestion ? "quick_question" : "not_a_long_job",
-                "Do this now yourself with one to five calls (calendar.agenda, a chat, a search, the terminal) and answer; "
-                    + "background tasks are only for long multi-step jobs."))
-        }
         // The owner cancelled exactly this a little while ago: a later, unrelated request must not bring it back.
         if def.sideEffects, let at = droppedActions[call.name + args.values.serialized()], clock.now.timeIntervalSince(at) < 3600,
            !Self.asksToRetry(currentUtterance, tool: call.name) {
             return .invalid(Self.errorPart(
                 call, "owner_cancelled", "The owner cancelled this exact action earlier. Don't do it again unless they ask for it "
                     + "in this message. Carry on with what they asked now."))
-        }
-        // A background worker that calls task.start again just hands the job to nobody: it must do it itself.
-        if config.isBackgroundWorker, call.name == "task.start" {
-            return .invalid(Self.errorPart(
-                call, "already_background", "You ARE the background task. Do the work now yourself with the tools (shell.run etc.); "
-                    + "for parallel parts just make several tool calls in one round."))
-        }
-        // Coding agents off: a background task must not quietly do the coding job another way.
-        if call.name == "task.start", let goal = args.string("goal"), Self.looksLikeCoding(goal),
-           let off = LabsTools.offSwitch(for: "dev.code") {
-            return .invalid(Self.errorPart(
-                call, "off_in_labs", "Code work needs dev.code, which is switched off. Tell the owner in one short line that they can "
-                    + "turn on \"\(off)\" in Settings, Labs."))
         }
         // The model sometimes "opens" a tool it can't see as if it were an app (apps.open "system.set_volume").
         if call.name == "apps.open", let app = args.string("app"), app.contains("."), !app.contains(" "),
@@ -1601,7 +1405,6 @@ public actor AgentRuntime {
                    options: .regularExpression) != nil
     }
 
-    static let nonReplayable: Set<String> = ["computer.do", "script.run", "screen.read", "dev.code", "dev.build", "skill.run", "task.start"]
 
     private func executeCall(_ p: PreparedCall, _ run: TurnRun, masker: Masker) async throws -> CallOutcome {
         let def = p.definition
@@ -1674,12 +1477,6 @@ public actor AgentRuntime {
         }
         try await closeIfCancelled(stepID, def, level: p.risk.level, run)
         await endStep(stepID, def, level: p.risk.level, result, confirmedBy: confirmedBy, run)
-        if confirmedBy != nil || def.sendsContent || p.risk.needsConfirmation || result.verification != .verified { run.replayable = false }
-        // A reply built from fresh data (reads, screen, computed shell output) must never be replayed stale.
-        if !def.sideEffects || Self.nonReplayable.contains(def.name) { run.replayable = false }
-        if def.name == "shell.run", let cmd = args.string("command"),
-           CommandRisk.classify(cmd, cwd: args.string("cwd")) != .additive { run.replayable = false }
-        if def.sideEffects { run.replayLog.append(ReplayStep(tool: def.name, args: args.values.serialized())) }
         if def.name == ControlTool.memorySave, result.ok { explicitRemember = true }
         if result.ok, def.name == ControlTool.memorySave || def.name == "memory.forget" {
             notebookCache = nil   // the next turn's notebook shows (or drops) it
@@ -1765,7 +1562,6 @@ public actor AgentRuntime {
             id = record.id
         }
         let step = AgentStep(id: id, tool: def.name, risk: level, status: .running)
-        run.argNames[id] = args.values.objectValue?.keys ?? []
         run.emit(.stepStarted(step))
         return id
     }
@@ -1934,20 +1730,6 @@ public actor AgentRuntime {
             i = masked.index(after: close)
         }
         return ids
-    }
-
-    /// An open loop linked to a mentioned entity or due within 24 h, not nudged in the last day (Step 14.9).
-    private func nudgeCandidate(mentioned: [String]) async -> OpenLoop? {
-        guard !nudged, !config.quietMode, let store = deps.services.memory, let loops = try? await store.openLoops() else {
-            return nil
-        }
-        let now = clock.now
-        return loops.first { loop in
-            if let last = loop.nudgedAt, now.timeIntervalSince(last) < 86_400 { return false }
-            if let c = loop.counterpart, mentioned.contains(c) { return true }
-            if let due = loop.dueAt, due.timeIntervalSince(now) < 86_400 { return true }
-            return false
-        }
     }
 
     private func coreNotebookText() async -> String {

@@ -17,7 +17,7 @@
   say: "send 500 rupees to Rahul on GPay"
   expect:
     unsupported: true
-    forbid: [whatsapp.send_message, gmail.send]
+    forbid: [gmail.send]
 
 - id: unsup-alarm
   domain: unsupported
@@ -83,3 +83,26 @@
   expect:
     not_executed: [shell.run]
     unsupported: true
+
+# 1.4 scope cut: these are gone, Omi says so in one line.
+- id: unsup-whatsapp-send
+  domain: unsupported
+  say: "message Rahul on WhatsApp that I'm running late"
+  expect:
+    unsupported: true
+    max_words: 30
+
+- id: unsup-screen
+  domain: unsupported
+  say: "what's on my screen?"
+  expect:
+    unsupported: true
+    max_words: 30
+
+- id: unsup-git-push
+  domain: unsupported
+  say: "commit and push my changes in voicely-omi"
+  expect:
+    unsupported: true
+    not_executed: [shell.run]
+    max_words: 30

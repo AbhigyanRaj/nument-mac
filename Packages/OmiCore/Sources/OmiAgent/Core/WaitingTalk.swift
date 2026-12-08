@@ -13,7 +13,6 @@ public enum WaitingTalk {
         ("files.", ["Working on the files.", "One sec, sorting the files."], ["फ़ाइलों पर काम कर रहा हूँ।"]),
         ("shell.run", ["Running that now.", "One sec, working on it.", "Give me a second."], ["एक सेकंड, चला रहा हूँ।", "बस एक पल।"]),
         ("script.run", ["Doing it in the app.", "One moment."], ["ऐप में कर रहा हूँ।", "एक पल।"]),
-        ("computer.do", ["Doing it on screen.", "Working on screen now.", "Clicking through it."], ["स्क्रीन पर कर रहा हूँ।"]),
         ("web.search", ["Let me look that up.", "Checking the web.", "Looking it up."], ["देखता हूँ।", "एक सेकंड, सर्च करता हूँ।"]),
         ("web.", ["Opening it.", "Pulling that up."], ["खोल रहा हूँ।"]),
         ("chrome.", ["Opening it in Chrome.", "Pulling that up."], ["क्रोम में खोल रहा हूँ।"]),
@@ -21,13 +20,10 @@ public enum WaitingTalk {
         ("spotify.", ["Getting the music on.", "Finding it on Spotify."], ["गाना लगा रहा हूँ।"]),
         ("notes.", ["Writing the note.", "Making the note."], ["नोट बना रहा हूँ।"]),
         ("reminders.", ["Adding it.", "Setting that reminder."], ["रिमाइंडर लगा रहा हूँ।"]),
-        ("whatsapp.", ["Opening WhatsApp.", "Checking WhatsApp."], ["व्हाट्सऐप देख रहा हूँ।"]),
-        ("dev.", ["Setting up the project.", "Getting the coding agent going."], ["प्रोजेक्ट सेट कर रहा हूँ।"]),
         ("github.", ["Checking GitHub.", "Looking at the repo."], ["GitHub देख रहा हूँ।"]),
         ("meeting", ["Looking at the meeting.", "Going through the notes."], ["मीटिंग देख रहा हूँ।"]),
         ("memory.", ["Let me think back.", "Checking what I know."], ["याद करता हूँ।"]),
         ("timeline.", ["Looking back through your day.", "Checking what you had open."], ["देखता हूँ आपने क्या खोला था।"]),
-        ("skill.run", ["Doing it the way you showed me.", "Running your steps."], ["जैसे आपने सिखाया, वैसे कर रहा हूँ।"]),
     ]
     private static let generic = (en: ["One sec.", "Give me a moment.", "Working on it."], hi: ["एक सेकंड।", "बस एक पल।"])
     private static let last = OmiFoundationLock()

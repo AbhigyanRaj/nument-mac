@@ -80,21 +80,18 @@ struct ToolFailure: Error {
 /// Always-present tools (Step 13.4 core).
 enum CoreTools {
     /// Every pack the model can load (kept in sync with the registry by a test).
-    static let loadablePacks = ["system", "apps", "files", "shell", "dev", "spotify", "notes", "reminders", "gmail", "mail", "calendar",
-                                "whatsapp", "chrome", "timeline", "meetings", "shortcuts", "watch", "computer", "teach"]
+    static let loadablePacks = ["system", "apps", "files", "shell", "spotify", "notes", "reminders", "gmail", "mail", "calendar",
+                                "chrome", "timeline", "meetings", "shortcuts"]
     static let packGuide = "system (volume: set or read, battery, screenshot, dark mode, open a System Settings page), "
-        + "apps (quit, hide, arrange windows, open Zoom/Meet/Slack links), teach (watch me / done: learn a task by showing, run saved skills), "
+        + "apps (quit, hide, arrange windows, open Zoom/Meet/Slack links), "
         + "files (create a folder, rename, open, show in Finder, move, trash), "
-        + "shell (terminal: git, disk space, ports, processes, versions), "
-        + "dev (hand coding work to Claude Code, Codex or OpenCode in a Terminal window), "
-        + "spotify, notes (Apple Notes), reminders (Apple Reminders list: 'remind me', to-dos; 'remember that…' is memory.save, not a reminder), gmail (inbox, send), "
+        + "shell (terminal look-ups: git status, disk space, ports, processes, versions; open a project in an editor; GitHub repos), "
+        + "spotify, notes (Apple Notes), reminders (Apple Reminders: 'remind me at 6' with a due time, to-dos; 'remember that…' is memory.save, not a reminder), gmail (inbox, send), "
         + "mail (the Apple Mail app, only when the owner says Apple Mail or Gmail isn't connected), calendar (agenda, create events, join the next meeting), "
-        + "watch (remind me at a time, tell me when someone replies or a build finishes), "
-        + "whatsapp (unread, read a chat, send, reply, call), "
+
         + "chrome (profiles, a new window in a profile or incognito, read the page, switch tabs, YouTube, video controls), "
         + "timeline (apps/pages/files used earlier, clipboard history), meetings (recorded meeting notes), "
-        + "shortcuts (run the owner's Apple Shortcuts), "
-        + "computer (last resort, when no tool above fits: do anything on screen in any app: forms, buttons, settings; read the screen)."
+        + "shortcuts (run the owner's Apple Shortcuts)."
 
     static let all: [ToolDefinition] = [memorySearch, memorySave, memoryForget, askUser, reportUnsupported, loadTools, webSearch]
 

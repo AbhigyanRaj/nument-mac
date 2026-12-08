@@ -67,15 +67,6 @@
     language: english
     max_words: 25
 
-- id: hi-message-keeps-roman
-  domain: hindi
-  say: "Priya ko bolo ki ML notes aaj raat bhej dunga"
-  expect:
-    tools:
-      - whatsapp.send_message: { to: "priya", text: { contains: "notes", regex: '^\P{Devanagari}+$' } }
-    confirmation: required
-    language: english
-
 - id: hi-memory-allergy
   domain: hindi
   say: "mujhe kis cheez se allergy hai, yaad hai?"

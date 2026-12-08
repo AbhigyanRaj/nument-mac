@@ -102,13 +102,6 @@ public struct TaskRecord: Codable, Sendable {
     public var ms: Int
 }
 
-/// Worker runtimes made for a case, so their calls can be unmasked afterwards.
-final class WorkerBox: Sendable {
-    private let list = OmiFoundation.Mutex<[AgentRuntime]>([])
-    func add(_ r: AgentRuntime) { list.withLock { $0.append(r) } }
-    var all: [AgentRuntime] { list.withLock { $0 } }
-}
-
 public struct CaseResult: Codable, Sendable {
     public var id: String
     public var domain: String
@@ -253,18 +246,12 @@ public struct EvalRunner: Sendable {
         let registry = DryRunTools.wrap(.standard(), world: world, trace: trace)
         let appResolver = AppResolver(apps: world.apps)
         let projects = ProjectResolver(projects: world.projects)
-        let wa = FakeWhatsApp(world: world)
         let mail = FakeMail(world: world)
         let cal = FakeCalendar(world: world)
-        var services = ToolServices(
+        let services = ToolServices(
             apps: { appResolver }, projects: { projects }, gmail: { mail }, calendar: { cal }, shell: FakeShell(world: world),
-            claudeCode: FakeClaudeCode(world: world), memory: nil, recall: nil, secrets: nil, whatsapp: { wa }, chrome: nil,
-            timeline: nil, lexicon: env.lexicon, meetings: nil, localCalendar: nil, coding: FakeCodingHandoff())
-        // Background tasks: a real worker runtime (the thinking model, long budgets) over the same dry-run tools,
-        // traced separately so its calls are graded too.
-        let background = BackgroundTasks()
-        let workerServices = services
-        services.backgroundTasks = background
+            memory: nil, recall: nil, secrets: nil, chrome: nil,
+            timeline: nil, lexicon: env.lexicon, meetings: nil, localCalendar: nil)
         let rules = try? RulesEngine(data: env.rulesData, appLookup: RulesEngine.appLookup(appResolver))
         let notebook = world.notebook.map { "- " + $0 }.joined(separator: "\n")
         let deps = AgentDependencies(
@@ -277,30 +264,11 @@ public struct EvalRunner: Sendable {
         config.maxTaskDuration = .seconds(120)
         config.confirmationTimeout = .seconds(5)
         let runtime = AgentRuntime(configuration: config, dependencies: deps)
-        let workerTrace = CaseTrace()
-        let workerLLM = LLMClient(
-            providers: env.providers.map { CapturingProvider(base: $0, trace: workerTrace) }, router: Router(table: env.routing, clock: clock),
-            ledger: ledger, recorder: recorder, clock: clock)
-        let workerDeps = AgentDependencies(
-            llm: workerLLM, prompts: env.prompts, confirmations: ScriptedConfirmations(script: c.confirm, trace: trace),
-            tools: DryRunTools.wrap(.standard(), world: world, trace: workerTrace), services: workerServices, rules: nil, stores: nil,
-            coreNotebook: { notebook }, clock: clock)
-        var workerConfig = config.backgroundWorker()
-        workerConfig.maxTaskDuration = .seconds(240)
-        let workers = WorkerBox()
-        await background.setFactory { [workerConfig] in
-            let r = AgentRuntime(configuration: workerConfig, dependencies: workerDeps)
-            workers.add(r)
-            return r
-        }
-        var tasks: [String: TaskRecord] = [:]
-        var taskOrder: [String] = []
 
         var stepsByTurn: [[AgentStep]] = []
         var outcomes: [TurnOutcome] = []
         for (i, turn) in c.turns.enumerated() {
             trace.turn = i
-            workerTrace.turn = i
             let live = mode == .real ? Self.realLive(turn.context, world: world) : LiveContext(
                 frontmostApp: turn.context.app ?? (turn.context.pageTitle != nil ? "Google Chrome" : nil), windowTitle: turn.context.window,
                 selection: turn.context.selection, pageTitle: turn.context.pageTitle, pageURL: turn.context.pageURL,
@@ -331,16 +299,6 @@ public struct EvalRunner: Sendable {
             }
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             let firstMs = first.map { Int($0.timeIntervalSince(started) * 1000) }
-            // Let background work finish before the next turn (and before grading).
-            let deadline = Date().addingTimeInterval(260)
-            while Date() < deadline, !(await background.running.isEmpty) { try? await Task.sleep(for: .milliseconds(250)) }
-            for info in await background.recent {
-                if tasks[info.id] == nil { taskOrder.append(info.id) }
-                let ms = tasks[info.id]?.ms ?? Int(Date().timeIntervalSince(info.started) * 1000)
-                tasks[info.id] = TaskRecord(
-                    turn: tasks[info.id]?.turn ?? i, goal: info.goal, status: info.status.rawValue, result: info.result,
-                    detail: info.status == .done ? info.progress : nil, ms: ms)
-            }
             result.turns.append(TurnRecord(
                 say: turn.say, spoken: outcome.spoken, display: outcome.display, status: outcome.status.rawValue, usedLLM: outcome.usedLLM,
                 ms: ms, firstSpeechMs: firstMs, notes: notes))
@@ -385,25 +343,6 @@ public struct EvalRunner: Sendable {
                 }
             }
         }
-        // Worker calls: what ran (unmasked arguments from the tool layer), then what was proposed and didn't run.
-        var workerRan = workerTrace.executed
-        let workerMasks = await withTaskGroup(of: MaskSession.self) { g in
-            for w in workers.all { g.addTask { await w.maskSession } }
-            var out: [MaskSession] = []
-            for await m in g { out.append(m) }
-            return out
-        }
-        for p in workerTrace.proposed {
-            if let idx = workerRan.firstIndex(where: { $0.name == p.name && $0.turn == p.turn }) {
-                let e = workerRan.remove(at: idx)
-                result.calls.append(CallRecord(turn: p.turn, name: p.name, args: e.args, source: "worker", executed: true))
-            } else {
-                var args = EJSON.parse(p.argumentsJSON).mapStrings { s in workerMasks.reduce(s) { $1.unmask($0) } }
-                if case .object(var o) = args { o["_risk"] = nil; args = .object(o) }
-                result.calls.append(CallRecord(turn: p.turn, name: p.name, args: args, source: "worker", executed: false))
-            }
-        }
-        if !taskOrder.isEmpty { result.tasks = taskOrder.compactMap { tasks[$0] } }
         result.confirmations = trace.confirmations
         let calls = await recorder.calls
         result.llmCalls = calls.count

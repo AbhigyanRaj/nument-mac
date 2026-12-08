@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import OmiComputer
 import OmiFoundation
 import OmiLLM
 import OmiResolve
@@ -99,7 +98,7 @@ enum FilesPack {
 
     /// "here" means the front Finder folder only when Finder is the app in front.
     static func finderFolderIfFront() async -> String? {
-        guard AppTargeting.frontmost()?.bundleID == "com.apple.finder" else { return nil }
+        guard await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == "com.apple.finder" else { return nil }
         return await FileTools.frontFinderFolder()
     }
 
@@ -310,24 +309,25 @@ enum ShellPack {
         }
     }
 
+    static let changesRefused = "I only run terminal commands that look things up or add new files. Run that one yourself."
+
     static func risk(for command: String, cwd: String? = nil) -> DynamicRisk? {
         switch CommandRisk.classify(command, cwd: cwd) {
         case .readOnly: return nil
         case .additive: return DynamicRisk(.reversible, reason: "Only creates new files")
-        case .write: return DynamicRisk(.risky, reason: "Changes files or settings")
-        case .critical: return DynamicRisk(.critical, reason: "Needs admin rights or rewrites history")
+        // Terminal changes are out of scope: only look-ups and new files run.
+        case .write, .critical: return .refuse(changesRefused)
         case .refused: return .refuse(OmiError.Code.shellRefused.userMessage())
         }
     }
 
     static let run = ToolDefinition(
-        name: "shell.run", description: "Run a terminal command (zsh, the owner's PATH). Use for terminal work: git status, commit, "
-            + "push, tests, ports, disk space, versions, processes. About a project: pass its name as cwd. Read-only commands run "
-            + "directly; anything that changes things (push, force push, rm, kill) asks first, so call it directly when asked "
-            + "instead of refusing. Commands that only add things also run without asking: mkdir -p, new files (> newfile, "
+        name: "shell.run", description: "Run a terminal command (zsh, the owner's PATH) that looks something up: git status/log, ports, "
+            + "disk space, versions, processes, file sizes. About a project: pass its name as cwd. Commands that change things "
+            + "(commit, push, rm, kill, installs) are refused: say so in one line. Commands that only add things run: mkdir -p, new files (> newfile, "
             + "cat > new.py <<'EOF'), cp -n (never overwrites), and running a script you just wrote. Prefer these simple forms "
-            + "(e.g. ls -t ~/Desktop/Screenshot* | head -3 | xargs -I{} cp -n {} ~/dest/) over loops, which always ask. "
-            + "A python/node script that opens files for writing asks; have it print and redirect instead: python3 - <<'PY' > ~/new.csv.",
+            + "(e.g. ls -t ~/Desktop/Screenshot* | head -3 | xargs -I{} cp -n {} ~/dest/) over loops, which are refused. "
+            + "A python/node script that opens files for writing is refused; have it print and redirect instead: python3 - <<'PY' > ~/new.csv.",
         schema: .object([
             .init("command", .string()),
             .init("cwd", .string(description: "Working directory: an absolute path or one of the owner's project names, e.g. 'voicely-omi'"),
@@ -342,7 +342,11 @@ enum ShellPack {
         }
     ) { args, ctx in
         let command = try ToolKit.required(args, "command")
-        if CommandRisk.classify(command) == .refused { return .fail(OmiError.Code.shellRefused.userMessage()) }
+        switch CommandRisk.classify(command, cwd: args.string("cwd")) {
+        case .refused: return .fail(OmiError.Code.shellRefused.userMessage())
+        case .write, .critical: return .fail(changesRefused)
+        default: break
+        }
         let seconds = args.int("timeout_seconds") ?? 60
         let cwd = await ProjectDiscovery.directory(args.string("cwd"), ctx)
         let out = await ctx.services.shell.run(command, cwd: cwd, timeout: .seconds(seconds))
@@ -396,91 +400,5 @@ public enum ProjectDiscovery {
         if expanded.hasPrefix("/") { return expanded }
         if let resolver = await ctx.services.projects?(), case .pick(let s) = resolver.resolve(raw) { return s.candidate.path }
         return raw
-    }
-}
-
-/// Runs `claude -p … --output-format stream-json` in the project folder and streams parsed events. Internal (headless)
-/// use only: the model hands coding work to `dev.code`, which runs the agent in a visible Terminal window.
-public struct ProcessClaudeCodeRunner: ClaudeCodeRunner {
-    let executable: String?
-
-    public init(executable: String? = nil) {
-        self.executable = executable
-    }
-
-    final class ProcessBox: @unchecked Sendable {
-        let process = Process()
-    }
-
-    final class LineBuffer: Sendable {
-        private let pending = Mutex(Data())
-        func append(_ data: Data) -> [String] {
-            pending.withLock { buf in
-                buf.append(data)
-                var lines: [String] = []
-                while let nl = buf.firstIndex(of: 0x0A) {
-                    lines.append(String(decoding: buf[buf.startIndex..<nl], as: UTF8.self))
-                    buf.removeSubrange(buf.startIndex...nl)
-                }
-                return lines
-            }
-        }
-        func flush() -> [String] {
-            pending.withLock { buf in
-                defer { buf.removeAll() }
-                return buf.isEmpty ? [] : [String(decoding: buf, as: UTF8.self)]
-            }
-        }
-    }
-
-    static func locate(_ env: [String: String]) -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-            + ["\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"]
-        return dirs.map { ($0 as NSString).appendingPathComponent("claude") }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    public func run(prompt: String, directory: String) -> AsyncThrowingStream<ClaudeCodeEvent, any Error> {
-        let executable = executable
-        return AsyncThrowingStream { continuation in
-            let env = LoginEnvironment.shared.value
-            guard let exe = executable ?? Self.locate(env) else {
-                continuation.finish(throwing: ToolError.notFound("claude"))
-                return
-            }
-            let box = ProcessBox()
-            let p = box.process
-            p.executableURL = URL(fileURLWithPath: exe)
-            p.arguments = ClaudeCodeStream.arguments(task: prompt)
-            p.currentDirectoryURL = URL(fileURLWithPath: directory)
-            p.environment = env
-            let out = Pipe()
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            p.standardInput = FileHandle.nullDevice
-            let lines = LineBuffer()
-            out.fileHandleForReading.readabilityHandler = { handle in
-                for line in lines.append(handle.availableData) {
-                    for event in ClaudeCodeStream.parse(line) { continuation.yield(event) }
-                }
-            }
-            p.terminationHandler = { _ in
-                out.fileHandleForReading.readabilityHandler = nil
-                let rest = out.fileHandleForReading.readDataToEndOfFile()
-                for line in lines.append(rest) + lines.flush() {
-                    for event in ClaudeCodeStream.parse(line) { continuation.yield(event) }
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in
-                if box.process.isRunning { box.process.terminate() }
-            }
-            do {
-                try p.run()
-            } catch {
-                continuation.finish(throwing: error)
-            }
-        }
     }
 }

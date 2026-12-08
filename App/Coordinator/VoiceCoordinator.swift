@@ -30,7 +30,6 @@ final class VoiceCoordinator {
     private let inserter = TextInserter()
     private let confirmations = PanelConfirmations()
     private var runtime: AgentRuntime?
-    private var backgroundUpdates: Task<Void, Never>?
     /// What's open (Chrome tabs, what plays, next event), refreshed in the background when Omi starts listening.
     var world: WorldState?
     private var worldLines: (full: [String], brief: [String]) = ([], [])
@@ -131,8 +130,6 @@ final class VoiceCoordinator {
     private var modelWakeTask: Task<Void, Never>?
     /// "That was wrong" / "report a problem": save a report for the tester.
     var onReport: ((String) -> Void)?
-    /// A short reply to the last proactive nudge ("done", "later") is handled there (returns the line to say).
-    var interceptUtterance: ((String) -> String?)?
     private var speakTask: Task<Void, Never>?
     private(set) var isSpeaking = false {
         didSet { if isSpeaking, !oldValue { startSpeakingWatchdog() } }
@@ -202,34 +199,6 @@ final class VoiceCoordinator {
 
     func attach(runtime: AgentRuntime) {
         self.runtime = runtime
-        backgroundUpdates?.cancel()
-        guard let tasks = runtime.backgroundTasks else { return }
-        backgroundUpdates = Task { [weak self] in
-            for await update in tasks.updates {
-                guard case .finished(let info) = update, info.status != .cancelled else { continue }
-                await self?.deliverBackgroundResult(info)
-            }
-        }
-    }
-
-    /// A background task finished: say its result once Omi is free (not while listening, thinking or talking).
-    private func deliverBackgroundResult(_ info: BackgroundTasks.Info) async {
-        let line = Self.noDash(info.result ?? "Done.")
-        for _ in 0..<360 {   // up to 3 minutes
-            if mode == .idle, !isSpeaking, !inCall() { break }
-            try? await Task.sleep(for: .milliseconds(500))
-        }
-        guard mode == .idle else { return }
-        panel.model.state = .answer(said: "", reply: line, details: nil)
-        panel.show()
-        panel.reposition()
-        lastSpokenReply = line
-        lastSpokenReplyAt = Date()
-        speakNotice(line)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            if self?.mode == .idle, self?.isSpeaking == false { self?.panel.collapse() }
-        }
     }
     var confirmationsHandler: any ConfirmationHandler { confirmations }
     /// The always-on mic ring (idle capture), shared with the meeting recorder.
@@ -528,19 +497,13 @@ final class VoiceCoordinator {
     private var bargeStrictness = 0
     /// When Omi's voice last played (a turn starting near it may contain Omi's own words).
     private var lastSpokeAt = Date.distantPast
-    /// Called when the owner starts talking to Omi (proactive engine uses it as "first activity").
-    var onActivity: (() -> Void)?
     private var activeAudio = false
 
     /// Labs switches that are on (keys of `LabsTools.groups`).
     static func enabledLabs(_ s: SettingsSnapshot) -> Set<String> {
         var on: Set<String> = []
-        if s.labsComputerControl { on.insert("computerControl") }
-        if s.labsShellAndCode { on.insert("shellAndCode") }
-        if s.labsWhatsAppSend { on.insert("whatsappSend") }
         if s.labsGmail { on.insert("gmail") }
         if s.labsFileDelete { on.insert("fileDelete") }
-        if s.labsProactive { on.insert("proactive") }
         return on
     }
 
@@ -976,7 +939,6 @@ final class VoiceCoordinator {
         guard mode == .idle else { return }
         echoTrimPending = false
         refreshVocabulary()
-        onActivity?()
         speculatedText = ""
         stopWakeListening()
         refreshWorld()
@@ -1239,7 +1201,7 @@ final class VoiceCoordinator {
         return pick
     }
 
-    /// Proactive cards (brief, nudges, reminders) can say one short line when Omi is free.
+    /// A one-line notice spoken when Omi is free (timers, meeting prompts).
     func speakNotice(_ text: String) {
         if micClosed { openMic { [weak self] in self?.speakNotice(text) }; return }
         guard mode == .idle, !isSpeaking, !inCall(), let setup = speechSetup else { return }
@@ -1388,7 +1350,6 @@ final class VoiceCoordinator {
     }
 
     private func run(_ said: String, source: InputSource) {
-        if let reply = interceptUtterance?(said) { mode = .idle; endConversation(say: reply); return }   // "done" after a nudge
         // "Go on" is instant only right after Omi was talked over; otherwise the agent decides what it means.
         if let cmd = Self.instantCommand(said), cmd != .resume || cutReply.map({ Date().timeIntervalSince($0.at) < 180 }) == true {
             runInstant(cmd); return
@@ -2198,7 +2159,7 @@ final class VoiceCoordinator {
     static func label(_ tool: String) -> String {
         let map = ["system.set_volume": "Changing volume", "apps.open": "Opening the app", "files.find": "Searching files",
                    "shell.run": "Running a command", "spotify.control": "Controlling Spotify", "gmail.inbox_summary": "Reading your inbox",
-                   "calendar.agenda": "Checking your calendar", "memory.search": "Remembering", "dev.code": "Handing off to the coding agent"]
+                   "calendar.agenda": "Checking your calendar", "memory.search": "Remembering"]
         return map[tool] ?? tool.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: ": ")
     }
 }

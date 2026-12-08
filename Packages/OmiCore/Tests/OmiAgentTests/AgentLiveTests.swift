@@ -25,7 +25,7 @@ struct AgentLiveTests {
         config.dryRun = true
         let deps = AgentDependencies(
             llm: client, prompts: try AgentFixtures.prompts(), confirmations: RejectingConfirmationHandler(),
-            services: ToolServices(claudeCode: nil))
+            services: ToolServices())
         return AgentRuntime(configuration: config, dependencies: deps)
     }
 

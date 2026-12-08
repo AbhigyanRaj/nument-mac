@@ -23,7 +23,7 @@ enum SystemPack {
         name: "system.open_settings",
         description: "Open a System Settings pane directly: wifi, bluetooth, sound, displays, battery, notifications, focus, "
             + "keyboard, privacy (or a permission: accessibility, screen recording, microphone), software update, storage, "
-            + "login items, wallpaper, lock screen… Only opens it; changing a setting there needs computer.do.",
+            + "login items, wallpaper, lock screen… Only opens it; the owner changes the setting.",
         schema: .object([.init("pane", .string(description: "The pane as the owner said it, e.g. 'bluetooth', 'screen recording'"))]),
         risk: .safe, timeout: .seconds(10), pack: .system, sideEffects: true
     ) { args, _ in

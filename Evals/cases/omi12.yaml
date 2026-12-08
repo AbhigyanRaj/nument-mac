@@ -74,15 +74,6 @@
     reply_contains_any: ["nument"]
     max_words: 40
 
-- id: gh-seventh-commit
-  domain: github
-  say: "open my github, go to nument mac and tell me the 7th commit"
-  expect:
-    tools_any:
-      - github.commits: { repo: { contains_any: ["nument"] } }
-      - task.start: {}
-    max_words: 30
-
 - id: gh-last-commits
   domain: github
   say: "what were the last three commits on voicely omi?"
@@ -91,25 +82,3 @@
     reply_contains_any: ["Commit number 1", "commit number 1", "1."]
     max_words: 60
 
-- id: task-long-background
-  domain: tasks
-  say: "in the background, go through my desktop, find every invoice PDF, put them in a new folder called Invoices and tell me how many there were"
-  expect:
-    tools: [task.start]
-    max_words: 15
-
-- id: task-status
-  domain: tasks
-  say: "how's that background task going?"
-  expect:
-    tools: [task.status]
-    max_words: 15
-
-- id: task-cancel
-  domain: tasks
-  say: "cancel the background task"
-  expect:
-    tools_any:
-      - task.cancel: {}
-      - task.status: {}
-    max_words: 12
