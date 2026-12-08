@@ -100,7 +100,10 @@ public struct Entitlements: Codable, Sendable, Equatable {
         let rows = (try? c.decodeIfPresent([Feature?].self, forKey: .catalog)) ?? nil
         let parsed = rows?.compactMap { $0 } ?? []
         // Features this build no longer has (the server keeps them for older builds) never show or lock anything.
-        let current = parsed.filter { !FeatureCatalog.retired.contains($0.key) }
+        // Features this build ships itself (the server may still call them coming soon) use the built-in entry.
+        let shipped = FeatureCatalog.all.filter { FeatureCatalog.shippedHere.contains($0.key) }
+        var current = parsed.filter { !FeatureCatalog.retired.contains($0.key) && !FeatureCatalog.shippedHere.contains($0.key) }
+        if !current.isEmpty { current += shipped }
         catalog = current.isEmpty ? FeatureCatalog.all : current
         prices = (try? c.decodeIfPresent(Prices.self, forKey: .prices)) ?? Prices()
         request = try? c.decodeIfPresent(Request.self, forKey: .request)
@@ -194,12 +197,15 @@ public struct Entitlements: Codable, Sendable, Equatable {
 /// `catalog` wins when present, so features can move between Free and Premium without an app release.
 public enum FeatureCatalog {
     public static let all: [Entitlements.Feature] = free + premium + soon
+    /// Shipped in 1.4 while older servers still list them as coming soon.
+    public static let shippedHere: Set<String> = ["voice_edits"]
     /// Removed in 1.4 (scope cut): the server may still list them for older builds.
     public static let retired: Set<String> = ["whatsapp", "screen_vision", "app_control", "background_jobs", "terminal_changes",
                                               "coding_agents", "proactive", "learning"]
 
     static let free: [Entitlements.Feature] = [
         .init(key: "dictation", title: "Dictation", blurb: "Type anywhere by voice, cleaned up as you speak.", tier: .free),
+        .init(key: "voice_edits", title: "Voice edits", blurb: "Select text and say \"shorter\" or \"more formal\".", tier: .free),
         .init(key: "omi", title: "Omi assistant", blurb: "Ask Omi anything and run your Mac by voice.", tier: .free),
         .init(key: "gmail_read", title: "Gmail", blurb: "Read mail and get an inbox summary.", tier: .free,
               tools: ["gmail.inbox_summary", "mail.latest", "mail.unread_count"]),
@@ -245,8 +251,6 @@ public enum FeatureCatalog {
               teaser: "fastest_way"),
         .init(key: "instant_replies", title: "Instant replies", blurb: "Answers in under a second, as you finish speaking.", tier: .soon,
               teaser: "instant_replies"),
-        .init(key: "voice_edits", title: "Voice edits", blurb: "Select text and say \"shorter\" or \"more formal\".", tier: .soon,
-              teaser: "voice_edits"),
         .init(key: "promise_tracker", title: "Promise tracker", blurb: "Catches \"I'll send it tonight\" and reminds you.", tier: .soon,
               teaser: "promise_tracker"),
         .init(key: "android_phone", title: "Omi on your phone", blurb: "Your Android phone, right on your Mac.", tier: .soon,

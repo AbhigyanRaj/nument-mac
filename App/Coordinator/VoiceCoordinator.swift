@@ -160,6 +160,8 @@ final class VoiceCoordinator {
     var polishSettings: () -> (level: DictationLevel, tone: DictationTone, script: HindiScript) = { (.balanced, .auto, .roman) }
     /// Shift tapped during this dictation: polish just this one.
     private var polishThisOne = false
+    /// Text selected when this dictation started (voice edits).
+    private var editSelection: String?
     private var shiftMonitor: Any?
     /// Feature use while access is off (key taps): the app shows why.
     var onBlocked: (() -> Void)?
@@ -1728,12 +1730,15 @@ final class VoiceCoordinator {
         meetingASRGate.set(true)
         if let polisher { Task { await polisher.prewarm() } }
         dictationWindowTitle = WordLearner.frontWindowTitle()
+        // Voice edits: text selected when dictation starts can be rewritten by instruction ("make it formal").
+        let selected = LiveContextCapture.selectedText()
+        editSelection = selected.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 } == true ? selected : nil
         capsule.model.phase = .listening
         capsule.model.preview = ""
         capsule.show()
         duck()
         polishThisOne = false
-        capsule.model.badge = nil
+        capsule.model.badge = editSelection == nil ? nil : "Say how to change it"
         startShiftMonitor()
         startFeeding { [weak self] p in self?.onPartial(p, dictation: true) }
         // After startFeeding: it sets this dictation's captureStart. Started before, pieces began at the previous
@@ -1840,6 +1845,28 @@ final class VoiceCoordinator {
             // Learned fixes win over anything the polish step re-spelled.
             if let learned { text = learned.apply(text) }
             let raw = q?.text ?? apple
+            // Voice edit: the words were an instruction about the selected text, so the rewrite replaces the selection.
+            var edited = false
+            if let selection = self.editSelection, VoiceEdit.isInstruction(raw) || VoiceEdit.isInstruction(text) {
+                self.capsule.model.badge = "Changing it"; self.capsule.relayout()
+                let instruction = text.isEmpty ? raw : text
+                if let polisher = self.polisher,
+                   let out = await polisher.edit(selection: selection, instruction: instruction, appName: appName) {
+                    text = out; edited = true
+                } else {
+                    // Never type the instruction over their text.
+                    self.editSelection = nil
+                    self.mode = .idle
+                    self.meetingASRGate.set(false)
+                    self.capsule.model.phase = .failed("Couldn\u{2019}t change it. Try again."); self.capsule.relayout()
+                    self.capsule.hide(after: 1.6)
+                    self.unduck()
+                    self.startWakeListening()
+                    Telemetry.record("voice_edit", ["status": "failed", "app": .string(self.dictationTarget ?? "-")])
+                    return
+                }
+            }
+            self.editSelection = nil
             // Latency after the owner stopped talking: speech to text, AI polish, total (p50/p90 come from these lines).
             Log.event(.perf, "dictation_timing", ["asr_ms": .int(Int64(asrMs)), "polish_ms": .int(Int64(polishMs)),
                                                   "total_ms": .int(Int64(Date().timeIntervalSince(stoppedAt) * 1000)),
@@ -1852,8 +1879,12 @@ final class VoiceCoordinator {
             do {
                 try await self.inserter.insert(text, bundleID: self.dictationTarget)
                 self.capsule.model.phase = .inserted; self.capsule.relayout()
-                self.remember(dictation: text, raw: raw, app: appName)
-                self.wordLearner?.watch(inserted: text, bundleID: self.dictationTarget)
+                if edited {
+                    Telemetry.record("voice_edit", ["status": "inserted", "app": .string(self.dictationTarget ?? "-")])
+                } else {
+                    self.remember(dictation: text, raw: raw, app: appName)
+                    self.wordLearner?.watch(inserted: text, bundleID: self.dictationTarget)
+                }
                 // Analytics: counts and the app only, never the dictated text.
                 Telemetry.record("dictation", ["words": .int(text.split(whereSeparator: \.isWhitespace).count),
                                                "app": .string(self.dictationTarget ?? "-"),
@@ -2280,6 +2311,22 @@ extension VoiceCoordinator {
 /// Frontmost app, window title and selection, captured before the panel appears (Step 22.1).
 @MainActor
 enum LiveContextCapture {
+    /// The focused field's selected text (nil when nothing is selected or Accessibility is off).
+    static func selectedText() -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        var focused: CFTypeRef?
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.1)
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let f = focused
+        else { return nil }
+        let element = unsafeDowncast(f, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        var sel: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &sel)
+        guard let s = sel as? String, !s.isEmpty, s.count <= VoiceEdit.maxSelection else { return nil }
+        return s
+    }
+
     static func capture() -> LiveContext {
         var ctx = LiveContext()
         let app = NSWorkspace.shared.frontmostApplication

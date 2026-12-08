@@ -1,10 +1,10 @@
 import SwiftUI
 
 // Setup's "Coming soon": four full pages, one at a time (Next / Skip / Back), each a large looping teaser from the
-// Plan page's coming-soon kit: Multi-cursor, Teach once, Voice edits, Overnight autopilot.
+// Plan page's coming-soon kit: Multi-cursor, Teach once, Promise tracker, Overnight autopilot.
 
 enum TourCopy {
-    static let ids = ["multi_cursor", "teach_once", "voice_edits", "autopilot"]
+    static let ids = ["multi_cursor", "teach_once", "promise_tracker", "autopilot"]
     static var pages: Int { ids.count }
 
     static func title(_ page: Int, assistant a: String) -> String {

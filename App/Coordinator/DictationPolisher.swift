@@ -121,6 +121,20 @@ struct DictationPolisher: Sendable {
 }
 
 extension DictationPolisher {
+    /// Voice edit: rewrites `selection` as the owner asked (masked; nil on timeout or an implausible answer).
+    func edit(selection: String, instruction: String, appName: String) async -> String? {
+        let masker = Masker(entities: [])
+        let sel = masker.mask(selection, dataClass: .c2).text
+        let ask = masker.mask(instruction, dataClass: .c2).text
+        let prompt = VoiceEdit.prompt(selection: sel, instruction: ask, appName: appName)
+        let request = LLMRequest(job: .polish, messages: [.user(prompt)], maxOutputTokens: min(2_000, 200 + selection.count / 2),
+                                 maskedExcerpt: String(sel.prefix(1_000)))
+        let llm = self.llm
+        guard let raw = await withDeadline(.milliseconds(6_000), { try? await llm.complete(request).text }) else { return nil }
+        let out = VoiceEdit.clean(masker.session.unmask(raw))
+        return VoiceEdit.plausible(out, selection: selection, instruction: instruction) ? out : nil
+    }
+
     /// Up to 40 known words (learned corrections first), comma-separated; "none" when empty.
     static func vocabularyLine(_ words: [String]) -> String {
         var seen = Set<String>(), out: [String] = []

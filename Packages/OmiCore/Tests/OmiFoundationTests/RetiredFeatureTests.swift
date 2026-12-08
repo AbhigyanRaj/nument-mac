@@ -10,10 +10,12 @@ import Testing
           {"key":"dictation","title":"Dictation","blurb":"x","tier":"free","tools":[]},
           {"key":"whatsapp","title":"WhatsApp","blurb":"x","tier":"premium","tools":["whatsapp.send_message"]},
           {"key":"coding_agents","title":"Coding agents","blurb":"x","tier":"premium","tools":["dev.code"]},
-          {"key":"web_answers","title":"Live web answers","blurb":"x","tier":"premium","tools":["web.search"]}]}
+          {"key":"web_answers","title":"Live web answers","blurb":"x","tier":"premium","tools":["web.search"]},
+          {"key":"voice_edits","title":"Voice edits","blurb":"x","tier":"soon","teaser":"voice_edits"}]}
         """#
         let e = try JSONDecoder().decode(Entitlements.self, from: Data(json.utf8))
-        #expect(e.catalog.map(\.key) == ["dictation", "web_answers"])
+        #expect(e.catalog.map(\.key) == ["dictation", "web_answers", "voice_edits"])
+        #expect(e.feature("voice_edits")?.tier == .free)
         #expect(e.lockedFeature(forTool: "whatsapp.send_message") == nil)
         #expect(e.lockedFeature(forTool: "web.search")?.key == "web_answers")
     }
