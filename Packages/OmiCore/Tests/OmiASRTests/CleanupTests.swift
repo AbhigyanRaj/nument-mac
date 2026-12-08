@@ -47,6 +47,18 @@ import Testing
         #expect(Hinglish.romanize(input).hasPrefix(expectedPrefix), "\(Hinglish.romanize(input))")
     }
 
+    @Test func needsCleanupSkipsFinishedText() {
+        #expect(!DictationCleanup.needsCleanup("Sounds good, see you there."))
+        #expect(!DictationCleanup.needsCleanup("Okay"))                                           // one word
+        #expect(DictationCleanup.needsCleanup("Sounds good, see you there.", polished: true))    // Polished rewrites
+        #expect(DictationCleanup.needsCleanup("so um can you send it"))
+        #expect(DictationCleanup.needsCleanup("Can you um send the deck?"))                      // filler
+        #expect(DictationCleanup.needsCleanup("Send the the deck today."))                       // stutter
+        #expect(!DictationCleanup.needsCleanup("I think that that works."))                      // real repeat
+        #expect(!DictationCleanup.needsCleanup("git push origin main", code: true))              // a command
+        #expect(DictationCleanup.needsCleanup("fix the login bug in the auth file", code: true))
+    }
+
     @Test func alreadyCleanSkipsOnlyFinishedText() {
         #expect(DictationCleanup.alreadyClean("Can you send me the deck before the call?"))
         #expect(DictationCleanup.alreadyClean("Sounds good, see you there."))

@@ -209,6 +209,8 @@ public struct ToolServices: Sendable {
     public var webSearch: (@Sendable (_ query: String, _ kind: String?) async throws -> String)?
     /// The Mac's own Calendar and Reminders (EventKit). nil outside the app (no usage strings) → those tools say so.
     public var localCalendar: AppleEventKit?
+    /// Starts a FaceTime call (`calls.facetime`): handle, audio only → started. nil → the real FaceTime app.
+    public var placeCall: (@Sendable (_ handle: String, _ audio: Bool) async -> Bool)?
 
     public init(
         apps: (@Sendable () async -> AppResolver?)? = nil, projects: (@Sendable () async -> ProjectResolver?)? = ProjectDiscovery.cached,

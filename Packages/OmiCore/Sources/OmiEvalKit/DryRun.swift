@@ -339,6 +339,12 @@ public enum DryRunTools {
         case "reminders.list": return .ok("No open reminders.")
         case "reminders.add": return .ok("Added “\(s("title"))” to Reminders.")
         case "reminders.complete": return .ok("Marked “\(s("reminder"))” done.")
+        case "calls.facetime":
+            // Two contacts called Rahul: the tool asks "did you mean"; any full name calls.
+            if s("person").lowercased().trimmingCharacters(in: .whitespaces) == "rahul" {
+                return .fail("Did you mean Rahul Sharma or Rahul Verma?", data: .array([.string("Rahul Sharma"), .string("Rahul Verma")]))
+            }
+            return .ok("Calling \(s("person")) on \(args.bool("audio") == true ? "FaceTime audio" : "FaceTime").", verified: false)
         case "mail.unread_count": return .ok("No unread mail in Apple Mail.")
         case "mail.latest": return .ok("The Apple Mail inbox is empty.")
         case "mail.draft": return .ok("The draft is open in Mail for you to check.")

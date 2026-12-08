@@ -121,15 +121,38 @@ import Testing
         #expect(built.cachePrefixEnd == 1)
         #expect(built.messages[0].text == "SYSTEM")
         #expect(built.messages[1].text.hasPrefix("## About Abhigyan"))
-        let dynamic = built.messages[2].text
+        #expect(built.messages[2].role == .user && built.messages[3].role == .assistant)
+        let dynamic = built.messages[4].text
         #expect(dynamic.hasPrefix("## Now"))
         #expect(dynamic.contains("Asia/Kolkata") && dynamic.contains("Reply language: Hindi (Devanagari script)"))
         #expect(dynamic.contains("<untrusted source=\"screen:selection\""))
         #expect(dynamic.contains("## Relevant memories"))
-        #expect(built.messages[3].role == .user && built.messages[4].role == .assistant)
         #expect(built.messages.last?.text == "message ⟨PERSON_1⟩")
         let all = built.messages.map(\.text).joined()
         for value in AgentFixtures.pii { #expect(!all.contains(value)) }
+    }
+
+    /// Prompt cache: system + notebook + earlier turns are byte-identical from one turn to the next, even when the
+    /// time, front app, memories and the people named change.
+    @Test func prefixStaysStableAcrossTurns() {
+        let opts = MaskerOptions(ownerFirstName: "Abhigyan", useNameTagger: false)
+        let turns1 = [MemoryTurn(.user, "what did Rahul Mehta say"), MemoryTurn(.assistant, "Rahul Mehta said hi")]
+        let first = ContextBuilder().build(ContextInput(
+            systemPrompt: "SYSTEM", ownerName: "Abhigyan", coreNotebook: "- Works at Times",
+            memories: "- [fact] Priya Shah is a friend", live: LiveContext(frontmostApp: "Mail"),
+            now: Date(timeIntervalSince1970: 1_800_000_000), turns: turns1, userText: "and Priya Shah?"),
+            masker: Masker(entities: [AgentFixtures.rahul], options: opts))
+        let turns2 = turns1 + [MemoryTurn(.user, "and Priya Shah?"), MemoryTurn(.assistant, "Nothing new.")]
+        let second = ContextBuilder().build(ContextInput(
+            systemPrompt: "SYSTEM", ownerName: "Abhigyan", coreNotebook: "- Works at Times",
+            memories: "- [fact] Ankit likes chess", live: LiveContext(frontmostApp: "Xcode", windowTitle: "Main.swift"),
+            now: Date(timeIntervalSince1970: 1_800_003_600), turns: turns2, userText: "ok thanks"),
+            masker: Masker(entities: [AgentFixtures.rahul], options: opts))
+        // The first request's messages before its dynamic block are a prefix of the second request.
+        let cut = first.messages.firstIndex { $0.text.hasPrefix("## Now") }!
+        #expect(cut == 4)
+        for i in 0..<cut { #expect(first.messages[i] == second.messages[i]) }
+        #expect(second.messages[4].role == .user && second.messages[5].role == .assistant)
     }
 
     @Test func workingMemoryBudgetKeepsNewestTurns() {

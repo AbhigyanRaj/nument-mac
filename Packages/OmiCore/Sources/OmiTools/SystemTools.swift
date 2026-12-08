@@ -81,6 +81,38 @@ public enum SystemTools {
 
     // MARK: display / lock / screenshot
 
+    /// Locks the screen at once (the login framework's SACLockScreenImmediate, what Ctrl-Cmd-Q calls). No dialogs.
+    public static func lockScreen() -> ToolResult {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
+              let sym = dlsym(h, "SACLockScreenImmediate") else { return .fail("Couldn't lock the screen.") }
+        typealias Lock = @convention(c) () -> Int32
+        _ = unsafeBitCast(sym, to: Lock.self)()
+        return .ok("Locked.", verified: false)
+    }
+
+    /// The Wi-Fi hardware port's device (usually en0).
+    static func wifiDevice() -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        p.arguments = ["-listallhardwareports"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        let lines = out.components(separatedBy: "\n")
+        guard let i = lines.firstIndex(where: { $0.contains("Wi-Fi") || $0.contains("AirPort") }), i + 1 < lines.count,
+              lines[i + 1].hasPrefix("Device: ") else { return nil }
+        return String(lines[i + 1].dropFirst("Device: ".count)).trimmingCharacters(in: .whitespaces)
+    }
+
+    public static func setWiFi(on: Bool) -> ToolResult {
+        guard let dev = wifiDevice() else { return .fail("No Wi-Fi on this Mac.") }
+        return run("/usr/sbin/networksetup", ["-setairportpower", dev, on ? "on" : "off"])
+            ? .ok("Wi-Fi \(on ? "on" : "off").", verified: false) : .fail("Couldn't change Wi-Fi.")
+    }
+
     public static func sleepDisplay() -> ToolResult {
         run("/usr/bin/pmset", ["displaysleepnow"]) ? .ok("Display off.", verified: false) : .fail("Couldn't turn the display off.")
     }

@@ -22,12 +22,15 @@ public struct PersonCandidate: Sendable, Hashable, Identifiable, Codable {
     public var recencyScore: Double
     /// Disambiguating line for the choice UI ("WhatsApp, last chat yesterday").
     public var detail: String?
+    /// Phone numbers and emails to call on (FaceTime), best first. nil when the source has none.
+    public var handles: [String]?
 
     public init(
         id: String, displayName: String, nicknames: [String] = [], roles: Set<RelationshipRole> = [],
         labels: [String] = [], channels: Set<ContactChannel> = [], frequencyScore: Double = 0,
-        recencyScore: Double = 0, detail: String? = nil
+        recencyScore: Double = 0, detail: String? = nil, handles: [String]? = nil
     ) {
+        self.handles = handles
         self.id = id
         self.displayName = displayName
         self.nicknames = nicknames

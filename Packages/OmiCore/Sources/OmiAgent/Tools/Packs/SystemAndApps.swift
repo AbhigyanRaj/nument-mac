@@ -7,7 +7,7 @@ import OmiTools
 
 /// System controls (Step 16.2).
 enum SystemPack {
-    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, openSettings, now, timer, cancelTimer]
+    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, lockScreen, wifi, openSettings, now, timer, cancelTimer]
 
     static let getVolume = ToolDefinition(
         name: "system.get_volume", description: "The Mac's current output volume (0–100) and whether it's muted.",
@@ -97,6 +97,17 @@ enum SystemPack {
         name: "system.sleep_display", description: "Turn the display off now.", schema: .object([]), risk: .safe,
         timeout: .seconds(5), pack: .system, sideEffects: true
     ) { _, _ in SystemTools.sleepDisplay() }
+
+    /// Rules-only (hidden from the model): "lock my mac", "wifi off".
+    static let lockScreen = ToolDefinition(
+        name: "system.lock_screen", description: "Lock the screen now.", schema: .object([]), risk: .safe,
+        timeout: .seconds(3), pack: .hidden, sideEffects: true
+    ) { _, _ in SystemTools.lockScreen() }
+
+    static let wifi = ToolDefinition(
+        name: "system.wifi", description: "Turn Wi-Fi on or off.", schema: .object([.init("on", .string(enumValues: ["on", "off"]))]),
+        risk: .reversible, timeout: .seconds(8), pack: .hidden, sideEffects: true
+    ) { args, _ in SystemTools.setWiFi(on: args.string("on") != "off") }
 
     /// Rules-only ("what time is it"): the model already has the time in "Now".
     /// Countdown timers that live in Omi: at zero they chime and show a notification.

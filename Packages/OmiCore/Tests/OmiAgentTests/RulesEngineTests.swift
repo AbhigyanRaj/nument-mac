@@ -248,6 +248,21 @@ let ruleCases: [RuleCase] = [
     .init("spotify band", "app.quit", ["app": "com.spotify.client"]),
     .init("okay omi, turn on bluetooth now", "bluetooth.set", ["on": "on"]),
     .init("acha wifi off kar do yaar", "wifi.set", ["on": "off"]),
+    // Step 8 instant rules: timers and reminders.
+    .init("cancel the timer", "timer.cancel"),
+    .init("stop my timer", "timer.cancel"),
+    .init("clear all timers", "timer.cancel"),
+    .init("timer band karo", "timer.cancel"),
+    .init("timer hata do", "timer.cancel"),
+    .init("show my reminders", "reminders.list"),
+    .init("what are my reminders for today", "reminders.list"),
+    .init("what reminders do i have", "reminders.list"),
+    .init("mere reminders dikhao", "reminders.list"),
+    .init("stop the timer and play music", nil),
+    .init("cancel the meeting", nil),
+    .init("show my reminders from work", nil),
+    .init("remind me to buy milk", nil),
+    .init("delete my reminders", nil),
 ]
 
 @Suite("Rules engine table")

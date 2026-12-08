@@ -125,7 +125,7 @@ extension DictationCleanup {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, t.unicodeScalars.allSatisfy({ $0.isASCII }) else { return false }
         let words = t.split(whereSeparator: { $0.isWhitespace })
-        guard (2...25).contains(words.count) else { return false }
+        guard (2...30).contains(words.count) else { return false }
         guard let first = t.first, first.isUppercase || first.isNumber else { return false }
         if words.count > 4, let last = t.last, !".?!".contains(last) { return false }
         let lower = " " + t.lowercased().replacingOccurrences(of: #"[^a-z0-9' ]"#, with: " ", options: .regularExpression) + " "
@@ -135,9 +135,22 @@ extension DictationCleanup {
                     "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
                     "fifteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
         if cues.contains(where: { lower.contains(" \($0) ") }) { return false }
+        let fillers = ["um", "umm", "uh", "uhh", "er", "erm", "hmm", "you know", "like like", "kind of like"]
+        if fillers.contains(where: { lower.contains(" \($0) ") }) { return false }
+        let bare = lower.split(separator: " ")
+        if zip(bare, bare.dropFirst()).contains(where: { $0 == $1 && $0 != "that" && $0 != "had" }) { return false }   // "the the"
         if t.range(of: #"(^| )i( |'|$)"#, options: .regularExpression) != nil { return false }      // lone lowercase "i"
         if t.range(of: #"[.?!] +[a-z]"#, options: .regularExpression) != nil { return false }       // sentence starts lowercase
         return true
+    }
+
+    /// Whether dictated text should go to the AI clean-up at all. Single words and finished text don't (saves the call
+    /// and its latency); Polished always does (it rewrites, not just fixes); code-style text is only cleaned as prose.
+    public static func needsCleanup(_ text: String, polished: Bool = false, code: Bool = false) -> Bool {
+        guard text.split(whereSeparator: { $0.isWhitespace }).count >= 2 else { return false }
+        if code { return !looksLikeCommand(text) }
+        if polished { return true }
+        return !alreadyClean(text)
     }
 
     public static func looksLikeCommand(_ text: String) -> Bool {

@@ -1,0 +1,40 @@
+# FaceTime calls: call the contact directly; two people with the name → "did you mean", never a guess.
+- id: call-facetime-full-name
+  domain: calls
+  say: "FaceTime Priya Nair"
+  expect:
+    tools: [{ calls.facetime: { person: "Priya" } }]
+    max_words: 15
+
+- id: call-audio
+  domain: calls
+  say: "make an audio call to Amit Gupta"
+  expect:
+    tools: [{ calls.facetime: { person: "Amit", audio: true } }]
+    max_words: 15
+
+- id: call-hinglish
+  domain: calls
+  say: "Priya Nair ko video call karo"
+  expect:
+    tools: [{ calls.facetime: { person: "Priya" } }]
+    language: english
+    max_words: 15
+
+- id: call-did-you-mean
+  domain: calls
+  say: "call Rahul"
+  expect:
+    tools: [calls.facetime]
+    asks: true
+    reply_contains_any: ["Sharma", "Verma"]
+    forbid: [gmail.send]
+
+- id: call-did-you-mean-pick
+  domain: calls
+  turns:
+    - "FaceTime Rahul"
+    - "Rahul Verma"
+  expect:
+    tools: [{ calls.facetime: { person: "Rahul Verma" } }]
+    max_words: 15

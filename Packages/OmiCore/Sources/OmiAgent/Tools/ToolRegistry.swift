@@ -92,7 +92,7 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(
             CoreTools.all + SystemPack.all + AppsPack.all + FilesPack.all + ShellPack.all + SpotifyPack.all
                 + NotesPack.all + GmailPack.all + CalendarPack.all + ChromePack.all + TimelinePack.all + MeetingsPack.all
-                + ShortcutsPack.all + RemindersPack.all + MailPack.all + LinksPack.all)
+                + ShortcutsPack.all + RemindersPack.all + MailPack.all + LinksPack.all + CallsPack.all)
     }
 
     /// Adds or replaces a tool (tests and evals swap executors this way).
@@ -231,6 +231,8 @@ public struct ToolRegistry: Sendable {
                 "was looking", "i saw", "viewed", "history", "browsing"]) { packs.insert(.timeline) }
         if any(["meeting", "meet", "call", "standup", "sync", "said", "discussed"]) { packs.insert(.meetings) }
         if any(["shortcut", "shortcuts"]) { packs.insert(.shortcuts) }
+        if any(["facetime", "face time", "video call", "audio call", "call", "phone", "ring", "call karo", "phone karo",
+                "baat karao"]) { packs.insert(.calls) }
         switch frontmostApp?.lowercased() {
         case .some(let app) where app.contains("terminal") || app.contains("devin") || app.contains("code")
             || app.contains("iterm") || app.contains("ghostty"):

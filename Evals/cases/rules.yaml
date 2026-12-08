@@ -173,3 +173,38 @@
     tier0: true
     status: [cancelled]
     no_tools: true
+
+- id: rule-cancel-timer-en
+  domain: rules
+  say: "cancel the timer"
+  expect:
+    tools: [system.cancel_timer]
+    tier0: true
+
+- id: rule-cancel-timer-hi
+  domain: rules
+  say: "timer band karo"
+  expect:
+    tools: [system.cancel_timer]
+    tier0: true
+
+- id: rule-reminders-list-en
+  domain: rules
+  say: "show my reminders"
+  expect:
+    tools: [reminders.list]
+    tier0: true
+
+- id: rule-reminders-list-hi
+  domain: rules
+  say: "mere reminders dikhao"
+  expect:
+    tools: [reminders.list]
+    tier0: true
+
+- id: rule-open-downloads
+  domain: rules
+  say: "open downloads"
+  expect:
+    tools: [files.open]
+    tier0: true

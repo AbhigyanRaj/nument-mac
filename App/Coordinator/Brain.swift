@@ -127,7 +127,11 @@ enum Brain {
                                     chrome: bridge.map(ChromeTools.init(bridge:)),
                                     timeline: env.timeline, lexicon: lexicon, meetings: meetings)
         services.meetingQA = meetings.map { MeetingQA(store: $0, llm: llm) }
-        services.webSearch = Brain.webSearch
+        // FaceTime calls: Contacts is read only when a call needs it (asks for access then).
+        if let lexicon = lexicon ?? (try? RelationshipLexicon(data: Data(#"{"roles":{}}"#.utf8))) {
+            services.people = PersonResolutionService(source: MacContactsSource(), aliasStore: InMemoryAliasStore(), lexicon: lexicon)
+        }
+        services.webSearch = WebAnswerCache.shared.wrapping(Brain.webSearch)
         let deps = AgentDependencies(
             llm: llm, prompts: try PromptLibrary(resources: res, assistantName: assistantName),
             confirmations: confirmations, services: services, rules: rules,

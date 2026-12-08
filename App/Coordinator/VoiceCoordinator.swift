@@ -30,6 +30,15 @@ final class VoiceCoordinator {
     private let inserter = TextInserter()
     private let confirmations = PanelConfirmations()
     private var runtime: AgentRuntime?
+    /// The same instant rules the agent runs, kept here so a short command ("volume 30", "lock my mac") doesn't wait
+    /// for Qwen's full pass: when Apple's live words already match a rule, Qwen gets 250 ms instead of up to 1.2 s.
+    private static let quickRules: Task<RulesEngine?, Never> = Task { @MainActor in
+        guard let url = Bundle.main.url(forResource: "rules", withExtension: "yaml"), let data = try? Data(contentsOf: url) else { return nil }
+        let apps = AppResolver(apps: AppTools.installedApps().map { AppCandidate(id: $0.bundleID, name: $0.name) })
+        return try? RulesEngine(data: data, appLookup: RulesEngine.appLookup(apps))
+    }
+    /// First tool the current turn started (for a waiting line about that step).
+    private var firstStepTool: String?
     /// What's open (Chrome tabs, what plays, next event), refreshed in the background when Omi starts listening.
     var world: WorldState?
     private var worldLines: (full: [String], brief: [String]) = ([], [])
@@ -1031,8 +1040,13 @@ final class VoiceCoordinator {
             let apple = (self.finalText + " " + self.interimText).trimmingCharacters(in: .whitespacesAndNewlines)
             // Wait for Qwen at most 1.2 s when the live text already has a real sentence; otherwise its full budget.
             let liveWords = apple.split(separator: " ").count
+            let quickRule = liveWords >= 1 && liveWords <= 8 ? await Self.quickRules.value?.match(apple) != nil : false
             let q: Transcript?
-            if liveWords >= 3, let qwenFinal {
+            if quickRule, let qwenFinal {
+                // An instant command: act on it now; Qwen still wins if it's ready within 250 ms.
+                q = await withDeadline(.milliseconds(250)) { await qwenFinal.value }
+                if q == nil { Log.event(.perf, "qwen_final_rule_skip", ["words": .int(Int64(liveWords))]) }
+            } else if liveWords >= 3, let qwenFinal {
                 q = await withDeadline(.milliseconds(1_200)) { await qwenFinal.value }
                 if q == nil { Log.event(.perf, "qwen_final_capped", ["words": .int(Int64(liveWords))]) }
             } else {
@@ -1413,15 +1427,19 @@ final class VoiceCoordinator {
             self.panel.model.onOption = { [weak self] _ in self?.run(said, source: source) }
         }
         // Natural acknowledgement: if the real answer isn't speaking within ~0.7 s, say a short "Okay," first so
-        // the owner never sits in silence. Varied, and skipped entirely when the answer comes quickly.
+        // the owner never sits in silence. Varied, and skipped entirely when the answer comes quickly. When a step
+        // is already running by then, the line is about that step ("Checking your calendar.") instead.
+        firstStepTool = nil
         if let out = voiceOut {
             let hindi = Self.spokenLanguage(for: said) != .english
             let turnID = currentTurnID
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(700))
-                guard let self, self.currentTurnID == turnID, self.mode == .thinking, !self.ackSent, !self.pendingConfirm else { return }
+                guard let self, self.currentTurnID == turnID, self.mode == .thinking, !self.ackSent, !self.pendingConfirm,
+                      self.replyInProgress.isEmpty else { return }
                 self.ackSent = true
-                out.yield(Self.nextFiller(hindi: hindi) + "\n\n")   // paragraph break: spoken right away on its own
+                let line = self.firstStepTool.map { WaitingTalk.line(for: [$0], hindi: hindi) } ?? Self.nextFiller(hindi: hindi)
+                out.yield(line + "\n\n")   // paragraph break: spoken right away on its own
             }
         }
         turnTask = Task { [weak self] in
@@ -1445,6 +1463,7 @@ final class VoiceCoordinator {
                     self.runningSteps += 1; self.lastStepActivity = .now
                     steps.append(StepItem(id: s.id, Self.label(s.tool), .running))
                     tools[s.id] = s.tool
+                    if self.firstStepTool == nil { self.firstStepTool = s.tool }
                     // Slow task, nothing said yet: a quick human "on it" so silence doesn't feel broken.
                     if steps.count == 1, spoken.isEmpty, let out = voiceOut {
                         let ackHinglish = Self.spokenLanguage(for: said) == .hinglish
@@ -1910,6 +1929,7 @@ final class VoiceCoordinator {
         earlyFinal?.task.cancel(); earlyFinal = nil
         lastWordsAt = Date(); lastEarlyText = ""; turnStartedAt = Date()
         if let qwen { Task { try? await qwen.prewarm() } }   // dictation and conversation both end on Qwen
+        _ = Self.quickRules   // built once, off the turn's critical path
         let processor = self.processor, live = self.live, hints = self.allHints
         feedTask = Task {
             guard let partials = try? await live.start(hints: hints) else { return }

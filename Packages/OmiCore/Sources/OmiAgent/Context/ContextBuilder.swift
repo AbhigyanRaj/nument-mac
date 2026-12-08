@@ -158,7 +158,7 @@ public struct BuiltContext: Sendable {
 }
 
 /// Assembles each LLM request (Step 13.3, Appendix C.2). Order is cache-stable: system prompt → (tool specs, sent
-/// separately) → core notebook → dynamic sections → recent turns → the user's turn. Personal sections are masked.
+/// separately) → core notebook → recent turns → dynamic sections → the user's turn. Personal sections are masked.
 public struct ContextBuilder: Sendable {
     public var budgets: ContextBudgets
 
@@ -183,6 +183,26 @@ public struct ContextBuilder: Sendable {
             prefixEnd = 1
         }
 
+        // Working memory: newest turns that fit the budget, oldest first. Masked oldest first, so a turn keeps the
+        // same placeholders (⟨PERSON_1⟩) in every later request and the cached prefix still matches.
+        var budgetChars = budgets.workingMemory * 4
+        var kept: [MemoryTurn] = []
+        for turn in input.turns.reversed() {
+            let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            if text.count > budgetChars { break }
+            budgetChars -= text.count
+            kept.append(turn)
+        }
+        var recent: [Message] = []
+        for turn in kept.reversed() {
+            let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch turn.role {
+            case .user: recent.append(.user(mask(text)))
+            case .assistant: recent.append(.assistant(mask(text)))
+            case .tool: recent.append(.assistant("[" + mask(text) + "]"))
+            }
+        }
         var dynamic: [String] = []
         dynamic.append("## Now\n" + nowLine(input, windowTitle: input.compact ? nil : input.live.windowTitle.map { mask($0) }))
         let live = input.compact
@@ -208,23 +228,11 @@ public struct ContextBuilder: Sendable {
         if !summary.isEmpty { dynamic.append("## This conversation so far\n" + mask(summary)) }
         let memories = Self.clip(input.memories, tokens: budgets.memories)
         if !memories.isEmpty { dynamic.append("## Relevant memories\n" + mask(memories)) }
-        messages.append(.system(dynamic.joined(separator: "\n\n")))
 
-        // Working memory: newest turns that fit the budget, oldest first.
-        var budgetChars = budgets.workingMemory * 4
-        var recent: [Message] = []
-        for turn in input.turns.reversed() {
-            let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
-            if text.count > budgetChars { break }
-            budgetChars -= text.count
-            switch turn.role {
-            case .user: recent.append(.user(mask(text)))
-            case .assistant: recent.append(.assistant(mask(text)))
-            case .tool: recent.append(.assistant("[" + mask(text) + "]"))
-            }
-        }
-        messages += recent.reversed()
+        messages += recent
+        // Volatile context (time, front app, memories) goes after the past turns, so system + notebook + earlier
+        // turns stay a byte-stable prefix that the provider cache keeps hitting across a conversation.
+        messages.append(.system(dynamic.joined(separator: "\n\n")))
         if input.language != .english {
             // Right next to the request, where the model can't miss it (it sometimes drifted into Roman Hinglish).
             messages.append(.system("Reply in natural Hindi written in Devanagari script (देवनागरी). Never use Roman letters for Hindi words. Avoid gendered first-person verbs about yourself."))

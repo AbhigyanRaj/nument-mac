@@ -297,6 +297,24 @@
   args: { what: "date" }
   reply: { en: "", hi: "" }
 
+- id: timer.cancel
+  patterns:
+    - "(cancel|stop|end|clear) [the|my|all] [the] (timer|timers)"
+    - "(turn off|kill) [the|my] timer"
+    - "timer (band karo|band kar do|cancel karo|cancel kar do|hatao|hata do|rok do|stop karo|band)"
+  tool: system.cancel_timer
+  reply: { en: "", hi: "" }
+
+# ── Everyday look-ups (read-only; the tool's own sentence is the reply) ─────────────────────────────────────
+- id: reminders.list
+  patterns:
+    - "(show|read|list|tell) [me] [all] my reminders [today|for today]"
+    - "(whats|what is|what are) [on] my reminders [today|for today]"
+    - "(what|which) reminders do i have [today]"
+    - "[mere|meri] reminders (dikhao|batao|kya hain|kya hai|padho)"
+  tool: reminders.list
+  reply: { en: "", hi: "" }
+
 # ── Apps (last: the app slot is the most permissive) ─────────────────────────────────────────────────────────
 - id: app.switch
   patterns:
