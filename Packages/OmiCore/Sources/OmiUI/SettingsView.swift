@@ -183,6 +183,8 @@ public final class SettingsModel {
     // Labs
     public var labsGmail = false
     public var labsFileDelete = false
+    /// The wake word has been tuned to the owner's voice (setup's three lines, or Teach again).
+    public var wakeTaught = false
     /// Meeting language title ("Not set up" until chosen).
     public var meetingLanguage = "Not set up"
     public static let meetingLanguages = ["English", "Hindi", "Hindi and English mixed"]
@@ -534,6 +536,15 @@ public struct SettingsView: View {
                 }
                 row("\u{201C}\(assistant)\u{201D}", "Short wake word; wakes by mistake more often") {
                     premium("wake_word") { Toggle("", isOn: $model.plainOmi).toggleStyle(.switch) }
+                }
+                if (model.heyOmi || model.plainOmi) && !model.wakeTaught {
+                    row("Teach \(assistant) your voice", "Not done yet. Read three short lines so \(assistant) wakes for you and misses less.") {
+                        HStack(spacing: 8) {
+                            Text("To do").font(Paper.ui(11, .semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.orange))
+                            Button("Teach") { model.onAction("voiceid.reteach") }.buttonStyle(SoftButtonStyle())
+                        }
+                    }
                 }
                 if model.heyOmi || model.plainOmi {
                     row("Wake sensitivity", "Higher catches more, but may trigger by mistake") { Slider(value: $model.sensitivity, in: 0...1).frame(width: 200) }

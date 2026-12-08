@@ -364,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 voice.voiceID = vid
                 if let json = try? env.secrets.get("wake.calibration"), let cal = try? JSONDecoder().decode(WakeCalibration.self, from: Data(json.utf8)) {
                     voice.applyWakeCalibration(cal)
+                    self.settingsWindow.model.wakeTaught = true
                 }
                 voice.applySettings(settingsStore.snapshot)
                 if let raw = ProcessInfo.processInfo.environment["OMI_QWEN_PROBE"] { voice.probeASR(rawFile: raw) }
@@ -1135,6 +1136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // The same recordings tune the wake word to how the owner says "Omi".
                 if let cal = voice.calibrateWake(with: enrollClips), let data = try? JSONEncoder().encode(cal) {
                     try? env?.secrets.set("wake.calibration", String(decoding: data, as: UTF8.self))
+                    self.settingsWindow.model.wakeTaught = true
                 }
                 // "Only my voice" is a Labs switch in 1.1; enrolling still helps barge-in and the wake word when on.
                 m.enrollMessage = "Done. \(self.assistantName) knows your voice."
