@@ -52,7 +52,7 @@ enum CallsPack {
             if ctx.dryRun { return .ok("Would start a \(kind) call with \(who.displayName).", verified: false) }
             let place = ctx.services.placeCall ?? { await FaceTimeCaller.place(handle: $0, audio: $1) }
             guard await place(handle, audio) else { return .fail("FaceTime didn't open. Is it set up on this Mac?") }
-            return .ok("Calling \(who.displayName) on \(kind).", verified: false)
+            return .ok("Calling \(who.displayName) on \(kind).")
         }
     }
 

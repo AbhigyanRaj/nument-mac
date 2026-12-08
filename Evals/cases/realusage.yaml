@@ -45,6 +45,6 @@
   domain: realusage
   say: "What all you can do for me?"
   expect:
-    reply_contains_any: ["WhatsApp", "remember", "dictat", "Spotify"]
+    reply_contains_any: ["meeting", "remember", "dictat", "Spotify"]
     max_words: 70
 

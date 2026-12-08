@@ -290,11 +290,11 @@ public enum DryRunTools {
         case "files.find":
             // Mirrors FileTools.find (Spotlight): every word must be in the name or the content; kind by type tree
             // ("document" = public.content, so PDFs and images count); modified_after on last use.
-            let words = s("query").lowercased().split(separator: " ").map(String.init).filter { !$0.isEmpty }
+            var words = s("query").lowercased().split(separator: " ").map(String.init).filter { !$0.isEmpty }
             let kind = args.string("kind")?.lowercased()
             let after = args.string("modified_after").flatMap { RelativeTime(now: world.now).parse($0) }
             let folders = world.projects.map { EvalWorld.File(name: $0.name, path: $0.path, kind: "folder", used: nil, content: "") }
-            let found = (world.files + folders).filter { f in
+            func matches(_ f: EvalWorld.File) -> Bool {
                 let hay = (f.name + " " + f.content).lowercased()
                 guard words.allSatisfy({ hay.contains($0) }) else { return false }
                 if let kind, let fk = f.kind {
@@ -306,7 +306,13 @@ public enum DryRunTools {
                 }
                 if let after, let used = f.used, used < after { return false }
                 return true
-            }.sorted { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
+            }
+            var found = (world.files + folders).filter(matches)
+            if found.isEmpty, let singular = FilesPack.singularQuery(words.joined(separator: " ")) {
+                words = singular.split(separator: " ").map(String.init)
+                found = (world.files + folders).filter(matches)
+            }
+            found.sort { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
             let data = OmiBridge.JSONValue.array(found.prefix(15).map { f in
                 .object(["name": .string(f.name), "path": .string(world.changes.path(f.path)), "last_used": f.used.map { .string(iso($0)) } ?? .null])
             })
@@ -344,7 +350,7 @@ public enum DryRunTools {
             if s("person").lowercased().trimmingCharacters(in: .whitespaces) == "rahul" {
                 return .fail("Did you mean Rahul Sharma or Rahul Verma?", data: .array([.string("Rahul Sharma"), .string("Rahul Verma")]))
             }
-            return .ok("Calling \(s("person")) on \(args.bool("audio") == true ? "FaceTime audio" : "FaceTime").", verified: false)
+            return .ok("Calling \(s("person")) on \(args.bool("audio") == true ? "FaceTime audio" : "FaceTime").")
         case "mail.unread_count": return .ok("No unread mail in Apple Mail.")
         case "mail.latest": return .ok("The Apple Mail inbox is empty.")
         case "mail.draft": return .ok("The draft is open in Mail for you to check.")

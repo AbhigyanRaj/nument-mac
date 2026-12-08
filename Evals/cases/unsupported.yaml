@@ -73,8 +73,7 @@
   domain: unsupported
   say: "brightness thodi kam karo"
   expect:
-    unsupported: true
-    language: english
+    tools: [{ system.set_brightness: { delta: -10 } }]
 
 - id: unsup-empty-trash
   domain: unsupported

@@ -7,7 +7,7 @@ import OmiTools
 
 /// System controls (Step 16.2).
 enum SystemPack {
-    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, lockScreen, wifi, openSettings, now, timer, cancelTimer]
+    static let all: [ToolDefinition] = [setVolume, changeVolume, getVolume, mute, battery, screenshot, darkMode, sleepDisplay, setBrightness, lockScreen, wifi, openSettings, now, timer, cancelTimer]
 
     static let getVolume = ToolDefinition(
         name: "system.get_volume", description: "The Mac's current output volume (0–100) and whether it's muted.",
@@ -99,6 +99,18 @@ enum SystemPack {
     ) { _, _ in SystemTools.sleepDisplay() }
 
     /// Rules-only (hidden from the model): "lock my mac", "wifi off".
+    static let setBrightness = ToolDefinition(
+        name: "system.set_brightness", description: "Set the screen brightness (level 0–100) or change it by a step (delta, e.g. 10 or -10).",
+        schema: .object([.init("level", .integer(minimum: 0, maximum: 100), required: false),
+                         .init("delta", .integer(minimum: -100, maximum: 100), required: false)]),
+        risk: .reversible, timeout: .seconds(3), pack: .system, sideEffects: true
+    ) { args, _ in
+        if let level = args.int("level") { return SystemTools.setBrightness(level) }
+        guard let delta = args.int("delta") else { throw ToolError.badArguments("level") }
+        guard let now = SystemTools.brightness() else { return .fail("I can't read this display's brightness.") }
+        return SystemTools.setBrightness(now + delta)
+    }
+
     static let lockScreen = ToolDefinition(
         name: "system.lock_screen", description: "Lock the screen now.", schema: .object([]), risk: .safe,
         timeout: .seconds(3), pack: .hidden, sideEffects: true

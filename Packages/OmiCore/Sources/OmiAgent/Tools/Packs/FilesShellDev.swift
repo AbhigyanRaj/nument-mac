@@ -6,7 +6,20 @@ import OmiResolve
 import OmiTools
 
 /// Files (Step 16.4). `files.find` is core.
-enum FilesPack {
+public enum FilesPack {
+    /// The query with plural words made singular ("screenshots" → "screenshot"), or nil when nothing changes.
+    public static func singularQuery(_ query: String) -> String? {
+        let words = query.split(separator: " ").map { w -> String in
+            let s = String(w)
+            let low = s.lowercased()
+            guard low.count > 3, low.hasSuffix("s"), !low.hasSuffix("ss"), !low.hasSuffix("us"), !low.hasSuffix("is") else { return s }
+            if low.hasSuffix("ies") { return String(s.dropLast(3)) + "y" }
+            return String(s.dropLast())
+        }
+        let out = words.joined(separator: " ")
+        return out == query ? nil : out
+    }
+
     static let all: [ToolDefinition] = [find, read, move, trash, createFolder, rename, open, reveal]
 
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -36,6 +49,10 @@ enum FilesPack {
         let query = try ToolKit.required(args, "query")
         let after = ToolKit.date(args.string("modified_after"))
         var (found, complete) = await FileTools.findDetailed(query: query, kind: args.string("kind"), after: after, limit: 40)
+        // "screenshots" never matches "Screenshot 2026-…": retry once with the words in singular.
+        if found.isEmpty, let singular = FilesPack.singularQuery(query) {
+            (found, complete) = await FileTools.findDetailed(query: singular, kind: args.string("kind"), after: after, limit: 40)
+        }
         func modified(_ path: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date }
         // "Newest / latest / most recent" is about when the file changed or arrived, not when it was last opened.
         if args.string("sort") == "newest" {

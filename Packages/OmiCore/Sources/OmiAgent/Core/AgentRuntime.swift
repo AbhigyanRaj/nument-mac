@@ -106,6 +106,9 @@ public actor AgentRuntime {
     /// tools in view, and the tool list stays the same turn after turn: tools come first in the provider's prompt
     /// cache, so a changed list re-bills the whole prompt (measured: 45% of agent calls missed).
     private var stickyPacks: [ToolPack: Date] = [:]
+    /// When the last turn ended on a question to the owner ("Rahul Sharma or Rahul Verma?"): the answer goes back to
+    /// the agent with its tools, never to the tool-less chat route.
+    private var askedAt: Date?
     static let stickyWindow: TimeInterval = 30 * 60
     private var lastTurnPacks: Set<ToolPack> {
         let cutoff = clock.now.addingTimeInterval(-Self.stickyWindow)
@@ -542,6 +545,7 @@ public actor AgentRuntime {
         let cutoff = now.addingTimeInterval(-Self.stickyWindow)
         stickyPacks = stickyPacks.filter { $0.value > cutoff }
         for pack in run.offeredPacks.union(run.usedPacks).subtracting([.core]) { stickyPacks[pack] = now }
+        askedAt = outcome.status == .needsInput ? now : nil
         let reply = [run.spoken, run.display].filter { !$0.isEmpty }.joined(separator: "\n")
         await working.append(MemoryTurn(.user, text, at: run.started))
         log.append(MemoryTurn(.user, text, at: run.started))
@@ -642,6 +646,7 @@ public actor AgentRuntime {
             return nil
         }
         run.taskID = try? await deps.stores?.tasks.start(title: match.ruleID, sessionID: sessionID).id
+        if def.pack != .core { run.usedPacks.insert(def.pack) }   // a follow-up ("no, the lofi one") keeps these tools
         let arguments = ToolArguments(args)
         let stepID = await beginStep(def, arguments, level: def.risk, run)
         let result: ToolResult
@@ -718,6 +723,7 @@ public actor AgentRuntime {
     /// Small talk and general questions use the faster `chat` route. Routing looks at the words only: the front app
     /// (Terminal, an editor) adds tools but doesn't make small talk a task.
     private func routesToChat(_ text: String, live: LiveContext) -> Bool {
+        if let askedAt, clock.now.timeIntervalSince(askedAt) < 5 * 60 { return false }
         let wordPacks = ToolRegistry.preselect(text: text, frontmostApp: nil).union(loadedPacks)
         return ChatRouting.isConversational(text, packs: wordPacks, live: live)
     }
@@ -1081,7 +1087,11 @@ public actor AgentRuntime {
     private func streamStep(_ events: AsyncThrowingStream<LLMEvent, any Error>, _ run: TurnRun) async throws -> LLMCompletion {
         var completion = LLMCompletion()
         var unmasker = mask.streamingUnmasker()
-        var splitter = ReplySplitter(spokenWordBudget: 20)
+        // One spoken budget per turn, not per model call: a line before a tool plus the answer after it read out
+        // two summaries (57 words). Once a full line has been spoken, later text goes to the panel.
+        let spokenSoFar = run.spoken.split(whereSeparator: { $0.isWhitespace }).count
+        var splitter = ReplySplitter(spokenWordBudget: max(0, 20 - spokenSoFar))
+        if spokenSoFar >= 15 { _ = splitter.feed(String(ReplySplitter.marker)) }
         var first = true
         func emitText(_ raw: String) {
             guard !raw.isEmpty else { return }

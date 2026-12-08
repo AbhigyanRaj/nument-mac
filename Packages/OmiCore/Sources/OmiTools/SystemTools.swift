@@ -113,6 +113,28 @@ public enum SystemTools {
             ? .ok("Wi-Fi \(on ? "on" : "off").", verified: false) : .fail("Couldn't change Wi-Fi.")
     }
 
+    /// The built-in display's brightness (0–100) through DisplayServices: no permission, no dialog. nil on Macs
+    /// whose main display it can't drive (most external monitors).
+    public static func brightness() -> Int? {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
+              let sym = dlsym(h, "DisplayServicesGetBrightness") else { return nil }
+        typealias Get = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
+        var value: Float = 0
+        guard unsafeBitCast(sym, to: Get.self)(CGMainDisplayID(), &value) == 0 else { return nil }
+        return Int((value * 100).rounded())
+    }
+
+    public static func setBrightness(_ level: Int) -> ToolResult {
+        let clamped = max(0, min(100, level))
+        guard let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
+              let sym = dlsym(h, "DisplayServicesSetBrightness") else { return .fail("I can't change the brightness on this Mac.") }
+        typealias Set = @convention(c) (UInt32, Float) -> Int32
+        guard unsafeBitCast(sym, to: Set.self)(CGMainDisplayID(), Float(clamped) / 100) == 0 else {
+            return .fail("I can't change this display's brightness.")
+        }
+        return .ok("Brightness \(clamped).", data: ["level": .number(Double(clamped))])
+    }
+
     public static func sleepDisplay() -> ToolResult {
         run("/usr/bin/pmset", ["displaysleepnow"]) ? .ok("Display off.", verified: false) : .fail("Couldn't turn the display off.")
     }

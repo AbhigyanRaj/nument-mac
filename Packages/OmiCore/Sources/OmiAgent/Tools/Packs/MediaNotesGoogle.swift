@@ -122,6 +122,13 @@ enum GmailPack {
             let to = args.string("to") ?? "them"
             return PreviewText(title: "Send email", spoken: "Send this to \(to)?", spokenHinglish: "\(to) को भेज दूँ?",
                                editableField: "body")
+        },
+        precheck: { args, _ in
+            // A bare name ("Prof Sharma") can't be sent to: look the address up first instead of asking the owner.
+            let to = args.string("to") ?? ""
+            if to.contains("@") || to.contains("EMAIL") { return .proceed(args) }
+            return .fail(.fail("\"\(to)\" isn't an email address. Find it with gmail.inbox_summary (query 'from:\(to.split(separator: " ").last.map(String.init) ?? to)'), "
+                + "then call gmail.send again with the address. Ask the owner only if mail has no match."))
         }
     ) { args, ctx in
         guard let mail = await ctx.services.gmail?() else { return .fail(notConnected) }

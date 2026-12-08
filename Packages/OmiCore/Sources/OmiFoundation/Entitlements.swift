@@ -219,6 +219,7 @@ public enum FeatureCatalog {
         .init(key: "dev_basics", title: "Terminal, GitHub and editors", blurb: "Read-only terminal, repos and commits, open in your editor.",
               tier: .free),
         .init(key: "connectors", title: "Connected apps", blurb: "Notion, Slack and more through connectors.", tier: .free),
+        .init(key: "wake_word", title: "\"Omi\" wake word", blurb: "Talk hands-free, no key needed.", tier: .free),
     ]
 
     static let premium: [Entitlements.Feature] = [
@@ -238,7 +239,6 @@ public enum FeatureCatalog {
         .init(key: "mac_scripts", title: "Mac scripts", blurb: "Automate Mac apps with scripts and menu commands.", tier: .premium,
               tools: ["script.run"]),
         .init(key: "extra_voices", title: "Extra voices", blurb: "Choose Omi's voice.", tier: .premium),
-        .init(key: "wake_word", title: "\"Omi\" wake word", blurb: "Talk hands-free, no key needed.", tier: .premium),
         .init(key: "speaker_bargein", title: "Talk over Omi", blurb: "Interrupt Omi even on speakers.", tier: .premium),
     ]
 
