@@ -17,7 +17,7 @@ public struct AgentConfiguration: Sendable {
     /// Learn locally: feedback on tasks, workflows from multi-step runs that worked, shown for similar requests.
     public var learning = true
     /// A tool still running after this long gets a short spoken "On it." (zero turns it off).
-    public var ackDelay: Duration = .milliseconds(700)
+    public var ackDelay: Duration = .milliseconds(1_200)   // most steps finish sooner: say nothing then
     /// LLM rounds per task.
     public var maxSteps: Int = 15
     /// Spend per task (₹).

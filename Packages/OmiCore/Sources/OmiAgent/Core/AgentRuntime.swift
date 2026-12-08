@@ -1014,7 +1014,7 @@ public actor AgentRuntime {
             let ack: Task<Void, Never>? = run.spoken.isEmpty && ackable(completion.toolCalls) ? Task { [ackDelay = config.ackDelay] in
                 try? await Task.sleep(for: ackDelay)
                 guard !Task.isCancelled, run.spoken.isEmpty, !run.confirming else { return }
-                run.say(AgentCopy.onIt(run.language))
+                run.say(WaitingTalk.line(for: completion.toolCalls.map(\.name), hindi: run.language != .english))
             } : nil
             let handled: CallsResult
             do { handled = try await handleCalls(completion.toolCalls, run, masker: masker, packs: &packs, seen: &seen) } catch {
@@ -1647,11 +1647,14 @@ public actor AgentRuntime {
                 confirmedBy = method
             case .rejected:
                 run.declined = true
+                // Both the model's words ("myself") and the resolved ones ("ABHIGYAN (You)"): a retry may use either.
                 droppedActions[def.name + args.values.serialized()] = clock.now
+                droppedActions[def.name + p.arguments.values.serialized()] = clock.now
                 await endStep(stepID, def, level: p.risk.level, .fail("Cancelled by owner"), confirmedBy: nil, run, status: .cancelled)
                 return .stop(.cancelled, AgentCopy.cancelled(run.language))
             case .timeout:
                 droppedActions[def.name + args.values.serialized()] = clock.now
+                droppedActions[def.name + p.arguments.values.serialized()] = clock.now
                 await endStep(stepID, def, level: p.risk.level, .fail("No answer"), confirmedBy: nil, run, status: .cancelled)
                 return .stop(.cancelled, AgentCopy.timedOut(run.language))
             case .revise(let instruction):

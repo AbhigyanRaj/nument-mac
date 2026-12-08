@@ -1486,10 +1486,10 @@ final class VoiceCoordinator {
                     if steps.count == 1, spoken.isEmpty, let out = voiceOut {
                         let ackHinglish = Self.spokenLanguage(for: said) == .hinglish
                         Task { [weak self] in
-                            try? await Task.sleep(for: .milliseconds(1_300))
-                            guard let self, self.mode == .thinking, !self.pendingConfirm, !self.ackSent else { return }
+                            try? await Task.sleep(for: .milliseconds(1_600))
+                            guard let self, self.mode == .thinking, !self.pendingConfirm, !self.ackSent, self.replyInProgress.isEmpty else { return }
                             self.ackSent = true
-                            out.yield(ackHinglish ? "Haan, ek sec. " : "On it. ")
+                            out.yield(WaitingTalk.line(for: [s.tool], hindi: ackHinglish) + " ")
                         }
                     }
                     if !self.pendingConfirm, !locked { self.panel.model.state = .working(said: said, steps: steps, footer: "") }   // keep the confirm card

@@ -224,12 +224,14 @@ import Testing
             name: "youtube.play", description: "x", schema: .object([.init("query", .string())]), risk: .safe, pack: .core,
             sideEffects: true
         ) { _, _ in
-            try? await Task.sleep(for: .milliseconds(1_200))
+            try? await Task.sleep(for: .milliseconds(1_800))
             return .ok("Playing “Lahore”.")
         }
         let h = try Harness.make([.events(call("youtube.play", #"{"query":"Lahore"}"#))], tools: [slow])
         let events = await h.run("play lahore")
-        #expect(events.spoken == "On it. Playing “Lahore”.")
+        // A line about the step itself, not the old one-size "On it."
+        let said = events.spoken ?? ""
+        #expect(["Finding the video.", "Pulling it up on YouTube."].contains { said == "\($0) Playing “Lahore”." })
     }
 
     @Test func unverifiedActionGoesBackToTheModel() async throws {
