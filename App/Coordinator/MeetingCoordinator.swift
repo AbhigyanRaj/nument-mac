@@ -53,6 +53,8 @@ struct HybridChunkTranscriber: MeetingTranscriber {
     let qwen: @Sendable () -> QwenGGUF?
     let dictating: MeetingASRGate
     let hints: @Sendable () -> [String]
+    /// What people speak (Settings, Privacy, Meeting language); read per chunk so a change applies mid-meeting.
+    var language: @Sendable () -> MeetingLanguage = { .mixed }
     /// (auto reading, English reading, previous words) → merged text; nil = no AI (Devanagari is romanized on the Mac).
     var merge: (@Sendable (String, String, String) async -> String?)? = nil
     let memory = MeetingChunkMemory()
@@ -61,12 +63,19 @@ struct HybridChunkTranscriber: MeetingTranscriber {
         let previous = memory.previous(stream)
         let h = hints()
         var text = ""
+        let lang = language()
         if let qwen = qwen(), !dictating.isBusy, samples.count >= 8_000 {
-            var context = h.isEmpty ? "" : "Names you may hear: " + h.prefix(30).joined(separator: ", ") + "."
-            if !previous.isEmpty { context += (context.isEmpty ? "" : " ") + "Previous words: " + previous.suffix(200) }
-            let terms = VocabularyHints(terms: Array(h.prefix(40)), context: context.isEmpty ? nil : context)
+            var context = Self.languageLine(lang)
+            if !h.isEmpty { context += " Names you may hear: " + h.prefix(30).joined(separator: ", ") + "." }
+            if !previous.isEmpty { context += " Previous words: " + previous.suffix(200) }
+            let terms = VocabularyHints(terms: Array(h.prefix(40)), context: context)
             let budget = Duration.milliseconds(max(3_000, samples.count / 16 * 2 / 10 + 2_000))
-            if let t = await withDeadline(budget, { try? await qwen.transcribe(samples, hints: terms) }) {
+            // English or Hindi only: one pass in that language (no wrong-script guesses, no merge call).
+            let forced: String? = switch lang { case .english: "en"; case .hindi: "hi"; default: nil }
+            if let forced {
+                text = await withDeadline(budget, { try? await qwen.transcribe(samples, hints: terms, language: forced) })?
+                    .text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            } else if let t = await withDeadline(budget, { try? await qwen.transcribe(samples, hints: terms) }) {
                 let raw = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if Self.hasDevanagari(raw) {
                     let english = await withDeadline(budget, { try? await qwen.transcribe(samples, hints: terms, language: "en") })?.text ?? ""
@@ -84,6 +93,15 @@ struct HybridChunkTranscriber: MeetingTranscriber {
         text = Self.dropOverlap(text, after: previous)
         if !text.isEmpty { memory.remember(text, stream) }
         return text
+    }
+
+    /// Tells the model what to expect, so Hindi isn't heard as broken English (and the other way round).
+    static func languageLine(_ lang: MeetingLanguage) -> String {
+        switch lang {
+        case .english: "A meeting in English (Indian accents)."
+        case .hindi: "A meeting in Hindi; English words and names may appear."
+        case .mixed, .unset: "A meeting where people switch between Hindi and English, often mid-sentence."
+        }
     }
 
     static func hasDevanagari(_ s: String) -> Bool { s.unicodeScalars.contains { (0x0900...0x097F).contains($0.value) } }

@@ -155,6 +155,7 @@ final class SettingsWindowController {
         model.dictationTone = s.dictationTone.rawValue.capitalized
         model.labsGmail = s.labsGmail
         model.labsFileDelete = s.labsFileDelete
+        model.meetingLanguage = s.meetingsLanguage.title
         model.labsSpeakerBargeIn = s.labsSpeakerBargeIn
         model.errorReports = s.privacyErrorReports
     }
@@ -304,6 +305,7 @@ final class SettingsWindowController {
             s.dictationTone = DictationTone(rawValue: m.dictationTone.lowercased()) ?? .auto
             s.labsGmail = m.labsGmail
             s.labsFileDelete = m.labsFileDelete
+            s.meetingsLanguage = MeetingLanguage.allCases.first { $0.title == m.meetingLanguage } ?? s.meetingsLanguage
             s.labsSpeakerBargeIn = m.labsSpeakerBargeIn
             s.privacyErrorReports = m.errorReports
         }

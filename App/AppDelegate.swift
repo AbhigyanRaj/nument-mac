@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var bridge: BridgeServer?
     private var meetings: MeetingCoordinator?
+    /// Meeting language for the chunk transcriber (follows Settings live).
+    private var meetingLanguageBox: SharedBox<MeetingLanguage>?
     private var panel: PanelController?
     private let gestures = GestureTap()
     private lazy var settingsStore = SettingsStore()
@@ -214,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     AppDelegate.applyLaunchAtLogin(snap.launchAtLogin)
                     self?.env?.recorder.timelineEnabled = snap.timelineEnabled
                     self?.env?.recorder.clipboardEnabled = snap.clipboardEnabled
+                    self?.meetingLanguageBox?.value = snap.meetingsLanguage
                     self?.applyGestureKeys(snap)
                 }
                 AppDelegate.applyLaunchAtLogin(settingsStore.snapshot.launchAtLogin)
@@ -233,7 +236,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let merger = MeetingTextMerger(llm: meetingLLM)
                         mergeChunk = { auto, english, previous in await merger.merge(auto: auto, english: english, previous: previous) }
                     }
-                    let chunkASR = HybridChunkTranscriber(qwen: { qwenForMeetings.value }, dictating: gate, hints: meetingHints, merge: mergeChunk)
+                    let meetingLanguage = SharedBox(settingsStore.snapshot.meetingsLanguage)
+                    self.meetingLanguageBox = meetingLanguage
+                    let chunkASR = HybridChunkTranscriber(qwen: { qwenForMeetings.value }, dictating: gate, hints: meetingHints,
+                                                          language: { meetingLanguage.value }, merge: mergeChunk)
                     let mc = MeetingCoordinator(database: env.database, memory: env.memory, bridge: self.bridge, timeline: env.recorder,
                                                 micRing: voice.micRing, llm: meetingLLM, transcriber: chunkASR)
                     let store = settingsStore
@@ -386,6 +392,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !name.isEmpty { self.saveOwnerName(name) }
+                // English-only speakers never see the meeting-language chips: their meetings are English.
+                if self.settingsStore.snapshot.meetingsLanguage == .unset, !self.onboarding.model.speaksHindi {
+                    self.settingsStore.update { $0.meetingsLanguage = .english }
+                }
                 if self.onboarding.model.sendErrorReports {
                     self.settingsStore.update { $0.privacyErrorReports = true }
                     self.settingsWindow.model.errorReports = true
@@ -1079,6 +1089,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.settingsStore.update { $0.ttsVoiceHinglish = id }
             self.voice?.applySettings(self.settingsStore.snapshot)
+        }
+        let meetingLanguage = settingsStore.snapshot.meetingsLanguage
+        m.meetingLanguage = meetingLanguage == .unset ? "" : meetingLanguage.rawValue
+        m.chooseMeetingLanguage = { [weak self] key in
+            self?.settingsStore.update { $0.meetingsLanguage = MeetingLanguage(rawValue: key) ?? .mixed }
+            self?.settingsWindow.model.meetingLanguage = MeetingLanguage(rawValue: key)?.title ?? ""
         }
         // The guide and previews speak through the app's own engine (voices load once).
         onboarding.speechEngine = { [weak self] in self?.voice?.tts }

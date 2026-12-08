@@ -60,6 +60,7 @@ public enum SettingsKeys {
     public static let clipboardEnabled = "clipboard.enabled"
     public static let clipboardRetentionDays = "clipboard.retentionDays"
     public static let meetingsMode = "meetings.mode"
+    public static let meetingsLanguage = "meetings.language"
     public static let devBranchSafety = "dev.branchSafety"
     public static let remindersBackend = "reminders.backend"
     public static let backupEnabled = "backup.enabled"
@@ -88,6 +89,18 @@ public enum ReplyStyle: String, CaseIterable, Sendable, Codable { case speakAndS
 public enum GestureKey: String, CaseIterable, Sendable, Codable { case control, option, rightOption, rightCommand, fn }
 public enum HindiScript: String, CaseIterable, Sendable, Codable { case roman, devanagari, asTranscribed }
 public enum MeetingsMode: String, CaseIterable, Sendable, Codable { case ask, always, never }
+/// What people speak in the owner's meetings (chosen in setup or Settings). `unset` = not chosen yet: treated as mixed.
+public enum MeetingLanguage: String, CaseIterable, Sendable, Codable {
+    case unset, english, hindi, mixed
+    public var title: String {
+        switch self {
+        case .unset: "Not set up"
+        case .english: "English"
+        case .hindi: "Hindi"
+        case .mixed: "Hindi and English mixed"
+        }
+    }
+}
 /// Dictation quality: fast = no AI call (on-device only), balanced = grammar clean-up (default), polished = full rewrite.
 public enum DictationLevel: String, CaseIterable, Sendable, Codable { case fast, balanced, polished }
 /// Tone for polished dictation; auto follows the app (casual in chat apps, formal in mail).
@@ -218,6 +231,7 @@ extension ReplyStyle: SettingValueConvertible {}
 extension GestureKey: SettingValueConvertible {}
 extension HindiScript: SettingValueConvertible {}
 extension MeetingsMode: SettingValueConvertible {}
+extension MeetingLanguage: SettingValueConvertible {}
 extension DictationLevel: SettingValueConvertible {}
 extension DictationTone: SettingValueConvertible {}
 extension ListeningMode: SettingValueConvertible {}
@@ -291,6 +305,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
     public var clipboardEnabled = true
     public var clipboardRetentionDays = 7
     public var meetingsMode = MeetingsMode.ask
+    public var meetingsLanguage = MeetingLanguage.unset
     public var devBranchSafety = true
     public var remindersBackend = RemindersBackend.googleCalendar
     public var backupEnabled = true
@@ -429,6 +444,7 @@ public struct SettingsSnapshot: Sendable, Equatable {
             field(K.clipboardEnabled, \.clipboardEnabled),
             field(K.clipboardRetentionDays, \.clipboardRetentionDays),
             field(K.meetingsMode, \.meetingsMode),
+            field(K.meetingsLanguage, \.meetingsLanguage),
             field(K.devBranchSafety, \.devBranchSafety),
             field(K.remindersBackend, \.remindersBackend),
             field(K.backupEnabled, \.backupEnabled),

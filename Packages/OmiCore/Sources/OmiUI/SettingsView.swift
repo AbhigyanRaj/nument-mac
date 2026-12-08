@@ -183,6 +183,9 @@ public final class SettingsModel {
     // Labs
     public var labsGmail = false
     public var labsFileDelete = false
+    /// Meeting language title ("Not set up" until chosen).
+    public var meetingLanguage = "Not set up"
+    public static let meetingLanguages = ["English", "Hindi", "Hindi and English mixed"]
     public var labsSpeakerBargeIn = false
     public var voiceLab = true
     // Status rows
@@ -328,7 +331,7 @@ public struct SettingsView: View {
     }
 
     private var labsKey: String {
-        "|\(model.labsGmail)|\(model.labsFileDelete)|\(model.labsSpeakerBargeIn)"
+        "|\(model.meetingLanguage)|\(model.labsGmail)|\(model.labsFileDelete)|\(model.labsSpeakerBargeIn)"
     }
 
     /// A minutes-after-midnight value as a time picker.
@@ -467,6 +470,21 @@ public struct SettingsView: View {
                 row("Meeting notes", "Google Meet calls in Chrome. Audio is deleted after the call.") {
                     Picker("", selection: $model.meetingsMode) { ForEach(["Ask each time", "Always", "Never"], id: \.self) { Text($0) } }
                         .labelsHidden().frame(width: 170)
+                }
+                row("Meeting language", model.meetingLanguage == "Not set up"
+                    ? "Not set up yet. Pick what people speak so transcripts come out right. Notes are always in English."
+                    : "What people speak in your meetings. Notes are always in English.") {
+                    HStack(spacing: 8) {
+                        if model.meetingLanguage == "Not set up" {
+                            Text("To do").font(Paper.ui(11, .semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.orange))
+                        }
+                        Picker("", selection: $model.meetingLanguage) {
+                            if model.meetingLanguage == "Not set up" { Text("Choose…").tag("Not set up") }
+                            ForEach(SettingsModel.meetingLanguages, id: \.self) { Text($0) }
+                        }
+                        .labelsHidden().frame(width: 200)
+                    }
                 }
                 row("Voice lab", "Keeps your last 100 voice requests on this Mac for 7 days so recognition can be tuned to your voice") {
                     Toggle("", isOn: $model.voiceLab).toggleStyle(.switch)

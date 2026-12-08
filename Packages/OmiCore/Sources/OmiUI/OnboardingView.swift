@@ -72,6 +72,9 @@ public final class OnboardingModel {
     public var hindiVoices: [VoiceOption] = []
     public var chosenHindiVoice = ""
     public var chooseHindiVoice: (String) -> Void = { _ in }
+    /// What meetings are in: "english", "hindi" or "mixed" ("" = not chosen yet). Notes are always in English.
+    public var meetingLanguage = ""
+    public var chooseMeetingLanguage: (String) -> Void = { _ in }
     /// Plays a short line in that voice (English or Hindi by the voice).
     public var previewVoice: (String) -> Void = { _ in }
     /// The voice whose preview is playing (its speech bubble pulses).
@@ -663,7 +666,23 @@ private struct LanguageControls: View {
                     } else if !model.speaksHindi {
                         model.chosenHindiVoice = ""; model.chooseHindiVoice("")   // off: no Hindi voice left selected
                     }
+                    // Meetings follow what they speak unless they picked already.
+                    if model.meetingLanguage.isEmpty || !model.speaksHindi {
+                        let pick = model.speaksHindi ? "mixed" : "english"
+                        model.meetingLanguage = pick; model.chooseMeetingLanguage(pick)
+                    }
                 }
+            }
+            if model.speaksHindi {
+                HStack(spacing: 6) {
+                    Text("Meetings in").font(Paper.ui(12)).foregroundStyle(Paper.ink3).padding(.trailing, 4)
+                    ForEach([("english", "English"), ("hindi", "Hindi"), ("mixed", "Both, mixed")], id: \.0) { key, title in
+                        LanguageChip(title: title, on: model.meetingLanguage == key) {
+                            model.meetingLanguage = key; model.chooseMeetingLanguage(key)
+                        }
+                    }
+                }
+                .transition(.opacity.combined(with: .offset(y: -4)))
             }
             VStack(spacing: 0) {
                 ForEach(model.voices) { v in

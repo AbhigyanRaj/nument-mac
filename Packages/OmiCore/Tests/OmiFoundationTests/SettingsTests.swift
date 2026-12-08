@@ -39,7 +39,7 @@ final class TestDefaults {
         #expect(Set(keys).count == keys.count)
         #expect(keys.contains("ff.speculativeLLM"))
         #expect(keys.contains("wake.plain.sensitivity"))
-        #expect(keys.count == 59 + FeatureFlag.allCases.count)   // 1.4 dropped WhatsApp, proactive, coding and 4 Labs keys (-14)
+        #expect(keys.count == 60 + FeatureFlag.allCases.count)   // 1.4 dropped WhatsApp, proactive, coding and 4 Labs keys (-14), +meeting language
         #expect(keys.contains("privacy.errorReports") && SettingsSnapshot().privacyErrorReports == false)
         #expect(SettingsSnapshot().privacyErrorReportsEndpoint.isEmpty)
         #expect(!keys.contains("proactive.brief.minutes"))
