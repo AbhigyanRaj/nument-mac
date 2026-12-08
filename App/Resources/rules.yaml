@@ -303,7 +303,7 @@
     - "(turn off|kill) [the|my] timer"
     - "timer (band karo|band kar do|cancel karo|cancel kar do|hatao|hata do|rok do|stop karo|band)"
   tool: system.cancel_timer
-  reply: { en: "", hi: "" }
+  reply: { en: "Timer stopped.", hi: "टाइमर बंद कर दिया।" }
 
 # ── Everyday look-ups (read-only; the tool's own sentence is the reply) ─────────────────────────────────────
 - id: reminders.list

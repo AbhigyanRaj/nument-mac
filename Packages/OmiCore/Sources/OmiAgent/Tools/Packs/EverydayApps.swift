@@ -35,7 +35,17 @@ enum RemindersPack {
             ["id": .string(r.id), "title": .string(r.title), "due": ToolKit.iso(r.due), "list": .string(r.list)]
         })
         guard !items.isEmpty else { return .ok("No open reminders.", data: data) }
-        return .ok("\(items.count) open: " + items.prefix(10).map(line).joined(separator: "; "), data: data)
+        // Spoken as is by the instant rule: the count plus the next three due (soonest first), the rest stay in data.
+        let now = Date()
+        let next = items.sorted { a, b in
+            switch (a.due, b.due) {
+            case let (x?, y?): return (x >= now) == (y >= now) ? x < y : x >= now
+            case (.some, .none): return true
+            default: return false
+            }
+        }
+        let head = items.count == 1 ? "1 open reminder: " : "\(items.count) open reminders. Next: "
+        return .ok(head + next.prefix(3).map(line).joined(separator: "; ") + ".", data: data)
     }
 
     static let add = ToolDefinition(
