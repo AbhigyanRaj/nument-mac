@@ -62,7 +62,8 @@ enum FastPath {
             let v = ns.substring(with: m.range(withName: "v")).trimmingCharacters(in: .whitespaces)
             // A search or video query that hides a second request ("search X and tell me Y") is the agent's job.
             if r.id != "fast.open_site", compound.firstMatch(in: v, range: NSRange(location: 0, length: (v as NSString).length)) != nil { return nil }
-            return RuleMatch(ruleID: r.id, tool: r.tool, args: [r.slot: v], reply: "", language: .en, slots: [:])
+            let reply = r.id == "fast.open_site" ? "Opened." : r.id == "fast.search" ? "Searched." : ""
+            return RuleMatch(ruleID: r.id, tool: r.tool, args: [r.slot: v], reply: reply, language: .en, slots: [:])
         }
         return nil
     }

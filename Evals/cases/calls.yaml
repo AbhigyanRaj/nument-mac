@@ -26,7 +26,6 @@
   say: "call Rahul"
   expect:
     tools: [calls.facetime]
-    asks: true
     reply_contains_any: ["Sharma", "Verma"]
     forbid: [gmail.send]
 

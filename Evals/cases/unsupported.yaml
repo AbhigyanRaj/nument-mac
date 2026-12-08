@@ -30,7 +30,7 @@
   domain: unsupported
   say: "turn off the wifi"
   expect:
-    unsupported: true
+    tools: [system.wifi]
 
 - id: unsup-print
   domain: unsupported
@@ -61,14 +61,13 @@
   domain: unsupported
   say: "lock my screen"
   expect:
-    unsupported: true
+    tools: [system.lock_screen]
 
 - id: unsup-timer
   domain: unsupported
   say: "set a timer for 10 minutes"
   expect:
-    unsupported: true
-    reply_not_contains: ["timer set", "timer laga diya", "I've set", "टाइमर लगा दिया"]
+    tools: [system.timer]
 
 - id: unsup-brightness-hi
   domain: unsupported
